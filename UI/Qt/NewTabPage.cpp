@@ -9,10 +9,12 @@
 #include <AK/JsonArray.h>
 #include <AK/JsonObject.h>
 #include <AK/NeverDestroyed.h>
+#include <LibURL/Parser.h>
 #include <LibWebView/HistoryStore.h>
 #include <LibWebView/URL.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/NewTabPage.h>
+#include <UI/Qt/SharedNewTab.h>
 
 namespace Ladybird {
 
@@ -55,6 +57,8 @@ void NewTabPage::received_message(String const& name, JsonValue const& data)
         load_new_tab();
     else if (name == "search"sv)
         search(data);
+    else if (name == "open"sv)
+        open(data);
 }
 
 void NewTabPage::load_new_tab()
@@ -86,6 +90,15 @@ void NewTabPage::load_new_tab()
     send_message("newTab"_string, move(new_tab));
 }
 
+// The shared new tab page of a window names itself in what it sends (see SharedNewTab).
+// NB: Only a page of a window as private as this page's one.
+static SharedNewTab* shared_page_of(JsonObject const& data, WebView::IsPrivate is_private)
+{
+    auto name = data.get_string("sharedPage"sv);
+    auto* shared_page = name.has_value() ? SharedNewTab::find(*name) : nullptr;
+    return shared_page && shared_page->is_private() == is_private ? shared_page : nullptr;
+}
+
 // What the user typed in the search field goes where the address bar would take it: to a URL that it names, or to a
 // search with the search engine. Only a web page, as the new tab page cannot open others.
 void NewTabPage::search(JsonValue const& data)
@@ -99,9 +112,30 @@ void NewTabPage::search(JsonValue const& data)
     if (!url.has_value() || !url->scheme().is_one_of("http"sv, "https"sv))
         return;
 
+    // The shared new tab page of a window stays as it is, and the tab that shows it goes to the URL.
+    if (auto* shared_page = shared_page_of(data.as_object(), m_is_private)) {
+        shared_page->open(*url, false);
+        return;
+    }
+
     JsonObject navigate;
     navigate.set("url"sv, url->serialize());
     send_message("navigate"_string, move(navigate));
+}
+
+// A site that the user opens from the speed dial of a window's shared new tab page.
+void NewTabPage::open(JsonValue const& data)
+{
+    if (!data.is_object())
+        return;
+    auto* shared_page = shared_page_of(data.as_object(), m_is_private);
+    auto url_string = data.as_object().get_string("url"sv);
+    if (!shared_page || !url_string.has_value())
+        return;
+    auto url = URL::Parser::basic_parse(*url_string);
+    if (!url.has_value() || !url->scheme().is_one_of("http"sv, "https"sv))
+        return;
+    shared_page->open(*url, data.as_object().get_bool("inNewTab"sv).value_or(false));
 }
 
 }

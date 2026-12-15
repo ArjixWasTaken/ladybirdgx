@@ -28,6 +28,7 @@ public:
 private:
     void load_new_tab();
     void search(JsonValue const&);
+    void open(JsonValue const&);
 
     WebView::IsPrivate m_is_private { WebView::IsPrivate::No };
 };

@@ -112,6 +112,9 @@ public:
     void ensure_loaded();
 
     URL::URL url() const;
+    // Whether the window shows its shared new tab page in this tab's place, as its own page is the new tab page.
+    bool shows_shared_new_tab() const;
+    bool suggestions_are_over_page() const;
 
     Optional<SessionTabId> session_tab_id() const;
     void set_session_tab_id(SessionTabId);
@@ -201,11 +204,14 @@ signals:
     void loading_changed();
     void performance_stats_changed();
     void loaded();
+    // The tab may now show the shared new tab page of its window, or no longer show it.
+    void shared_new_tab_may_have_changed();
 
 private:
     void create_tab_shell();
     void create_tab_context_menu();
     void initialize(Optional<u64> hub_view_id);
+    void set_suggestions_over_page(bool);
     FindInPageWidget& ensure_find_in_page();
 
     void location_edit_return_pressed(String, Optional<URL::URL>, WebView::OmniboxDestinationKind);
@@ -249,6 +255,8 @@ private:
     QPointer<BookmarkPopover> m_bookmark_popover;
     QPointer<Tab> m_tab_to_activate_on_close;
     QPointer<LocationEdit> m_location_edit;
+    // Whether the tab's last navigation went to the new tab page, which it shows before its own page gets there.
+    bool m_goes_to_shared_new_tab { false };
     WebContentView* m_view { nullptr };
     FindInPageWidget* m_find_in_page { nullptr };
     Optional<WakeLock::DisplaySleepInhibitor> m_screen_display_sleep_inhibitor;

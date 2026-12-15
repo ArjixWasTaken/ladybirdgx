@@ -352,6 +352,8 @@ public:
     // Has the page area show the page of a tab, or nothing. Until that page has a frame, the page area goes on
     // showing the page it shows now, for a short time.
     void show_page_of(Tab*);
+    // Shows a view that is no tab's own, such as the shared new tab page of the window.
+    void show_view(WebContentView&);
     PageHost const& page_host() const { return *m_page_host; }
 
     WindowToolbar& toolbar() const { return *m_toolbar; }

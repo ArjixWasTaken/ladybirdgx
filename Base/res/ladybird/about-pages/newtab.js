@@ -2,6 +2,9 @@
 // the search engine, and the sites that the user visits most. What the user types goes to the browser ("search"), which
 // answers with the URL to go to ("navigate").
 //
+// The new tab page of a window is shared by all of its new tabs, and names itself in its fragment. What the user opens
+// from it goes to the browser ("search", "open"), which opens it in the tab that shows the page, so the page stays.
+//
 // The wallpaper's files have URLs that only this page can load. Everything that a mod or a site names is set as text,
 // or as a CSS value that the browser checked.
 
@@ -17,6 +20,8 @@ const darkAppearance = matchMedia("(prefers-color-scheme: dark)");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 let wallpaper = null;
+
+const sharedPage = location.hash.startsWith("#shared-") ? location.hash.slice(1) : null;
 
 function isWebURL(url) {
     try {
@@ -66,10 +71,11 @@ function renderWallpaper() {
         element = document.createElement("video");
         element.muted = true;
         element.loop = true;
-        element.autoplay = true;
         element.playsInline = true;
         element.setAttribute("playsinline", "");
         if (poster) element.poster = poster;
+        // NB: A page out of sight, such as a tab's own new tab page behind the shared one, plays nothing.
+        element.autoplay = document.visibilityState === "visible";
     } else {
         element = document.createElement("img");
         element.alt = "";
@@ -119,7 +125,29 @@ function renderTopSites(sites) {
 searchForm.addEventListener("submit", event => {
     event.preventDefault();
     const query = searchField.value.trim();
-    if (query) ladybird.sendMessage("search", { query });
+    if (query) ladybird.sendMessage("search", { query, sharedPage });
+});
+
+function openTile(event, inNewTab) {
+    const tile = event.target.closest("a.tile");
+    if (!sharedPage || !tile || !isWebURL(tile.href)) return;
+    event.preventDefault();
+    ladybird.sendMessage("open", { url: tile.href, inNewTab, sharedPage });
+}
+
+speedDial.addEventListener("click", event => {
+    if (event.button !== 0) return;
+    openTile(event, event.ctrlKey || event.metaKey || event.shiftKey);
+});
+speedDial.addEventListener("auxclick", event => {
+    if (event.button === 1) openTile(event, true);
+});
+
+document.addEventListener("visibilitychange", () => {
+    const video = media.querySelector("video");
+    if (!video) return;
+    if (document.visibilityState === "visible") video.play().catch(() => {});
+    else video.pause();
 });
 
 darkAppearance.addEventListener("change", renderWallpaper);

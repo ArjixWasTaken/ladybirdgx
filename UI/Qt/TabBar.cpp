@@ -3922,6 +3922,12 @@ void TabWidget::show_page_of(Tab* tab)
     m_page_host->show_view(&tab->view());
 }
 
+void TabWidget::show_view(WebContentView& view)
+{
+    m_page_host->add_view(view);
+    m_page_host->show_view(&view);
+}
+
 int TabWidget::index_of(Tab* widget) const
 {
     return m_stacked_widget->indexOf(widget);

@@ -38,6 +38,7 @@
 #include <UI/Qt/PasskeyPopover.h>
 #include <UI/Qt/PermissionPromptPopover.h>
 #include <UI/Qt/Popover.h>
+#include <UI/Qt/SharedNewTab.h>
 #include <UI/Qt/SiteSettingsPopover.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SuggestionProvider.h>
@@ -677,8 +678,12 @@ void Tab::initialize(Optional<u64> hub_view_id)
     };
 
     view().on_state_change = [this](Hub::ViewState const& previous_state) {
-        if (previous_state.url != view().url())
+        if (previous_state.url != view().url()) {
+            if (!view().url().scheme().is_empty() && view().url() != URL::about_blank())
+                m_goes_to_shared_new_tab = false;
             emit url_changed();
+            emit shared_new_tab_may_have_changed();
+        }
         if (previous_state.page_mute_state != view().page_mute_state())
             emit audio_state_changed(tab_index());
     };
@@ -1103,6 +1108,7 @@ void Tab::create_tab_context_menu()
 // The window's toolbar can hold the address field while the tab goes away with the window.
 Tab::~Tab()
 {
+    SharedNewTab::tab_will_be_destroyed(*this);
     if (m_deferred_tab.has_value() && m_deferred_tab->discarded_tab_state_id.has_value())
         WebContentView::forget_state_of_discarded_tab(*m_deferred_tab->discarded_tab_state_id);
     if (m_deferred_tab.has_value()) {
@@ -1235,7 +1241,34 @@ void Tab::set_pinned(bool pinned)
 
 void Tab::navigate(URL::URL const& url)
 {
+    m_goes_to_shared_new_tab = SharedNewTab::is_shared_page_for(url);
     view().load_from_user_input(url);
+    emit shared_new_tab_may_have_changed();
+}
+
+// The address field's suggestions cover whichever page the tab shows.
+void Tab::set_suggestions_over_page(bool suggestions_over_page)
+{
+    m_view->set_suggestions_over_page(suggestions_over_page);
+    auto& shared_new_tab = m_window->shared_new_tab();
+    if (shared_new_tab.shown_in() == this && shared_new_tab.view())
+        shared_new_tab.view()->set_suggestions_over_page(suggestions_over_page);
+}
+
+bool Tab::suggestions_are_over_page() const
+{
+    return m_location_edit && m_location_edit->property("autocompleteOpen").toBool();
+}
+
+bool Tab::shows_shared_new_tab() const
+{
+    if (!is_loaded())
+        return false;
+    auto url = view().url();
+    if (SharedNewTab::is_shared_page_for(url))
+        return true;
+    // NB: A new tab has no page of its own until its first one commits.
+    return m_goes_to_shared_new_tab && (url.scheme().is_empty() || url == URL::about_blank());
 }
 
 void Tab::load_html(StringView html)
@@ -1247,6 +1280,7 @@ void Tab::location_edit_return_pressed(String input, Optional<URL::URL> fallback
 {
     if (input.is_empty())
         return;
+    m_goes_to_shared_new_tab = false;
 
     view().set_next_history_visit_transition(WebView::HistoryVisitTransition::Omnibox);
     if (destination_kind == WebView::OmniboxDestinationKind::Search) {
@@ -1622,7 +1656,7 @@ bool Tab::eventFilter(QObject* watched, QEvent* event)
             m_find_in_page->reposition();
     }
     if (watched == m_location_edit && event->type() == QEvent::DynamicPropertyChange && static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == "autocompleteOpen")
-        m_view->set_suggestions_over_page(m_location_edit->property("autocompleteOpen").toBool());
+        set_suggestions_over_page(m_location_edit->property("autocompleteOpen").toBool());
     return QWidget::eventFilter(watched, event);
 }
 

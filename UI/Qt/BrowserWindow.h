@@ -9,6 +9,7 @@
 
 #include <AK/Array.h>
 #include <AK/Optional.h>
+#include <AK/OwnPtr.h>
 #include <AK/ScopeGuard.h>
 #include <AK/kmalloc.h>
 #include <LibURL/URL.h>
@@ -21,6 +22,7 @@
 #include <UI/Qt/MacWindow.h>
 #include <UI/Qt/PageCard.h>
 #include <UI/Qt/SessionStore.h>
+#include <UI/Qt/SharedNewTab.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/TabBar.h>
 #include <UI/Qt/WindowCloseCoordinator.h>
@@ -46,6 +48,7 @@ class WebContentView;
 class BrowserWindow;
 class DevToolsBanner;
 class GXSidebar;
+class SharedNewTab;
 
 // A toast at the top of the page that says which site went full screen or has control of the pointer, and how to take
 // it back.
@@ -216,6 +219,7 @@ public:
     // Opens a window's restored tabs, keeping the session rows the store re-adopted for them.
     void restore_tabs(Vector<RestoredSessionTab> const&, i64 active_tab_index);
     Tab* current_tab() const { return m_current_tab; }
+    SharedNewTab& shared_new_tab() { return *m_shared_new_tab; }
 
     enum class PageCardSlot : u8 {
         RestoreSession,
@@ -252,6 +256,13 @@ public:
     void window_control_buttons_changed();
 
     void show_window_context_menu(QPoint global_position);
+
+    template<typename Callback>
+    void for_each_view(Callback&& callback)
+    {
+        for_each_tab([&](Tab& tab) { callback(tab.view()); });
+        m_shared_new_tab->for_each_view(callback);
+    }
 
     template<typename Callback>
     void for_each_tab(Callback&& callback)
@@ -347,6 +358,8 @@ private:
     Tab& insert_new_tab(Tab&, Web::HTML::ActivateTab, TabLocation, Optional<SessionStore::ReopenedTab>);
     void initialize_tab(Tab*, Optional<SessionStore::ReopenedTab> = {});
     void initialize_tab_view(Tab*);
+    // The current tab's own page, or the shared new tab page in its place.
+    void show_page_of_current_tab();
     void uninitialize_tab(Tab*);
     void update_window_title(QString const&);
     void register_window_with_session_store();
@@ -409,6 +422,7 @@ private:
     WebView::IsPrivate m_is_private { WebView::IsPrivate::No };
 
     TabWidget* m_tabs_container { nullptr };
+    OwnPtr<SharedNewTab> m_shared_new_tab;
     Tab* m_current_tab { nullptr };
 
     struct SidebarLayout {

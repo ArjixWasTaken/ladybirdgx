@@ -36,6 +36,7 @@
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/SessionStore.h>
+#include <UI/Qt/SharedNewTab.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SystemAppearance.h>
 #if defined(AK_OS_MACOS)
@@ -422,6 +423,7 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     : WebView::SettingsObserver(Application::settings())
     , m_is_private(is_private)
     , m_tabs_container(new TabWidget(is_private, this))
+    , m_shared_new_tab(make<SharedNewTab>(*this))
     , m_is_popup_window(is_popup_window)
 {
     static u64 s_next_hub_window_key = 1;
@@ -472,13 +474,13 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
 
     m_screen_observer = new WindowScreenObserver(*this);
     m_screen_observer->on_device_pixel_ratio_change = [this] {
-        for_each_tab([this](auto& tab) {
-            tab.view().set_device_pixel_ratio(m_screen_observer->device_pixel_ratio());
+        for_each_view([this](auto& view) {
+            view.set_device_pixel_ratio(m_screen_observer->device_pixel_ratio());
         });
     };
     m_screen_observer->on_display_metadata_change = [this] {
-        for_each_tab([this](auto& tab) {
-            tab.view().set_display_metadata(m_screen_observer->display_id(), m_screen_observer->refresh_rate(), m_screen_observer->high_dynamic_range_headroom());
+        for_each_view([this](auto& view) {
+            view.set_display_metadata(m_screen_observer->display_id(), m_screen_observer->refresh_rate(), m_screen_observer->high_dynamic_range_headroom());
         });
     };
 
@@ -1142,12 +1144,27 @@ void BrowserWindow::initialize_tab(Tab* tab, Optional<SessionStore::ReopenedTab>
         m_tabs_container->tab_bar()->update_loading_ring_animation();
     });
 
+    QObject::connect(tab, &Tab::shared_new_tab_may_have_changed, this, [this, tab] {
+        if (tab == m_current_tab)
+            show_page_of_current_tab();
+    });
+
     if (tab->is_loaded())
         initialize_tab_view(tab);
     else
         QObject::connect(tab, &Tab::loaded, this, [this, tab] { initialize_tab_view(tab); }, Qt::SingleShotConnection);
 
     initialize_tab_buttons(tab);
+}
+
+void BrowserWindow::show_page_of_current_tab()
+{
+    if (m_current_tab && m_current_tab->shows_shared_new_tab()) {
+        m_shared_new_tab->show_in(*m_current_tab);
+        return;
+    }
+    m_shared_new_tab->withdraw();
+    m_tabs_container->show_page_of(m_current_tab);
 }
 
 void BrowserWindow::initialize_tab_view(Tab* tab)
@@ -1190,6 +1207,7 @@ void BrowserWindow::initialize_tab_view(Tab* tab)
 
 void BrowserWindow::uninitialize_tab(Tab* tab)
 {
+    m_shared_new_tab->withdraw_from(*tab);
     QObject::disconnect(tab, nullptr, this, nullptr);
     if (tab->is_loaded())
         QObject::disconnect(&tab->view(), nullptr, this, nullptr);
@@ -1336,11 +1354,13 @@ void BrowserWindow::set_current_tab(Tab* tab)
 
     m_current_tab = tab;
     m_background_tabs_from_current_tab.clear();
-    m_tabs_container->show_page_of(tab);
+    show_page_of_current_tab();
 
     if (m_current_tab) {
         m_current_tab->clear_attention();
-        m_current_tab->view().set_system_visibility_state(Web::HTML::VisibilityState::Visible);
+        // NB: A tab that shows the shared new tab page keeps its own page out of sight.
+        if (!m_current_tab->shows_shared_new_tab())
+            m_current_tab->view().set_system_visibility_state(Web::HTML::VisibilityState::Visible);
         m_current_tab->view().set_current_tab_of_window(true);
 
         if (auto session_tab_id = m_current_tab->session_tab_id(); session_tab_id.has_value())
@@ -2522,8 +2542,8 @@ void BrowserWindow::resizeEvent(QResizeEvent* event)
     QWidget::resizeEvent(event);
     update_window_border();
 
-    for_each_tab([&](auto& tab) {
-        tab.view().set_window_size({ width(), height() });
+    for_each_view([&](auto& view) {
+        view.set_window_size({ width(), height() });
     });
 
     report_session_window_geometry();
@@ -2575,8 +2595,8 @@ void BrowserWindow::appearance_changed()
     m_tabs_container->update_toolbar_button_visibility();
     m_tabs_container->update_bookmarks_bar_visibility();
 
-    for_each_tab([](Tab& tab) {
-        tab.view().update_palette();
+    for_each_view([](auto& view) {
+        view.update_palette();
     });
 }
 
@@ -2717,8 +2737,8 @@ void BrowserWindow::moveEvent(QMoveEvent* event)
 {
     QWidget::moveEvent(event);
 
-    for_each_tab([&](auto& tab) {
-        tab.view().set_window_position({ x(), y() });
+    for_each_view([&](auto& view) {
+        view.set_window_position({ x(), y() });
     });
 
     report_session_window_geometry();

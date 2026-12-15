@@ -6,15 +6,22 @@
 
 #include <LibMain/Main.h>
 #include <LibTest/TestSuite.h>
+#include <LibURL/InternalURLs.h>
+#include <LibURL/Parser.h>
 #include <LibURL/URL.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BookmarkStore.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/GXModState.h>
 #include <UI/Qt/GXSidebar.h>
+#include <UI/Qt/NewTabPage.h>
+#include <UI/Qt/SharedNewTab.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Tab.h>
+#include <UI/Qt/TabBar.h>
+#include <UI/Qt/WebContentView.h>
 
+#include <AK/JsonObject.h>
 #include <QAbstractButton>
 #include <QAction>
 #include <QCheckBox>
@@ -228,4 +235,89 @@ TEST_CASE(gx_feature_switches_go_through_the_hub_and_back)
     EXPECT(!state.feature("wallpaper"sv)->available);
     state.set_feature_enabled("wallpaper"sv, false);
     EXPECT(QTest::qWaitFor(is_on(false)));
+}
+
+static bool shows_shared_new_tab(BrowserWindow& window, Tab& tab)
+{
+    auto& shared = window.shared_new_tab();
+    return shared.view() && shared.shown_in() == &tab && window.current_tab() == &tab
+        && window.tab_widget().page_host().shows(*shared.view()) && shared.view()->isVisible() && !tab.view().isVisible();
+}
+
+static bool shows_own_page(BrowserWindow& window, Tab& tab)
+{
+    return window.shared_new_tab().shown_in() != &tab && window.tab_widget().page_host().shows(tab.view()) && tab.view().isVisible();
+}
+
+TEST_CASE(new_tabs_of_a_window_show_one_new_tab_page)
+{
+    auto& window = Application::the().new_window({ URL::about_newtab() });
+    auto* first = window.current_tab();
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(window, *first); }));
+    auto* shared_view = window.shared_new_tab().view();
+
+    auto& second = window.new_tab_from_url(URL::about_newtab(), Web::HTML::ActivateTab::Yes, BrowserWindow::TabLocation::after_current_tab());
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(window, second); }));
+    EXPECT_EQ(window.shared_new_tab().view(), shared_view);
+    // NB: Until its own page commits, a tab that navigates replaces it, and has no new tab page to go back to.
+    EXPECT(QTest::qWaitFor([&] { return first->view().url() == URL::about_newtab() && second.view().url() == URL::about_newtab(); }));
+
+    // The page names itself in its fragment, and only to its own window.
+    EXPECT(QTest::qWaitFor([&] { return shared_view->url().fragment().has_value(); }));
+    EXPECT_EQ(SharedNewTab::find(*shared_view->url().fragment()), &window.shared_new_tab());
+
+    // A site opened from the speed dial in a new tab opens beside the tab, as the page asks its window by name. A page of
+    // a private window cannot ask this one.
+    auto open_from_speed_dial = [&](WebView::IsPrivate is_private) {
+        JsonObject data;
+        data.set("url"sv, "http://localhost:1/"_string);
+        data.set("inNewTab"sv, true);
+        data.set("sharedPage"sv, MUST(String::from_utf8(*shared_view->url().fragment())));
+        NewTabPage(0, is_private).received_message("open"_string, data);
+    };
+    auto tabs = window.tab_count();
+    open_from_speed_dial(WebView::IsPrivate::Yes);
+    EXPECT_EQ(window.tab_count(), tabs);
+    open_from_speed_dial(WebView::IsPrivate::No);
+    EXPECT_EQ(window.tab_count(), tabs + 1);
+    EXPECT(shows_shared_new_tab(window, second));
+    EXPECT(window.definitely_close_tab(window.tab_count() - 1));
+
+    // A tab that leaves the new tab page shows its own page, and one that goes back to it shows the shared page again.
+    auto page = URL::Parser::basic_parse("data:text/html,<title>Away</title>"sv).release_value();
+    window.shared_new_tab().open(page, false);
+    EXPECT(QTest::qWaitFor([&] { return shows_own_page(window, second) && second.view().url() == page; }));
+    EXPECT(SharedNewTab::is_shared_page_for(shared_view->url()));
+
+    EXPECT(QTest::qWaitFor([&] { return second.view().can_navigate_back(); }));
+    second.view().traverse_the_history_by_delta(-1);
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(window, second); }));
+
+    // Going to the new tab page from another page joins the shared page too.
+    second.navigate(page);
+    EXPECT(QTest::qWaitFor([&] { return shows_own_page(window, second) && second.view().url() == page; }));
+    second.navigate(URL::about_newtab());
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(window, second); }));
+
+    window.activate_tab(0);
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(window, *first); }));
+
+    // The page outlives the tabs that show it.
+    EXPECT(window.definitely_close_tab(0));
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(window, second); }));
+    EXPECT_EQ(window.shared_new_tab().view(), shared_view);
+
+    // Another window has a page of its own.
+    auto& other_window = Application::the().new_window({ URL::about_newtab() });
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(other_window, *other_window.current_tab()); }));
+    EXPECT(other_window.shared_new_tab().view() != shared_view);
+
+    // A tab that moves to another window shows that window's page.
+    other_window.new_tab_from_url(URL::about_newtab(), Web::HTML::ActivateTab::Yes, BrowserWindow::TabLocation::end());
+    auto* moved = other_window.tab_at(1);
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(other_window, *moved); }));
+    other_window.move_tab_to_window(1, window, 1);
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(window, *moved); }));
+    EXPECT_EQ(window.shared_new_tab().view(), shared_view);
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(other_window, *other_window.current_tab()); }) || !other_window.isVisible());
 }
