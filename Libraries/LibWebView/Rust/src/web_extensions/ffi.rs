@@ -860,7 +860,7 @@ pub unsafe extern "C" fn web_extensions_registry_gx_sound_file(
     });
 }
 
-fn gx_page_style_json(style: &super::registry::GxPageStyle) -> String {
+fn gx_page_style_json(style: &super::registry::GxPageStyle) -> Value {
     let sheets: Vec<serde_json::Value> = style
         .sheets
         .iter()
@@ -872,18 +872,17 @@ fn gx_page_style_json(style: &super::registry::GxPageStyle) -> String {
         "matches": style.entry.matches,
         "sheets": sheets,
     })
-    .to_string()
 }
 
-/// Calls `on_json` with {"mod","key","matches","sheets":[{"path","text"}]} of the active page style of GX mods, if web
-/// modding is on and the style goes into the document with the URL; with an empty URL, whatever the document. See
-/// ExtensionRegistry::gx_page_style().
+/// Calls `on_json` with a JSON array of {"mod","key","matches","sheets":[{"path","text"}]}, the active page styles of
+/// GX mods that go into the document with the URL; with an empty URL, all of them. See
+/// ExtensionRegistry::gx_page_styles().
 ///
 /// # Safety
 /// `registry` must be live, `url` and `principal_url` must lend their bytes for the call, and `on_json` must be safe
 /// to call with `ctx`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_extensions_registry_gx_page_style(
+pub unsafe extern "C" fn web_extensions_registry_gx_page_styles(
     registry: &ExtensionRegistry,
     url: FfiBytes,
     principal_url: FfiBytes,
@@ -894,13 +893,14 @@ pub unsafe extern "C" fn web_extensions_registry_gx_page_style(
     abort_on_panic(|| {
         // SAFETY: The caller lends the bytes.
         let (url, principal_url) = unsafe { (url.to_string_lossy(), principal_url.to_string_lossy()) };
-        let Some(style) = registry.active_gx_page_style() else {
-            return;
-        };
         let principal_url = (!principal_url.is_empty()).then_some(principal_url.as_str());
-        if url.is_empty() || style.applies_to(&url, principal_url, is_top_level) {
-            report(ctx, on_json, &gx_page_style_json(&style));
-        }
+        let styles: Vec<Value> = registry
+            .active_gx_page_styles()
+            .iter()
+            .filter(|style| url.is_empty() || style.applies_to(&url, principal_url, is_top_level))
+            .map(|style| gx_page_style_json(style))
+            .collect();
+        report(ctx, on_json, &Value::Array(styles).to_string());
     });
 }
 

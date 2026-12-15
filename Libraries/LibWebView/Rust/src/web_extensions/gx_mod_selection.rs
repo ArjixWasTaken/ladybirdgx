@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use super::gx_mod::{GxCategory, GxFeature, VariantInfo};
+use super::gx_mod::{self, GxCategory, GxFeature, VariantInfo};
 use super::profile_files::{self, MissingDirectory};
 use super::ui_text::sanitize_ui_text;
 
@@ -56,6 +56,18 @@ struct Stored {
     presets: Vec<Preset>,
     // How loud each sound feature plays, in percent. Presets do not change it.
     volumes: BTreeMap<GxFeature, u8>,
+    // The page style that the user picked for each site, which may be the browser's own. Presets do not change them.
+    site_styles: BTreeMap<String, VariantRef>,
+}
+
+/// The most sites whose page style the user picked that are kept.
+const MAX_SITE_STYLES: usize = 512;
+
+fn variant_ref_from_json(value: &Value) -> Option<VariantRef> {
+    Some(VariantRef {
+        mod_id: value.get("mod")?.as_str()?.to_owned(),
+        variant_id: value.get("variant")?.as_str()?.to_owned(),
+    })
 }
 
 fn choices_to_json(choices: &Choices) -> Value {
@@ -140,10 +152,22 @@ impl Stored {
                     .collect()
             })
             .unwrap_or_default();
+        let site_styles = value
+            .get("site_styles")
+            .and_then(Value::as_object)
+            .map(|sites| {
+                sites
+                    .iter()
+                    .filter_map(|(site, pick)| Some((site.clone(), variant_ref_from_json(pick)?)))
+                    .take(MAX_SITE_STYLES)
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             choices: choices_from_json(value.get("features")),
             presets,
             volumes,
+            site_styles,
         }
     }
 
@@ -158,7 +182,18 @@ impl Stored {
             .iter()
             .map(|(feature, volume)| (feature.key().to_owned(), json!(volume)))
             .collect();
-        json!({ "version": 1, "features": choices_to_json(&self.choices), "presets": presets, "volumes": volumes })
+        let site_styles: Map<String, Value> = self
+            .site_styles
+            .iter()
+            .map(|(site, pick)| (site.clone(), json!({ "mod": pick.mod_id, "variant": pick.variant_id })))
+            .collect();
+        json!({
+            "version": 1,
+            "features": choices_to_json(&self.choices),
+            "presets": presets,
+            "volumes": volumes,
+            "site_styles": site_styles,
+        })
     }
 }
 
@@ -185,6 +220,24 @@ impl GxModSelection {
 
     pub fn presets(&self) -> &[Preset] {
         &self.stored.presets
+    }
+
+    pub fn site_styles(&self) -> &BTreeMap<String, VariantRef> {
+        &self.stored.site_styles
+    }
+
+    /// Picks the page style of the site, which may be the browser's own.
+    pub fn set_site_style(&mut self, site: &str, pick: VariantRef) -> Result<(), String> {
+        self.change(|stored| {
+            if stored.site_styles.get(site) == Some(&pick) {
+                return Ok(((), false));
+            }
+            if !stored.site_styles.contains_key(site) && stored.site_styles.len() >= MAX_SITE_STYLES {
+                return Err("Too many sites have a page style".to_owned());
+            }
+            stored.site_styles.insert(site.to_owned(), pick);
+            Ok(((), true))
+        })
     }
 
     // Changes the picks as the file holds them right then, under a lock that other browsers of the profile take too, so
@@ -245,38 +298,16 @@ impl GxModSelection {
         })
     }
 
-    /// Picks the variants of a mod that was just installed, as GX applies a new mod: each is the variant of its feature
-    /// that the mod gives first.
-    pub fn pick_new_mod(&mut self, mod_id: &str, picks: &[(GxFeature, String)]) -> Result<(), String> {
-        if picks.is_empty() {
-            return Ok(());
-        }
-        self.change(|stored| {
-            for (feature, variant_id) in picks {
-                stored.choices.insert(
-                    *feature,
-                    FeatureChoice {
-                        enabled: true,
-                        source: Some(VariantRef {
-                            mod_id: mod_id.to_owned(),
-                            variant_id: variant_id.clone(),
-                        }),
-                    },
-                );
-            }
-            Ok(((), true))
-        })
-    }
-
     /// Forgets the picks of a mod that was removed, so that a mod that is installed later can be picked instead. Presets
     /// keep them, as a preset is what the user saved.
     pub fn forget_mod(&mut self, mod_id: &str) -> Result<(), String> {
         self.change(|stored| {
-            let before = stored.choices.len();
+            let before = (stored.choices.len(), stored.site_styles.len());
             stored
                 .choices
                 .retain(|_, choice| choice.source.as_ref().is_none_or(|source| source.mod_id != mod_id));
-            Ok(((), stored.choices.len() != before))
+            stored.site_styles.retain(|_, pick| pick.mod_id != mod_id);
+            Ok(((), (stored.choices.len(), stored.site_styles.len()) != before))
         })
     }
 
@@ -419,10 +450,86 @@ pub fn resolve(choice: Option<&FeatureChoice>, feature: GxFeature, catalog: &[Ca
     }
 }
 
+/// The sites that the page styles of the mods restyle, in the order of the mods and of their styles, each with the
+/// mods' variants for it.
+pub fn sites_of_page_styles(catalog: &[CatalogMod]) -> Vec<(String, Vec<(&CatalogMod, &VariantInfo)>)> {
+    let mut sites: Vec<(String, Vec<(&CatalogMod, &VariantInfo)>)> = Vec::new();
+    for catalog_mod in catalog {
+        for variant in catalog_mod.variants_of(GxFeature::WebModding) {
+            let Some((_, site)) = gx_mod::split_site_variant_id(&variant.id) else {
+                continue;
+            };
+            let index = match sites.iter().position(|(known, _)| known == site) {
+                Some(index) => index,
+                None => {
+                    sites.push((site.to_owned(), Vec::new()));
+                    sites.len() - 1
+                }
+            };
+            // NB: A mod offers one style for each site, its first that restyles it.
+            if !sites[index].1.iter().any(|(known, _)| known.id == catalog_mod.id) {
+                sites[index].1.push((catalog_mod, variant));
+            }
+        }
+    }
+    sites
+}
+
+/// The page style that the user picked for the site: that of a mod, which is the mod's variant for the site, as the
+/// picked one may be gone after an update, or the browser's own, as it is until the user picks one, or while the
+/// picked mod is disabled or no longer restyles the site.
+pub fn site_style_pick(
+    site: &str,
+    options: &[(&CatalogMod, &VariantInfo)],
+    site_styles: &BTreeMap<String, VariantRef>,
+) -> Option<VariantRef> {
+    let variant_ref = |(catalog_mod, variant): &(&CatalogMod, &VariantInfo)| VariantRef {
+        mod_id: catalog_mod.id.clone(),
+        variant_id: variant.id.clone(),
+    };
+    match site_styles.get(site) {
+        Some(pick) if pick.is_built_in() => Some(VariantRef::built_in()),
+        Some(pick) => Some(
+            options
+                .iter()
+                .find(|(catalog_mod, _)| catalog_mod.id == pick.mod_id)
+                .map_or_else(VariantRef::built_in, variant_ref),
+        ),
+        // NB: A site that the user never picked a style for keeps its own, so that a mod that is installed restyles
+        //     nothing until the user picks it.
+        None => Some(VariantRef::built_in()),
+    }
+}
+
+/// The page styles that apply, for each site whose pick is a mod's, while web modding is on.
+pub fn active_site_styles(
+    choices: &Choices,
+    site_styles: &BTreeMap<String, VariantRef>,
+    catalog: &[CatalogMod],
+) -> Vec<VariantRef> {
+    if !choices.get(&GxFeature::WebModding).is_some_and(|choice| choice.enabled) {
+        return Vec::new();
+    }
+    sites_of_page_styles(catalog)
+        .iter()
+        .filter_map(|(site, options)| site_style_pick(site, options, site_styles))
+        .filter(|pick| !pick.is_built_in())
+        .collect()
+}
+
 /// The share of the features of each category that are active, and of all features, in percent.
-pub fn percentages(choices: &Choices, catalog: &[CatalogMod]) -> (u8, BTreeMap<GxCategory, u8>) {
+pub fn percentages(
+    choices: &Choices,
+    site_styles: &BTreeMap<String, VariantRef>,
+    catalog: &[CatalogMod],
+) -> (u8, BTreeMap<GxCategory, u8>) {
     let percent = |active: usize, total: usize| (active * 100 + total / 2).checked_div(total).unwrap_or(0) as u8;
-    let is_active = |feature: GxFeature| resolve(choices.get(&feature), feature, catalog).is_some();
+    let is_active = |feature: GxFeature| {
+        if feature == GxFeature::WebModding {
+            return !active_site_styles(choices, site_styles, catalog).is_empty();
+        }
+        resolve(choices.get(&feature), feature, catalog).is_some()
+    };
     let mut categories = BTreeMap::new();
     for category in GxCategory::ALL {
         let features: Vec<GxFeature> = GxFeature::ALL
@@ -517,12 +624,12 @@ mod tests {
             &[(BackgroundMusic, &["0"]), (BrowserSounds, &["0"]), (Wallpaper, &["0"])],
         )];
         let mut choices = Choices::new();
-        assert_eq!(percentages(&choices, &catalog).0, 0);
+        assert_eq!(percentages(&choices, &BTreeMap::new(), &catalog).0, 0);
         choices.insert(BackgroundMusic, choice(true, source("a@crx", "0")));
         choices.insert(BrowserSounds, choice(true, None));
         choices.insert(KeyboardSounds, choice(true, None));
         choices.insert(Wallpaper, choice(false, source("a@crx", "0")));
-        let (overall, categories) = percentages(&choices, &catalog);
+        let (overall, categories) = percentages(&choices, &BTreeMap::new(), &catalog);
         assert_eq!(categories[&GxCategory::Sounds], 67);
         assert_eq!(categories[&GxCategory::Interface], 0);
         assert_eq!(categories[&GxCategory::Effects], 0);
@@ -573,22 +680,19 @@ mod tests {
         let path = directory.path.join("gx_mods.json");
         let mut selection = GxModSelection::load(Some(&path));
         selection.forget_mod("a@crx").unwrap();
-        selection.pick_new_mod("a@crx", &[]).unwrap();
         assert!(!path.exists());
     }
 
     #[test]
-    fn a_new_mod_is_picked_and_a_removed_one_is_forgotten() {
+    fn a_removed_mod_is_forgotten() {
         let mut selection = GxModSelection::load(None);
         selection
-            .pick_new_mod(
-                "a@crx",
-                &[
-                    (GxFeature::Wallpaper, "0".to_owned()),
-                    (GxFeature::Cursors, "dark".to_owned()),
-                ],
-            )
+            .set_feature(GxFeature::Cursors, true, source("a@crx", "dark"))
             .unwrap();
+        selection
+            .set_site_style("opera.com", source("a@crx", "0|opera.com").unwrap())
+            .unwrap();
+        selection.set_site_style("discord.com", VariantRef::built_in()).unwrap();
         selection
             .set_feature(GxFeature::Theme, true, source("b@crx", "0"))
             .unwrap();
@@ -598,6 +702,7 @@ mod tests {
         );
         selection.forget_mod("a@crx").unwrap();
         assert_eq!(selection.choices().keys().collect::<Vec<_>>(), [&GxFeature::Theme]);
+        assert_eq!(selection.site_styles().keys().collect::<Vec<_>>(), ["discord.com"]);
     }
 
     #[test]

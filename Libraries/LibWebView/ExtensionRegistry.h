@@ -211,9 +211,9 @@ public:
         String matches_json;
         Vector<Array<String, 2>> sheets;
     };
-    // The active page style, if web modding is on and it goes into the document with the URL, or with no URL, whatever
-    // the document.
-    Optional<GxPageStyle> gx_page_style(Optional<URL::URL> const& url = {}, Optional<URL::URL> const& principal_url = {}, bool is_top_level = true) const;
+    // The active page styles, one for each site whose pick is a mod's, that go into the document with the URL, or with
+    // no URL, all of them.
+    Vector<GxPageStyle> gx_page_styles(Optional<URL::URL> const& url = {}, Optional<URL::URL> const& principal_url = {}, bool is_top_level = true) const;
     // Whether the page style goes into the document with the URL, whether it is still active or not.
     static bool gx_page_style_applies(GxPageStyle const&, URL::URL const& url, Optional<URL::URL> const& principal_url, bool is_top_level);
     // Whether the page with the URL may load the file of the GX mod at the path, for the page style that restyles it.

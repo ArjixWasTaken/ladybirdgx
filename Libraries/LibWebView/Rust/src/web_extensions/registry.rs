@@ -839,7 +839,7 @@ pub struct ExtensionRegistry {
     /// is not read again each time that it is shown. An entry goes as this registry installs or removes its ID.
     installed_grants: RefCell<HashMap<String, InstalledGrants>>,
     /// The active page style of GX mods, with its style sheets read, kept while it stays the same.
-    gx_page_style: RefCell<Option<std::rc::Rc<GxPageStyle>>>,
+    gx_page_styles: RefCell<Vec<std::rc::Rc<GxPageStyle>>>,
     /// How many times this registry installed or removed each ID, so that a prompt made before goes stale.
     install_generations: HashMap<String, u64>,
     /// The origins of the UUIDs that were forgotten, whose site data the browser is still to delete.
@@ -867,12 +867,7 @@ struct PendingInstall {
     state: InstallState,
     /// Whether the copy loaded from a folder that the install replaces was unloaded for it already.
     unloaded_folder_copy: bool,
-    /// The first variant of each feature that the package provides, if it is a GX mod, which a new install picks.
-    gx_mod_picks: GxModPicks,
 }
-
-/// The first variant of each feature that a GX mod provides, by the variant's ID.
-type GxModPicks = Vec<(GxFeature, String)>;
 
 /// What an install changes: the installed version of the extension, the binding of its ID, and whether a copy of it
 /// loaded from a folder runs.
@@ -1015,7 +1010,7 @@ impl ExtensionRegistry {
                     .as_deref(),
             ),
             installed_grants: RefCell::new(HashMap::new()),
-            gx_page_style: RefCell::new(None),
+            gx_page_styles: RefCell::new(Vec::new()),
             install_generations: HashMap::new(),
             forgotten_origins: Vec::new(),
         }
@@ -1359,7 +1354,7 @@ impl ExtensionRegistry {
         installed::judge_package(package)?;
         let staged_package = self.installed.stage_package(package)?;
         match self.check_staged_package(&staged_package, expected) {
-            Ok((prompt, uuid, gx_mod_picks)) => {
+            Ok((prompt, uuid)) => {
                 let request = self.next_install_request;
                 self.next_install_request += 1;
                 let state = self.install_state(&prompt.id);
@@ -1371,7 +1366,6 @@ impl ExtensionRegistry {
                         uuid,
                         state,
                         unloaded_folder_copy: false,
-                        gx_mod_picks,
                     },
                 );
                 Ok((request, prompt))
@@ -1391,7 +1385,7 @@ impl ExtensionRegistry {
         &self,
         staged_package: &Path,
         expected: Option<&ExpectedPackage>,
-    ) -> Result<(InstallPrompt, String, GxModPicks), InstallError> {
+    ) -> Result<(InstallPrompt, String), InstallError> {
         let given_id = new_undeclared_id();
         let load_staged = |uuid: Option<(&str, &str)>| -> Result<Extension, InstallError> {
             let mut uuids_in_memory = ExtensionUuids::load(None)?;
@@ -1460,17 +1454,7 @@ impl ExtensionRegistry {
         .map_err(InstallError::TooMuchToShow)?;
         prompt.replaces_folder_copy = replaces_folder_copy;
         prompt.gx_mod_contents = extension.gx_mod.as_ref().map(GxMod::contents);
-        let gx_mod_picks = extension
-            .gx_mod
-            .as_ref()
-            .map(|gx_mod| {
-                GxFeature::ALL
-                    .into_iter()
-                    .filter_map(|feature| Some((feature, gx_mod.variants(feature).into_iter().next()?.id)))
-                    .collect()
-            })
-            .unwrap_or_default();
-        Ok((prompt, uuid, gx_mod_picks))
+        Ok((prompt, uuid))
     }
 
     fn install_state(&self, id: &str) -> InstallState {
@@ -1586,7 +1570,8 @@ impl ExtensionRegistry {
     pub fn gx_mod_hub(&self) -> Value {
         let catalog = self.gx_mod_catalog();
         let choices = self.gx_mod_selection.choices();
-        let (overall, percentages) = gx_mod_selection::percentages(choices, &catalog);
+        let site_styles = self.gx_mod_selection.site_styles();
+        let (overall, percentages) = gx_mod_selection::percentages(choices, site_styles, &catalog);
         let preview_json = |preview: &Preview| match preview {
             Preview::None => json!({ "kind": "none" }),
             Preview::Image(path) => json!({ "kind": "image", "path": path }),
@@ -1621,7 +1606,7 @@ impl ExtensionRegistry {
                             .collect();
                         // NB: The browser's own choice comes first, as GX's built-in ones do, once a mod offers the
                         //     feature at all.
-                        if !variants.is_empty() {
+                        if !variants.is_empty() && feature != GxFeature::WebModding {
                             variants.insert(
                                 0,
                                 json!({
@@ -1645,6 +1630,10 @@ impl ExtensionRegistry {
                         if feature.category() == GxCategory::Sounds {
                             entry["volume"] = json!(self.gx_mod_selection.volume(feature));
                         }
+                        if feature == GxFeature::WebModding {
+                            entry["sites"] = self.gx_mod_hub_sites(&catalog);
+                            entry["active"] = json!(null);
+                        }
                         entry
                     })
                     .collect();
@@ -1667,10 +1656,41 @@ impl ExtensionRegistry {
         json!({ "overall": overall, "categories": categories, "presets": presets })
     }
 
+    /// The sites that the page styles of the mods restyle, for about:mods, each with the browser's own choice and that
+    /// of each mod that restyles it, and the one that the user picked:
+    /// [{"site","options":[{"mod","modName","variant","builtIn"}],"active":{"mod","variant"}}].
+    fn gx_mod_hub_sites(&self, catalog: &[CatalogMod]) -> Value {
+        let site_styles = self.gx_mod_selection.site_styles();
+        let sites: Vec<Value> = gx_mod_selection::sites_of_page_styles(catalog)
+            .iter()
+            .map(|(site, options)| {
+                let mut choices = vec![json!({
+                    "mod": gx_mod_selection::BUILT_IN_MOD_ID,
+                    "modName": "Default",
+                    "variant": gx_mod_selection::BUILT_IN_VARIANT_ID,
+                    "builtIn": true,
+                })];
+                choices.extend(options.iter().map(|(catalog_mod, variant)| {
+                    json!({
+                        "mod": catalog_mod.id,
+                        "modName": variant.name.clone().unwrap_or_else(|| catalog_mod.name.clone()),
+                        "variant": variant.id,
+                        "builtIn": false,
+                    })
+                }));
+                let active = gx_mod_selection::site_style_pick(site, options, site_styles)
+                    .map(|pick| json!({ "mod": pick.mod_id, "variant": pick.variant_id }));
+                json!({ "site": site, "options": choices, "active": active })
+            })
+            .collect();
+        Value::Array(sites)
+    }
+
     /// Changes the picks as about:mods asks, with a command of one of these forms:
     /// {"action":"setFeature","feature":"wallpaper","enabled":true,"mod":"<ID>","variant":"<ID>"} (mod and variant
     /// optional), {"action":"savePreset","name":"…"}, {"action":"applyPreset","id":"…"} or
-    /// {"action":"removePreset","id":"…"}.
+    /// {"action":"removePreset","id":"…"}, or {"action":"setSiteStyle","site":"…","mod":"<ID>","variant":"<ID>"},
+    /// with the browser's own as the mod "ladybird" and its variant "default".
     pub fn change_gx_mod_selection(&mut self, command: &Value) -> Result<(), String> {
         let text = |key: &str| command.get(key).and_then(Value::as_str);
         match text("action") {
@@ -1705,6 +1725,35 @@ impl ExtensionRegistry {
                     _ => None,
                 };
                 self.gx_mod_selection.set_feature(feature, enabled, source)
+            }
+            Some("setSiteStyle") => {
+                let site = text("site").ok_or("No site")?;
+                let (Some(mod_id), Some(variant_id)) = (text("mod"), text("variant")) else {
+                    return Err("No page style".to_owned());
+                };
+                let catalog = self.gx_mod_catalog();
+                let sites = gx_mod_selection::sites_of_page_styles(&catalog);
+                let options = &sites
+                    .iter()
+                    .find(|(known, _)| known == site)
+                    .ok_or("No mod restyles that site")?
+                    .1;
+                let pick = if mod_id == gx_mod_selection::BUILT_IN_MOD_ID
+                    && variant_id == gx_mod_selection::BUILT_IN_VARIANT_ID
+                {
+                    VariantRef::built_in()
+                } else if options
+                    .iter()
+                    .any(|(catalog_mod, variant)| catalog_mod.id == mod_id && variant.id == variant_id)
+                {
+                    VariantRef {
+                        mod_id: mod_id.to_owned(),
+                        variant_id: variant_id.to_owned(),
+                    }
+                } else {
+                    return Err("No enabled mod provides that page style".to_owned());
+                };
+                self.gx_mod_selection.set_site_style(site, pick)
             }
             Some("setVolume") => {
                 let feature = text("feature").and_then(GxFeature::from_key).ok_or("Unknown feature")?;
@@ -1989,54 +2038,76 @@ impl ExtensionRegistry {
         })
     }
 
-    /// The active page style of GX mods, with its style sheets read, or none while web modding is off.
-    pub fn active_gx_page_style(&self) -> Option<std::rc::Rc<GxPageStyle>> {
-        let (entry, variant_id, page_style) = self
-            .active_gx_mod_variant(GxFeature::WebModding, |gx_mod, variant_id| {
-                gx_mod.page_styles().into_iter().find(|style| style.id == variant_id)
-            })?;
-        let key = gx_variant_version(entry, &variant_id);
-        if let Some(cached) = &*self.gx_page_style.borrow()
-            && cached.key == key
-            && cached.mod_id == entry.id
-        {
-            return Some(cached.clone());
-        }
-        let package = self.installed.package_path(entry)?;
-        let read = super::extension_files::read_files(&package, &page_style.css, MAX_GX_PAGE_STYLE_SHEET_LENGTH);
-        let mut total = 0;
-        let mut sheets = Vec::new();
-        for (path, bytes) in page_style.css.iter().zip(read) {
-            let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) else {
+    /// The active page styles of GX mods, one for each site whose pick is a mod's, with their style sheets read, or
+    /// none while web modding is off.
+    pub fn active_gx_page_styles(&self) -> Vec<std::rc::Rc<GxPageStyle>> {
+        let catalog = self.gx_mod_catalog();
+        let picks = gx_mod_selection::active_site_styles(
+            self.gx_mod_selection.choices(),
+            self.gx_mod_selection.site_styles(),
+            &catalog,
+        );
+        let cached = self.gx_page_styles.borrow().clone();
+        let mut styles = Vec::new();
+        for pick in picks {
+            let Some(entry) = self.installed.find(&pick.mod_id) else {
                 continue;
             };
-            total += text.len();
-            if total > MAX_GX_PAGE_STYLE_LENGTH {
-                break;
+            let key = gx_variant_version(entry, &pick.variant_id);
+            if let Some(style) = cached.iter().find(|style| style.key == key && style.mod_id == entry.id) {
+                styles.push(style.clone());
+                continue;
             }
-            sheets.push((path.clone(), text));
+            let Some((style_id, site)) = gx_mod::split_site_variant_id(&pick.variant_id) else {
+                continue;
+            };
+            let Ok(Some(page_style)) = self.with_installed_package_info(entry, |info| {
+                let gx_mod = info.gx_mod.as_ref()?;
+                let style = gx_mod.page_styles().into_iter().find(|style| style.id == style_id)?;
+                Some(style.for_site(site))
+            }) else {
+                continue;
+            };
+            let Some(package) = self.installed.package_path(entry) else {
+                continue;
+            };
+            let read = super::extension_files::read_files(&package, &page_style.css, MAX_GX_PAGE_STYLE_SHEET_LENGTH);
+            let mut total = 0;
+            let mut sheets = Vec::new();
+            for (path, bytes) in page_style.css.iter().zip(read) {
+                let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) else {
+                    continue;
+                };
+                total += text.len();
+                if total > MAX_GX_PAGE_STYLE_LENGTH {
+                    break;
+                }
+                sheets.push((path.clone(), text));
+            }
+            styles.push(std::rc::Rc::new(GxPageStyle {
+                mod_id: entry.id.clone(),
+                variant_id: pick.variant_id.clone(),
+                site: site.to_owned(),
+                key,
+                matcher: gx_page_style_matcher(&page_style.matches),
+                entry: page_style,
+                sheets,
+            }));
         }
-        let style = std::rc::Rc::new(GxPageStyle {
-            mod_id: entry.id.clone(),
-            variant_id,
-            key,
-            matcher: gx_page_style_matcher(&page_style.matches),
-            entry: page_style,
-            sheets,
-        });
-        *self.gx_page_style.borrow_mut() = Some(style.clone());
-        Some(style)
+        *self.gx_page_styles.borrow_mut() = styles.clone();
+        styles
     }
 
     /// Whether a page may load the file of the GX mod at the path, for the active page style that restyles it: only an
     /// image or a font, next to one of the style's sheets or below, for a page that the style restyles.
     pub fn may_load_gx_web_mod_asset(&self, mod_id: &str, path: &str, requester_url: &str) -> bool {
-        let Some(style) = self.active_gx_page_style() else {
+        let styles = self.active_gx_page_styles();
+        let Some(style) = styles
+            .iter()
+            .find(|style| style.mod_id == mod_id && style.applies_to(requester_url, None, true))
+        else {
             return false;
         };
-        if style.mod_id != mod_id || !style.applies_to(requester_url, None, true) {
-            return false;
-        }
         let path = path.trim_start_matches('/');
         if path
             .split('/')
@@ -2154,14 +2225,8 @@ impl ExtensionRegistry {
             }
         };
         let id = pending.prompt.id;
-        // NB: A new mod is picked for each feature that it provides, as GX applies a mod that is installed. That the
-        //     picks cannot be kept does not undo the install.
-        if pending.state.installed_version.is_none()
-            && let Err(error) = self.gx_mod_selection.pick_new_mod(&id, &pending.gx_mod_picks)
-        {
-            self.installed_warnings
-                .push(format!("The mod {id} was installed, but not picked: {error}"));
-        }
+        // NB: A new mod applies nothing until the user picks it in about:mods, so that installing it does not undo
+        //     what the user picked before, which they may not have saved as a preset.
         // NB: The UUID that the prompt was made with is the one the extension loads with. If it cannot be kept now,
         //     the extension gets one as it loads, as any other does.
         if let (Ok(uuids), Ok(path)) = (self.uuids.as_mut(), canonical_path_of_file(&path)) {
@@ -2251,12 +2316,13 @@ impl ExtensionRegistry {
     }
 }
 
-/// The active page style of GX mods, that web modding restyles pages with: the mod, the entry, and its style sheets as
-/// read.
+/// An active page style of GX mods, that web modding restyles the pages of a site with: the mod, the entry for the site
+/// alone, and its style sheets as read.
 #[derive(Debug)]
 pub struct GxPageStyle {
     pub mod_id: String,
     pub variant_id: String,
+    pub site: String,
     /// Changes as the mod or the variant does.
     pub key: String,
     pub entry: gx_mod::PageStyle,
@@ -3059,6 +3125,16 @@ mod tests {
     }
 
     // A CRX3 file of a GX mod like the Anime mod of the GX store, with the version, and without the files left out.
+    // Turns every feature of GX mods on, with the first mod's variant of each, as a user does once a mod is installed,
+    // since installing it picks nothing.
+    fn turn_on_every_gx_feature(registry: &mut ExtensionRegistry) {
+        for feature in GxFeature::ALL {
+            registry
+                .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": feature.key(), "enabled": true }))
+                .unwrap();
+        }
+    }
+
     fn gx_mod_package(version: &str, left_out: &[&str]) -> Vec<u8> {
         use super::super::crx::tests::crx3_of;
         use super::super::gx_mod::tests::{ANIME_FILES, anime_manifest};
@@ -3134,6 +3210,9 @@ mod tests {
             .begin_install_package(&gx_mod_package("1.8", &[]), None)
             .unwrap();
         let (id, _) = registry.answer_install(request, true, 10).unwrap().unwrap();
+        // NB: Installing a mod applies none of it.
+        assert_eq!(registry.active_gx_theme(), Value::Null);
+        turn_on_every_gx_feature(&mut registry);
 
         let theme = registry.active_gx_theme();
         assert_eq!(theme["mod"], id.as_str());
@@ -3208,6 +3287,7 @@ mod tests {
             .begin_install_package(&gx_mod_package("1.8", &[]), None)
             .unwrap();
         registry.answer_install(request, true, 10).unwrap().unwrap();
+        turn_on_every_gx_feature(&mut registry);
 
         let sounds = registry.active_gx_sounds();
         let layers = sounds["background_music"]["layers"].as_array().unwrap();
@@ -3298,10 +3378,49 @@ mod tests {
         let (request, _) = registry.begin_install_package(&package, None).unwrap();
         let (id, _) = registry.answer_install(request, true, 10).unwrap().unwrap();
 
-        // NB: A new mod's first variant of each feature is picked.
-        let style = registry.active_gx_page_style().unwrap();
+        let change = |registry: &mut ExtensionRegistry, command: Value| registry.change_gx_mod_selection(&command);
+        let hub_sites = |registry: &ExtensionRegistry| {
+            let hub = registry.gx_mod_hub();
+            hub["categories"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|category| category["features"].as_array().unwrap().clone())
+                .find(|feature| feature["key"] == "web_modding")
+                .unwrap()["sites"]
+                .clone()
+        };
+
+        // NB: Installing a mod picks nothing, so that it changes nothing the user picked before.
+        assert!(registry.active_gx_page_styles().is_empty());
+        let sites = hub_sites(&registry);
+        assert_eq!(sites[0]["site"], "127.0.0.1");
+        assert_eq!(sites[1]["site"], "discord.com");
+        assert_eq!(sites[0]["active"], json!({ "mod": "ladybird", "variant": "default" }));
+        assert_eq!(sites[0]["options"][0]["builtIn"], true);
+        assert_eq!(sites[0]["options"][1]["variant"], "0|127.0.0.1");
+
+        // NB: Each site has its own pick, while web modding is on.
+        change(
+            &mut registry,
+            json!({ "action": "setFeature", "feature": "web_modding", "enabled": true }),
+        )
+        .unwrap();
+        change(
+            &mut registry,
+            json!({ "action": "setSiteStyle", "site": "127.0.0.1", "mod": id, "variant": "0|127.0.0.1" }),
+        )
+        .unwrap();
+        change(
+            &mut registry,
+            json!({ "action": "setSiteStyle", "site": "discord.com", "mod": id, "variant": "1|discord.com" }),
+        )
+        .unwrap();
+        let styles = registry.active_gx_page_styles();
+        assert_eq!(styles.len(), 2);
+        let style = &styles[0];
         assert_eq!(style.mod_id, id);
-        assert_eq!(style.variant_id, "0");
+        assert_eq!(style.site, "127.0.0.1");
         assert_eq!(
             style.sheets,
             [("webmodding/site.css".to_owned(), ":root { --gx-mod: 1 }".to_owned())]
@@ -3309,6 +3428,7 @@ mod tests {
         assert!(style.applies_to("http://127.0.0.1:8080/page", None, true));
         assert!(!style.applies_to("http://127.0.0.1/page", None, false));
         assert!(!style.applies_to("https://example.com/", None, true));
+        assert!(styles[1].applies_to("https://www.discord.com/app", None, true));
 
         let page = "http://127.0.0.1/page";
         assert!(registry.may_load_gx_web_mod_asset(&id, "/webmodding/img/dot.png", page));
@@ -3318,48 +3438,47 @@ mod tests {
         assert!(!registry.may_load_gx_web_mod_asset(&id, "/webmodding/img/dot.png", "https://example.com/"));
         assert!(!registry.may_load_gx_web_mod_asset("other@crx", "/webmodding/img/dot.png", page));
 
-        registry
-            .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "web_modding", "enabled": true, "mod": id, "variant": "1" }))
-            .unwrap();
-        let style = registry.active_gx_page_style().unwrap();
-        assert!(style.applies_to("https://www.discord.com/app", None, true));
-        assert!(!style.applies_to(page, None, true));
-
-        // NB: With the browser's own choice, web modding stays on, but restyles nothing.
-        registry
-            .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "web_modding", "enabled": true, "mod": "ladybird", "variant": "default" }))
-            .unwrap();
-        assert!(registry.active_gx_page_style().is_none());
-        let hub = registry.gx_mod_hub();
-        let web_modding = hub["categories"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|category| category["features"].as_array().unwrap())
-            .find(|feature| feature["key"] == "web_modding")
-            .unwrap()
-            .clone();
-        assert_eq!(web_modding["enabled"], true);
+        // NB: A site that is set to its own style is not restyled, while the others still are.
+        change(
+            &mut registry,
+            json!({ "action": "setSiteStyle", "site": "127.0.0.1", "mod": "ladybird", "variant": "default" }),
+        )
+        .unwrap();
+        let styles = registry.active_gx_page_styles();
+        assert_eq!(styles.len(), 1);
+        assert_eq!(styles[0].site, "discord.com");
+        assert!(!registry.may_load_gx_web_mod_asset(&id, "/webmodding/img/dot.png", page));
         assert_eq!(
-            web_modding["active"],
+            hub_sites(&registry)[0]["active"],
             json!({ "mod": "ladybird", "variant": "default" })
         );
-        assert_eq!(web_modding["variants"][0]["builtIn"], true);
-        assert_eq!(web_modding["variants"].as_array().unwrap().len(), 3);
-        assert!(registry
-            .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "web_modding", "enabled": true, "mod": "ladybird", "variant": "other" }))
-            .is_err());
-        assert!(!registry.may_load_gx_web_mod_asset(&id, "/webmodding/img/dot.png", page));
 
-        registry
-            .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "web_modding", "enabled": false }))
-            .unwrap();
-        assert!(registry.active_gx_page_style().is_none());
-        assert!(!registry.may_load_gx_web_mod_asset(&id, "/webmodding/img/dot.png", page));
+        // NB: A style can only be picked for a site that it restyles.
+        assert!(
+            change(
+                &mut registry,
+                json!({ "action": "setSiteStyle", "site": "127.0.0.1", "mod": id, "variant": "1|discord.com" })
+            )
+            .is_err()
+        );
+        assert!(
+            change(
+                &mut registry,
+                json!({ "action": "setSiteStyle", "site": "example.com", "mod": "ladybird", "variant": "default" })
+            )
+            .is_err()
+        );
+
+        change(
+            &mut registry,
+            json!({ "action": "setFeature", "feature": "web_modding", "enabled": false }),
+        )
+        .unwrap();
+        assert!(registry.active_gx_page_styles().is_empty());
     }
 
     #[test]
-    fn a_new_gx_mod_is_picked_and_the_hub_follows_its_state() {
+    fn a_new_gx_mod_is_not_picked_and_the_hub_follows_its_state() {
         let profile = TemporaryDirectory::new("profile");
         let mut registry = profile_registry(&profile);
         let (request, _) = registry
@@ -3376,7 +3495,10 @@ mod tests {
                 .find(|feature| feature["key"] == key)
                 .unwrap()
         };
-        // NB: The mod provides 8 of the 13 features, which are all picked.
+        // NB: Installing the mod picks none of its features.
+        assert_eq!(registry.gx_mod_hub()["overall"], 0);
+        turn_on_every_gx_feature(&mut registry);
+        // NB: The mod provides 8 of the 13 features, which are all on.
         let hub = registry.gx_mod_hub();
         assert_eq!(hub["overall"], 62);
         let wallpaper = feature(&hub, "wallpaper");
@@ -3432,7 +3554,12 @@ mod tests {
         // NB: The picks of a removed mod are forgotten, but presets keep theirs.
         registry.remove_installed(&id).unwrap();
         let selection = GxModSelection::load(Some(&profile.path.join("Extensions/gx_mods.json")));
-        assert!(selection.choices().is_empty());
+        assert!(
+            selection
+                .choices()
+                .values()
+                .all(|choice| choice.source.as_ref().is_none_or(|source| source.mod_id != id))
+        );
         assert_eq!(selection.presets().len(), 1);
     }
 

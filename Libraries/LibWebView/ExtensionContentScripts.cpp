@@ -70,8 +70,8 @@ void add_to_population(WebContentPage& page, CanonicalDocument* populated_docume
         }
     }
     // NB: The mod only restyles the document, so its scripts do not count as running in it.
-    if (auto style = Application::extension_registry().gx_page_style(initialization.creation_url, principal_url, !navigable->parent()); style.has_value()) {
-        if (auto scripts = gx_page_style_sheets(*style); scripts.has_value())
+    for (auto const& style : Application::extension_registry().gx_page_styles(initialization.creation_url, principal_url, !navigable->parent())) {
+        if (auto scripts = gx_page_style_sheets(style); scripts.has_value())
             initialization.content_scripts.append(scripts.release_value());
     }
     populated_document->did_get_content_scripts(move(extensions_with_content_scripts));
@@ -105,32 +105,64 @@ Optional<Web::WebExtensions::ContentScriptsOfExtension> gx_page_style_sheets(Ext
     return scripts;
 }
 
-// The page style that the open documents have, as it was when it last changed.
-static Optional<ExtensionRegistry::GxPageStyle>& last_gx_page_style()
+// The page styles that the open documents have, as they were when they last changed.
+static Vector<ExtensionRegistry::GxPageStyle>& last_gx_page_styles()
 {
-    static NeverDestroyed<Optional<ExtensionRegistry::GxPageStyle>> style;
-    return *style;
+    static NeverDestroyed<Vector<ExtensionRegistry::GxPageStyle>> styles;
+    return *styles;
 }
 
-static void gx_page_style_did_change(Optional<ExtensionRegistry::GxPageStyle> const& old_style, Optional<ExtensionRegistry::GxPageStyle> const& new_style);
+static void gx_page_styles_did_change(Vector<ExtensionRegistry::GxPageStyle> const& old_styles, Vector<ExtensionRegistry::GxPageStyle> const& new_styles);
+
+static String key_of(ExtensionRegistry::GxPageStyle const& style)
+{
+    return MUST(String::formatted("{}/{}", style.mod_id, style.key));
+}
 
 void gx_page_style_may_have_changed()
 {
-    auto style = Application::extension_registry().gx_page_style();
-    auto key_of = [](Optional<ExtensionRegistry::GxPageStyle> const& style) {
-        return style.has_value() ? MUST(String::formatted("{}/{}", style->mod_id, style->key)) : String {};
+    auto styles = Application::extension_registry().gx_page_styles();
+    auto& last = last_gx_page_styles();
+    auto keys_of = [](Vector<ExtensionRegistry::GxPageStyle> const& styles) {
+        Vector<String> keys;
+        for (auto const& style : styles)
+            keys.append(key_of(style));
+        return keys;
     };
-    auto& last = last_gx_page_style();
-    if (key_of(style) == key_of(last))
+    if (keys_of(styles) == keys_of(last))
         return;
-    gx_page_style_did_change(last, style);
-    last = move(style);
+    gx_page_styles_did_change(last, styles);
+    last = move(styles);
 }
 
-static void gx_page_style_did_change(Optional<ExtensionRegistry::GxPageStyle> const& old_style, Optional<ExtensionRegistry::GxPageStyle> const& new_style)
+// NB: Only the styles that went take their sheets out, and only those that came put theirs in, so that the documents of
+//     the sites whose pick stayed are left alone.
+static void gx_page_styles_did_change(Vector<ExtensionRegistry::GxPageStyle> const& old_styles, Vector<ExtensionRegistry::GxPageStyle> const& new_styles)
 {
-    auto old_sheets = old_style.has_value() ? gx_page_style_sheets(*old_style) : Optional<Web::WebExtensions::ContentScriptsOfExtension> {};
-    auto new_sheets = new_style.has_value() ? gx_page_style_sheets(*new_style) : Optional<Web::WebExtensions::ContentScriptsOfExtension> {};
+    auto is_in = [](Vector<ExtensionRegistry::GxPageStyle> const& styles, ExtensionRegistry::GxPageStyle const& style) {
+        return styles.find_first_index_if([&](auto const& other) { return key_of(other) == key_of(style); }).has_value();
+    };
+    struct Change {
+        ExtensionRegistry::GxPageStyle const& style;
+        Web::WebExtensions::ContentScriptsOfExtension sheets;
+        Web::WebExtensions::ContentInjectionKind kind;
+    };
+    Vector<Change> changes;
+    for (auto const& style : old_styles) {
+        if (!is_in(new_styles, style)) {
+            if (auto sheets = gx_page_style_sheets(style); sheets.has_value())
+                changes.append({ style, sheets.release_value(), Web::WebExtensions::ContentInjectionKind::RemoveStyleSheet });
+        }
+    }
+    for (auto const& style : new_styles) {
+        if (!is_in(old_styles, style)) {
+            if (auto sheets = gx_page_style_sheets(style); sheets.has_value())
+                changes.append({ style, sheets.release_value(), Web::WebExtensions::ContentInjectionKind::InsertStyleSheet });
+        }
+    }
+    if (changes.is_empty())
+        return;
+
     // NB: Nobody awaits the answers, which the Hub drops, as it knows none of their tokens.
     auto send = [](WebContentPage& page, CanonicalNavigable const& navigable, Web::WebExtensions::ContentScriptsOfExtension const& sheets, Web::WebExtensions::ContentInjectionKind kind) {
         Web::WebExtensions::ContentInjection injection {
@@ -149,13 +181,10 @@ static void gx_page_style_did_change(Optional<ExtensionRegistry::GxPageStyle> co
         if (!may_put_content_into(page, document))
             return;
         auto principal_url = principal_url_of(navigable, document.origin());
-        auto applies = [&](Optional<ExtensionRegistry::GxPageStyle> const& style) {
-            return style.has_value() && ExtensionRegistry::gx_page_style_applies(*style, document.creation_url(), principal_url, !navigable.parent());
-        };
-        if (old_sheets.has_value() && applies(old_style))
-            send(page, navigable, *old_sheets, Web::WebExtensions::ContentInjectionKind::RemoveStyleSheet);
-        if (new_sheets.has_value() && applies(new_style))
-            send(page, navigable, *new_sheets, Web::WebExtensions::ContentInjectionKind::InsertStyleSheet);
+        for (auto const& change : changes) {
+            if (ExtensionRegistry::gx_page_style_applies(change.style, document.creation_url(), principal_url, !navigable.parent()))
+                send(page, navigable, change.sheets, change.kind);
+        }
     });
 }
 

@@ -41,7 +41,8 @@ def dot():
     )
 
 
-# Installs a mod with two page styles, one for the test's server and one for another site, with the first picked.
+# Installs a mod with two page styles, one for the test's server and one for another site, with the first picked for
+# the server's site.
 def install_fixture_mod(profile):
     extensions = profile / "data" / "Extensions"
     (extensions / "Installed").mkdir(parents=True)
@@ -77,9 +78,15 @@ def install_fixture_mod(profile):
         "kind": "gxMod",
     }
     (extensions / "InstalledExtensions.json").write_text(json.dumps({"extensions": [entry]}))
-    picked = {"enabled": True, "mod": MOD_ID, "variant": "0"}
     (extensions / "gx_mods.json").write_text(
-        json.dumps({"version": 1, "features": {"web_modding": picked}, "presets": []})
+        json.dumps(
+            {
+                "version": 1,
+                "features": {"web_modding": {"enabled": True}},
+                "presets": [],
+                "site_styles": {"127.0.0.1": {"mod": MOD_ID, "variant": "0|127.0.0.1"}},
+            }
+        )
     )
 
 
@@ -165,6 +172,24 @@ def run_test(webdriver_binary):
                 (function poll() { window.ladybird ? done() : setTimeout(poll, 50); })();
             """)
 
+            # NB: The drawer of web modding has a row for each site, with the site's own style first.
+            rows = run_async("""
+                const done = arguments[0];
+                openDrawer("web_modding");
+                (function poll() {
+                    const groups = [...document.querySelectorAll("#drawer-variants .variant-group")];
+                    if (!groups.length) return setTimeout(poll, 50);
+                    done(groups.map(group => [
+                        group.querySelector("h3").textContent,
+                        [...group.querySelectorAll(".variant")].map(tile => [tile.textContent, tile.getAttribute("aria-pressed")]),
+                    ]));
+                })();
+            """)
+            assert rows == [
+                ["127.0.0.1", [["Default", "false"], ["Anime", "true"]]],
+                ["example.com", [["Default", "true"], ["Anime", "false"]]],
+            ], rows
+
             def change(selection):
                 command("window", {"handle": mods_window})
                 run_async(
@@ -185,29 +210,21 @@ def run_test(webdriver_binary):
             wait_for_property("", "unstyled as web modding turned off")
             assert not loads_image(f"{asset}?off"), "The page loaded an image of a page style that is off"
 
-            change({"action": "setFeature", "feature": "web_modding", "enabled": True, "mod": MOD_ID, "variant": "0"})
+            change({"action": "setFeature", "feature": "web_modding", "enabled": True})
             wait_for_property("1", "restyled as web modding turned on")
 
-            change(
-                {
-                    "action": "setFeature",
-                    "feature": "web_modding",
-                    "enabled": True,
-                    "mod": "ladybird",
-                    "variant": "default",
-                }
-            )
-            wait_for_property("", "unstyled as the built-in choice was picked")
+            # NB: Each site has its own pick: the site's own style, or a mod's.
+            site = {"action": "setSiteStyle", "site": "127.0.0.1"}
+            change(dict(site, mod="ladybird", variant="default"))
+            wait_for_property("", "unstyled as its own style was picked for the site")
 
-            change({"action": "setFeature", "feature": "web_modding", "enabled": True, "mod": MOD_ID, "variant": "0"})
-            wait_for_property("1", "restyled as the mod's page style was picked again")
+            change(dict(site, mod=MOD_ID, variant="0|127.0.0.1"))
+            wait_for_property("1", "restyled as the mod's style was picked for the site again")
 
-            change({"action": "setFeature", "feature": "web_modding", "enabled": True, "mod": MOD_ID, "variant": "1"})
-            wait_for_property("", "unstyled as the page style of another site was picked")
-
+            change({"action": "setSiteStyle", "site": "example.com", "mod": "ladybird", "variant": "default"})
             command("url", {"url": page_url})
-            assert custom_property() == "", "The page style of another site restyled the page"
-            print("PASS: the page styles of mods restyle the sites they name, and follow the user's pick at once")
+            assert custom_property() == "1", "The pick for another site changed the page"
+            print("PASS: the page styles of mods restyle the sites they name, each by the user's pick for it, at once")
         finally:
             if session is not None:
                 helpers["request"](port, "DELETE", f"/session/{session}")

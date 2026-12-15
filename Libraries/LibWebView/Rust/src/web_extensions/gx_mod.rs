@@ -970,24 +970,63 @@ const MAX_PAGE_STYLES: usize = 16;
 const MAX_PAGE_STYLE_FILES: usize = 16;
 const MAX_PAGE_STYLE_MATCHES: usize = 32;
 
-/// The hosts that match patterns name, as a user knows them: "*.opera.com" as "opera.com", once each.
-pub fn hosts_of_match_patterns(patterns: &[String]) -> Vec<String> {
-    let mut hosts = Vec::new();
+/// The site of the page styles that match no site in particular, as "<all_urls>" or "https://*/*" do.
+pub const ALL_SITES: &str = "*";
+
+/// The site that a match pattern names, as a user knows it: "https://*.opera.com/*" as "opera.com", or ALL_SITES; none
+/// for what is no match pattern.
+pub fn site_of_match_pattern(pattern: &str) -> Option<String> {
+    if pattern == "<all_urls>" {
+        return Some(ALL_SITES.to_owned());
+    }
+    let (_, rest) = pattern.split_once("://")?;
+    let host = rest.split('/').next().unwrap_or_default();
+    let host = host.split(':').next().unwrap_or_default();
+    let host = host.trim_start_matches("*.").trim_start_matches("www.");
+    if host.is_empty() || host == "*" {
+        return Some(ALL_SITES.to_owned());
+    }
+    Some(host.to_ascii_lowercase())
+}
+
+/// The sites that match patterns name, once each, in their order.
+pub fn sites_of_match_patterns(patterns: &[String]) -> Vec<String> {
+    let mut sites = Vec::new();
     for pattern in patterns {
-        let Some((_, rest)) = pattern.split_once("://") else {
+        let Some(site) = site_of_match_pattern(pattern) else {
             continue;
         };
-        let host = rest.split('/').next().unwrap_or_default();
-        let host = host.trim_start_matches("*.").trim_start_matches("www.");
-        if host.is_empty() || host == "*" {
-            continue;
-        }
-        let host = host.to_owned();
-        if !hosts.contains(&host) {
-            hosts.push(host);
+        if !sites.contains(&site) {
+            sites.push(site);
         }
     }
-    hosts
+    sites
+}
+
+/// The ID of the variant of web modding that is the page style with the ID, for the site: each site that a page style
+/// restyles is picked on its own.
+pub fn site_variant_id(style_id: &str, site: &str) -> String {
+    format!("{style_id}|{site}")
+}
+
+/// The ID of the page style and the site of a variant of web modding.
+pub fn split_site_variant_id(variant_id: &str) -> Option<(&str, &str)> {
+    variant_id.rsplit_once('|')
+}
+
+impl PageStyle {
+    /// The style, for the pages of the site alone.
+    pub fn for_site(&self, site: &str) -> Self {
+        Self {
+            matches: self
+                .matches
+                .iter()
+                .filter(|pattern| site_of_match_pattern(pattern).as_deref() == Some(site))
+                .cloned()
+                .collect(),
+            ..self.clone()
+        }
+    }
 }
 
 /// The MIME type of a sound of a mod, by its extension. A file of another type is not played.
@@ -1246,21 +1285,23 @@ impl GxMod {
                     .map(|sounds| variant(&sounds.id, &sounds.name, Preview::None))
                     .collect()
             }
-            GxFeature::WebModding => {
-                let variants: Vec<VariantInfo> = self
-                    .page_styles()
-                    .into_iter()
-                    .map(|style| {
-                        // NB: A page style is known by the sites that it restyles.
-                        let name = style
-                            .name
-                            .clone()
-                            .unwrap_or_else(|| hosts_of_match_patterns(&style.matches).join(", "));
-                        variant(&style.id, &name, Preview::None)
-                    })
-                    .collect();
-                variants
-            }
+            // NB: Each site that a page style restyles is a variant of its own, as the user picks a style for each site.
+            GxFeature::WebModding => self
+                .page_styles()
+                .into_iter()
+                .flat_map(|style| {
+                    sites_of_match_patterns(&style.matches)
+                        .into_iter()
+                        .map(|site| {
+                            variant(
+                                &site_variant_id(&style.id, &site),
+                                style.name.as_deref().unwrap_or(""),
+                                Preview::None,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect(),
             GxFeature::Shaders | GxFeature::Fonts => {
                 let Some(value) = feature.other_keys().iter().find_map(|key| self.other.get(*key)) else {
                     return Vec::new();
@@ -1977,9 +2018,25 @@ pub(crate) mod tests {
         assert_eq!(styles.len(), 2);
         assert_eq!(styles[0].css, ["webmodding/opera.css"]);
         assert_eq!(styles[1].id, "1");
-        let variants = gx_mod.variants(GxFeature::WebModding);
-        assert_eq!(variants[0].name.as_deref(), Some("opera.com"));
-        assert_eq!(variants[1].name.as_deref(), Some("discord.com"));
-        assert_eq!(variants.len(), 2);
+        let ids: Vec<String> = gx_mod
+            .variants(GxFeature::WebModding)
+            .into_iter()
+            .map(|variant| variant.id)
+            .collect();
+        assert_eq!(ids, ["0|opera.com", "1|discord.com"]);
+        assert_eq!(site_of_match_pattern("<all_urls>").as_deref(), Some(ALL_SITES));
+        assert_eq!(site_of_match_pattern("*://*/*").as_deref(), Some(ALL_SITES));
+        assert_eq!(
+            site_of_match_pattern("http://127.0.0.1:8080/*").as_deref(),
+            Some("127.0.0.1")
+        );
+        assert_eq!(site_of_match_pattern("not a pattern"), None);
+        let both = PageStyle {
+            id: "0".to_owned(),
+            name: None,
+            css: vec!["a.css".to_owned()],
+            matches: vec!["https://*.opera.com/*".to_owned(), "https://*.discord.com/*".to_owned()],
+        };
+        assert_eq!(both.for_site("discord.com").matches, ["https://*.discord.com/*"]);
     }
 }

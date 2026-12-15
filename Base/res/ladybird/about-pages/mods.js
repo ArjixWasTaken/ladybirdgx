@@ -237,45 +237,60 @@ function renderDrawer() {
     drawerSwitch.disabled = !feature.available;
     document.querySelector("#drawer-empty").hidden = feature.available;
 
-    const active = activeVariant(feature);
     drawerVariants.replaceChildren();
+    // NB: Web modding is picked for each site that the mods restyle, from the site's own style and each mod's.
+    if (feature.sites) {
+        for (const site of feature.sites) {
+            const options = site.options.map(option => ({
+                name: option.modName,
+                isActive: site.active?.mod === option.mod && site.active?.variant === option.variant,
+                change: { action: "setSiteStyle", site: site.site, mod: option.mod, variant: option.variant },
+            }));
+            drawerVariants.append(variantGroup(feature, site.site === "*" ? "All sites" : site.site, options));
+        }
+        return;
+    }
+
+    const active = activeVariant(feature);
     const groups = new Map();
     for (const variant of feature.variants) {
         if (!groups.has(variant.mod)) groups.set(variant.mod, []);
         groups.get(variant.mod).push(variant);
     }
     for (const variants of groups.values()) {
-        const group = document.createElement("section");
-        group.className = "variant-group";
-        const heading = document.createElement("h3");
-        heading.textContent = variants[0].modName;
-        const grid = document.createElement("div");
-        grid.className = "variant-grid";
-        for (const variant of variants) {
-            const button = document.createElement("button");
-            button.className = "variant";
-            const isActive = active === variant;
-            button.setAttribute("aria-pressed", String(isActive));
-            const box = document.createElement("div");
-            box.className = "variant-preview";
-            box.append(preview(feature, variant));
-            const name = document.createElement("span");
-            name.textContent = variant.name;
-            button.append(box, name);
-            button.addEventListener("click", () =>
-                changeSelection({
-                    action: "setFeature",
-                    feature: feature.key,
-                    enabled: true,
-                    mod: variant.mod,
-                    variant: variant.variant,
-                })
-            );
-            grid.append(button);
-        }
-        group.append(heading, grid);
-        drawerVariants.append(group);
+        const options = variants.map(variant => ({
+            name: variant.name,
+            variant,
+            isActive: active === variant,
+            change: { action: "setFeature", feature: feature.key, enabled: true, mod: variant.mod, variant: variant.variant },
+        }));
+        drawerVariants.append(variantGroup(feature, variants[0].modName, options));
     }
+}
+
+// A group of the drawer: a heading, and a tile for each option, which makes its change when it is clicked.
+function variantGroup(feature, title, options) {
+    const group = document.createElement("section");
+    group.className = "variant-group";
+    const heading = document.createElement("h3");
+    heading.textContent = title;
+    const grid = document.createElement("div");
+    grid.className = "variant-grid";
+    for (const option of options) {
+        const button = document.createElement("button");
+        button.className = "variant";
+        button.setAttribute("aria-pressed", String(option.isActive));
+        const box = document.createElement("div");
+        box.className = "variant-preview";
+        box.append(preview(feature, option.variant));
+        const name = document.createElement("span");
+        name.textContent = option.name;
+        button.append(box, name);
+        button.addEventListener("click", () => changeSelection(option.change));
+        grid.append(button);
+    }
+    group.append(heading, grid);
+    return group;
 }
 
 // The volume of a sound feature. A drag is not interrupted by the hub that each change sends back.
