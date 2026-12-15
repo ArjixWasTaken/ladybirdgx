@@ -365,6 +365,9 @@ public:
     void set_tab_icon(int index, QIcon const& icon);
 
     void set_tab_bar_visible(bool visible);
+    // A column of the window's own, such as the GX sidebar, beside the page and below the tab strip. It hides with the
+    // rest of the chrome, as when the page is fullscreen.
+    void set_leading_rail(QWidget*);
 
     enum class NotificationBarSlot : u8 {
         SandboxOff,
@@ -520,6 +523,7 @@ private:
     QBoxLayout* m_notification_bar_column_layout { nullptr };
     Array<NotificationBar*, 2> m_notification_bars {};
     QWidget* m_page_column { nullptr };
+    QPointer<QWidget> m_leading_rail;
     QWidget* m_toolbar_placeholder { nullptr };
     bool m_toolbar_follows_page_column { false };
     QWidget* m_tab_bar_row { nullptr };

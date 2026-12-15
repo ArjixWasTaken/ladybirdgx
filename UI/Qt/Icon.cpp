@@ -401,6 +401,14 @@ static constexpr auto FOLDER_ICON_PATH = "M2.5 2.5h3l2 2h6a1 1 0 0 1 1 1v7a1 1 0
 static constexpr auto FEEDBACK_ICON_PATH = "M4 1.5h7a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-2.5 2.5H7l-2.5 2.5v-2.5H4a2.5 2.5 0 0 1-2.5-2.5V4a2.5 2.5 0 0 1 2.5-2.5zM7.5 4.25v1.6M7.5 8.75v.01"sv;
 // A puzzle piece, with a knob on its top and its right.
 static constexpr auto EXTENSIONS_ICON_PATH = "M2.5 4.5h3a1.5 1.5 0 1 1 3 0h3v3a1.5 1.5 0 1 1 0 3v3h-9z"sv;
+// A chip with an M on it and two legs on each side, for the mods of GX.
+static constexpr auto MODS_ICON_PATH = "M3.5 3.5h8v8h-8zM5.5 9.5v-4l2 2 2-2v4M1.5 5.5h2M1.5 9.5h2M11.5 5.5h2M11.5 9.5h2"sv;
+// A square crossed by diagonal stripes, for the shaders of GX mods.
+static constexpr auto SHADERS_ICON_PATH = "M2.5 2.5h10v10h-10zM2.5 7.5l5-5M2.5 12.5l10-10M7.5 12.5l5-5"sv;
+// A clock, with an arrow that turns back around it.
+static constexpr auto HISTORY_ICON_PATH = "M2.1 9.5a5.6 5.6 0 1 0 .9-5M2.5 1.5v3h3M7.5 4.5v3l2 1.5"sv;
+// A gear: its hub, and eight teeth around it.
+static constexpr auto SETTINGS_ICON_PATH = "M10 7.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M7.5 1.5v2M7.5 11.5v2M1.5 7.5h2M11.5 7.5h2M3.25 3.25l1.4 1.4M10.35 10.35l1.4 1.4M3.25 11.75l1.4-1.4M10.35 4.65l1.4-1.4"sv;
 static constexpr auto EXTERNAL_LINK_ICON_PATH = "M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3M9.5 1.5h4v4M13.5 1.5l-6 6"sv;
 
 // The window controls of Windows and Linux are drawn on a 10 px box in the middle of the icon.
@@ -502,6 +510,14 @@ static StringView chrome_icon_path(ChromeIcon icon)
         return EXTENSIONS_ICON_PATH;
     case ChromeIcon::ExternalLink:
         return EXTERNAL_LINK_ICON_PATH;
+    case ChromeIcon::Mods:
+        return MODS_ICON_PATH;
+    case ChromeIcon::Shaders:
+        return SHADERS_ICON_PATH;
+    case ChromeIcon::History:
+        return HISTORY_ICON_PATH;
+    case ChromeIcon::Settings:
+        return SETTINGS_ICON_PATH;
     case ChromeIcon::ZoomOut:
         return ZOOM_OUT_ICON_PATH;
     case ChromeIcon::Sidebar:

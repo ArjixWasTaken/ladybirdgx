@@ -26,6 +26,7 @@
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/DevToolsBanner.h>
+#include <UI/Qt/GXSidebar.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
@@ -534,6 +535,19 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     }
 
     m_tabs_container->set_new_tab_action(Application::the().new_tab_action());
+
+    // The sidebar of GX, with the mods and the browser's own pages.
+    m_gx_sidebar = new GXSidebar(this, m_is_private == WebView::IsPrivate::Yes);
+    auto open_page = [](StringView page) {
+        return [url = URL::URL::about(page)] { Application::the().activate_or_open_tab_with_url(url); };
+    };
+    m_gx_sidebar->on_mods = open_page("mods"sv);
+    m_gx_sidebar->on_downloads = open_page("downloads"sv);
+    m_gx_sidebar->on_extensions = open_page("extensions"sv);
+    m_gx_sidebar->on_history = open_page("history"sv);
+    m_gx_sidebar->on_bookmarks = open_page("bookmarks"sv);
+    m_gx_sidebar->on_settings = open_page("settings"sv);
+    m_tabs_container->set_leading_rail(m_gx_sidebar);
 
     auto* main_widget = new QWidget(this);
     auto* main_layout = new QVBoxLayout(main_widget);

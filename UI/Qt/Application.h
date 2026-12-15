@@ -249,6 +249,10 @@ public:
     void insert_clipboard_item(Web::Clipboard::SystemClipboardItem);
     virtual bool supports_private_browsing_windows() const override { return true; }
 
+    // Switches to a tab that shows the URL, which it loads again, or else opens it, in the new tab page if that is the
+    // active tab.
+    void activate_or_open_tab_with_url(URL::URL const&);
+
 private:
     class ActionSettingsObserver;
 
@@ -312,7 +316,6 @@ private:
 
     Vector<BookmarkItem::Bookmark> bookmarks_for_all_tabs_in_active_window() const;
     Tab* activate_tab_with_url(URL::URL const&, URL::ExcludeFragment) const;
-    void activate_or_open_tab_with_url(URL::URL const&);
 
     BrowserWindow* window_of_view(u64 view_id) const;
     BrowserWindow* window_for_new_tab(Optional<u64> source_view_id, WebView::IsPrivate) const;

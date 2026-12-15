@@ -10,9 +10,14 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BookmarkStore.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/GXModState.h>
+#include <UI/Qt/GXSidebar.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Tab.h>
 
+#include <QAbstractButton>
 #include <QAction>
+#include <QCheckBox>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QMenu>
@@ -94,4 +99,101 @@ TEST_CASE(middle_click_opens_a_bookmark_in_the_clicked_window)
     EXPECT(QTest::qWaitFor([&] { return window.tab_count() + other_window.tab_count() == 3; }));
     EXPECT_EQ(window.tab_count(), 2);
     EXPECT_EQ(other_window.tab_count(), 1);
+}
+
+TEST_CASE(gx_sidebar_runs_beside_the_page_below_the_tab_strip)
+{
+    auto& window = Application::the().new_window({ URL::about_blank() });
+    auto* sidebar = window.gx_sidebar();
+    VERIFY(sidebar);
+    EXPECT(QTest::qWaitFor([&] { return sidebar->isVisible(); }));
+    auto top_left = sidebar->mapTo(&window, QPoint(0, 0));
+    // NB: The window's frame, where it has one of its own, is outside the central widget.
+    EXPECT_EQ(top_left.x(), window.centralWidget()->mapTo(&window, QPoint(0, 0)).x());
+    // NB: The Ladybird button and the tabs are above it.
+    EXPECT(top_left.y() > 0);
+    auto page_left = window.view().mapTo(&window, QPoint(0, 0)).x();
+    EXPECT(page_left >= top_left.x() + GXSidebar::width);
+
+    // NB: A picture of the window, to look at, where a path is given.
+    if (auto path = qgetenv("LADYBIRD_GX_SIDEBAR_SCREENSHOT"); !path.isEmpty())
+        window.grab().save(QString::fromUtf8(path));
+
+    window.enter_fullscreen();
+    EXPECT(QTest::qWaitFor([&] { return !sidebar->isVisible(); }));
+    window.exit_fullscreen();
+    EXPECT(QTest::qWaitFor([&] { return sidebar->isVisible(); }));
+}
+
+TEST_CASE(gx_sidebar_opens_about_mods_once)
+{
+    auto& window = Application::the().new_window({ URL::about_blank() });
+    auto* mods_button = window.gx_sidebar()->findChild<QAbstractButton*>("LadybirdGXSidebarModsButton");
+    VERIFY(mods_button);
+    auto is_at_mods = [&] { return window.current_tab() && window.current_tab()->url().serialize() == "about:mods"sv; };
+
+    mods_button->click();
+    EXPECT(QTest::qWaitFor(is_at_mods));
+    auto tabs = window.tab_count();
+    window.new_tab_from_url(URL::about_blank(), Web::HTML::ActivateTab::Yes, BrowserWindow::TabLocation::after_current_tab());
+    mods_button->click();
+    EXPECT(QTest::qWaitFor(is_at_mods));
+    EXPECT_EQ(window.tab_count(), tabs + 1);
+}
+
+TEST_CASE(gx_features_popover_has_a_switch_for_each_feature)
+{
+    auto features = MUST(JsonValue::from_string(R"([
+        {"key":"wallpaper","name":"Wallpaper","category":"interface","enabled":true,"available":true,"active":true},
+        {"key":"cursors","name":"Cursors","category":"interface","enabled":false,"available":false,"active":false},
+        {"key":"background_music","name":"Background music","category":"sounds","enabled":false,"available":true,"active":false}
+    ])"sv));
+    GXModState::the().set_features(features);
+
+    auto& window = Application::the().new_window({ URL::about_blank() });
+    auto* sidebar = window.gx_sidebar();
+    sidebar->show_features();
+    auto* popover = sidebar->features_popover();
+    VERIFY(popover);
+    auto switches = popover->findChildren<QCheckBox*>();
+    EXPECT_EQ(switches.size(), 3);
+    auto* wallpaper = popover->findChild<QCheckBox*>("LadybirdGXFeatureSwitch_wallpaper");
+    auto* cursors = popover->findChild<QCheckBox*>("LadybirdGXFeatureSwitch_cursors");
+    VERIFY(wallpaper && cursors);
+    EXPECT(wallpaper->isChecked() && wallpaper->isEnabled());
+    EXPECT(!cursors->isEnabled());
+
+    // NB: The music's button follows its feature, and is the music's switch while a mod has music.
+    EXPECT(sidebar->music_meter().isEnabled());
+    // NB: Its bars rise with the levels of the music, the loudest band of each pair, and fall back once they stop.
+    Vector<u8> levels;
+    levels.resize(16);
+    levels[0] = 255;
+    levels[15] = 128;
+    GXModState::the().set_music_levels(levels);
+    auto const& bars = sidebar->music_meter().shown_levels();
+    EXPECT(QTest::qWaitFor([&] { return bars.first() > 0.95f && bars.last() > 0.45f && bars[3] == 0.0f; }));
+    GXModState::the().set_music_levels({});
+    EXPECT(QTest::qWaitFor([&] { return bars.first() == 0.0f && bars.last() == 0.0f; }));
+    GXModState::the().set_features(MUST(JsonValue::from_string(R"([])"sv)));
+    EXPECT(!sidebar->music_meter().isEnabled());
+    EXPECT(popover->findChildren<QCheckBox*>().isEmpty() || QTest::qWaitFor([&] { return popover->findChildren<QCheckBox*>().isEmpty(); }));
+}
+
+TEST_CASE(gx_feature_switches_go_through_the_hub_and_back)
+{
+    auto& state = GXModState::the();
+    auto is_on = [&](bool on) {
+        return [&state, on] {
+            auto wallpaper = state.feature("wallpaper"sv);
+            return wallpaper.has_value() && wallpaper->enabled == on;
+        };
+    };
+    state.set_feature_enabled("wallpaper"sv, true);
+    EXPECT(QTest::qWaitFor(is_on(true)));
+    // NB: The Hub tells of every feature, though no mod is installed to provide them.
+    EXPECT_EQ(state.features().size(), 13u);
+    EXPECT(!state.feature("wallpaper"sv)->available);
+    state.set_feature_enabled("wallpaper"sv, false);
+    EXPECT(QTest::qWaitFor(is_on(false)));
 }

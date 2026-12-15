@@ -3936,6 +3936,18 @@ void TabWidget::set_new_tab_action(QAction* action)
     connect(m_new_tab_button, &QToolButton::clicked, action, &QAction::trigger);
 }
 
+void TabWidget::set_leading_rail(QWidget* rail)
+{
+    if (m_leading_rail == rail)
+        return;
+    if (m_leading_rail)
+        m_leading_rail->hide();
+    m_leading_rail = rail;
+    if (rail)
+        rail->setParent(this);
+    rebuild_layout();
+}
+
 void TabWidget::set_tab_bar_visible(bool visible)
 {
     if (m_tab_bar_visible == visible)
@@ -4955,11 +4967,16 @@ void TabWidget::rebuild_layout()
             m_vertical_tabs_reserved_space->hide();
             page->show();
         } else if (vertical_tabs_are_on_right()) {
+            if (m_leading_rail)
+                m_vertical_tabs_content_layout->addWidget(m_leading_rail);
             m_vertical_tabs_content_layout->addWidget(page, 1);
             m_vertical_tabs_content_layout->addWidget(m_vertical_tabs_reserved_space);
             m_vertical_tabs_reserved_space->show();
         } else {
+            // NB: The rail comes between the tabs and the page, as the tabs' sidebar holds the window's edge.
             m_vertical_tabs_content_layout->addWidget(m_vertical_tabs_reserved_space);
+            if (m_leading_rail)
+                m_vertical_tabs_content_layout->addWidget(m_leading_rail);
             m_vertical_tabs_content_layout->addWidget(page, 1);
             m_vertical_tabs_reserved_space->show();
         }
@@ -4974,7 +4991,17 @@ void TabWidget::rebuild_layout()
         rebuild_page_column();
 
         m_main_layout->addWidget(m_tab_bar_row);
-        m_main_layout->addWidget(m_page_column, 1);
+        // NB: The rail runs down beside the toolbar and the page, below the tab strip with the Ladybird button.
+        if (m_leading_rail) {
+            auto* row = new QHBoxLayout;
+            row->setContentsMargins(0, 0, 0, 0);
+            row->setSpacing(0);
+            row->addWidget(m_leading_rail);
+            row->addWidget(m_page_column, 1);
+            m_main_layout->addLayout(row, 1);
+        } else {
+            m_main_layout->addWidget(m_page_column, 1);
+        }
         m_page_column->show();
         m_vertical_tabs_content->hide();
     }
@@ -5883,6 +5910,8 @@ void TabWidget::update_tab_chrome_visibility()
     m_toolbar->setVisible(m_tab_bar_visible);
     m_toolbar_placeholder->setVisible(m_tab_bar_visible && m_toolbar_follows_page_column);
     m_vertical_tab_bar_column->setVisible(m_tab_bar_visible && !is_horizontal);
+    if (m_leading_rail)
+        m_leading_rail->setVisible(m_tab_bar_visible);
     place_sidebar_toggle_in_corner();
     update_vertical_tabs_content_separator();
 

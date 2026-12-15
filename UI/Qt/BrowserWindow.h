@@ -45,6 +45,7 @@ class TabBarButton;
 class WebContentView;
 class BrowserWindow;
 class DevToolsBanner;
+class GXSidebar;
 
 // A toast at the top of the page that says which site went full screen or has control of the pointer, and how to take
 // it back.
@@ -177,6 +178,7 @@ public:
 
     WebContentView& view() const { return m_current_tab->view(); }
     WebView::IsPrivate is_private() const { return m_is_private; }
+    GXSidebar* gx_sidebar() const { return m_gx_sidebar; }
     // The window's name in its reports to the Hub.
     u64 hub_window_key() const { return m_hub_window_key; }
     SessionStore& session() const;
@@ -421,6 +423,7 @@ private:
     QPointer<WebContentView> m_page_cards_view;
     Vector<QPointer<Tab>> m_background_tabs_from_current_tab;
     DevToolsBanner* m_devtools_banner { nullptr };
+    GXSidebar* m_gx_sidebar { nullptr };
 
     QWidget* m_menu_bar_window_controls { nullptr };
     QToolButton* m_menu_bar_minimize_window_button { nullptr };

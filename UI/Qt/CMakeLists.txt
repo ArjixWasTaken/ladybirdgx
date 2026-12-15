@@ -40,6 +40,7 @@ add_library(ladybird_impl STATIC
     FeedbackPopover.cpp
     FindInPageWidget.cpp
     GXModState.cpp
+    GXSidebar.cpp
     HiddenPageSizing.cpp
     HistoryPage.cpp
     HubConnection.cpp
