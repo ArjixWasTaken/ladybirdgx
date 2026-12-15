@@ -11,7 +11,7 @@
 
 namespace Ladybird {
 
-// Asks the user for a packed extension, such as an .xpi file, and has the Hub check it and ask whether to install it.
+// Asks the user for a packed extension, such as an .xpi file or a GX mod's .crx file, and has the Hub check it and ask whether to install it.
 void choose_extension_to_install();
 // Asks the user whether to install the extension that the Hub checked, and gives the Hub the answer.
 void show_extension_install_prompt(Hub::ExtensionInstallPrompt const&);

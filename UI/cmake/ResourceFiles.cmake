@@ -48,6 +48,7 @@ set(ABOUT_PAGES
     licenses.html
     logomark-bright.svg
     logomark-dark.svg
+    mods.html
     newtab.html
     settings.html
     support.html

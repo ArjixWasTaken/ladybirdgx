@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="color-scheme" content="light dark" />
+        <title>Mods</title>
+        <link rel="icon" type="image/svg+xml" href="resource://icons/16x16/page-extensions.svg" />
+        <link rel="stylesheet" type="text/css" href="resource://ladybird/ladybird.css" />
+        <link rel="stylesheet" type="text/css" href="resource://ladybird/about-pages/webui.css" />
+        <style>
+            .mod {
+                display: flex;
+                align-items: center;
+                gap: 12px;
+                padding: 12px 16px;
+            }
+
+            .mod + .mod {
+                border-top: 1px solid var(--border-color);
+            }
+
+            .mod-text {
+                flex: 1;
+                min-width: 0;
+            }
+
+            .mod-name {
+                font-weight: 500;
+                overflow-wrap: anywhere;
+            }
+
+            .mod-detail {
+                margin-top: 2px;
+                font-size: 12px;
+                color: var(--secondary-text-color);
+                overflow-wrap: anywhere;
+            }
+
+            .mod-contents {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 4px;
+                margin: 6px 0 0;
+                padding: 0;
+                list-style: none;
+            }
+
+            .mod-contents li {
+                padding: 1px 8px;
+                border: 1px solid var(--border-color);
+                border-radius: 999px;
+                font-size: 12px;
+            }
+
+            #empty {
+                padding: 16px;
+                color: var(--secondary-text-color);
+            }
+
+            .mod-enabled-label {
+                display: flex;
+                align-items: center;
+                gap: 6px;
+            }
+
+            .hidden {
+                display: none;
+            }
+        </style>
+    </head>
+    <body>
+        <header>
+            <h1>Mods</h1>
+            <button id="install" class="primary-button">Install from file…</button>
+        </header>
+        <div class="card">
+            <div id="mods"></div>
+            <div id="empty" class="hidden">No mods installed.</div>
+        </div>
+        <p class="description">
+            Mods are Opera GX mods, from .crx files. Ladybird keeps the mods you install, but doesn’t apply them yet.
+            Other extensions are in <a href="about:extensions">Extensions</a>.
+        </p>
+
+        <template id="mod-template">
+            <section class="mod">
+                <div class="mod-text">
+                    <div class="mod-name"></div>
+                    <div class="mod-detail"></div>
+                    <div class="mod-detail mod-state"></div>
+                    <ul class="mod-contents"></ul>
+                </div>
+                <label class="mod-enabled-label">
+                    <input type="checkbox" class="mod-enabled" />
+                    Enabled
+                </label>
+                <button class="secondary-button mod-remove">Remove</button>
+            </section>
+        </template>
+
+        <script>
+            const modsElement = document.querySelector("#mods");
+            const emptyElement = document.querySelector("#empty");
+            const template = document.querySelector("#mod-template");
+
+            // What the user changed that only takes effect once the browser starts again, as about:extensions tells it.
+            function describeState(mod) {
+                if (mod.removalPending) return "Removed when Ladybird restarts.";
+                if (mod.removed) return "Couldn’t be removed. Try again.";
+                if (!mod.enabled && mod.loaded) return "Disabled when Ladybird restarts.";
+                if (mod.loaded && mod.updatePending) return "Updates when Ladybird restarts.";
+                return "";
+            }
+
+            // The control that has the keyboard focus, by the ID of its mod and its class, so that it keeps the focus
+            // once the list is made anew.
+            function focusedControl() {
+                const control = document.activeElement;
+                const row = control?.closest(".mod");
+                if (!row) return null;
+                const className = ["mod-enabled", "mod-remove"].find(name => control.classList.contains(name));
+                return className ? { id: row.dataset.id, className } : null;
+            }
+
+            function restoreFocus(focused) {
+                if (!focused) return;
+                const row = [...modsElement.children].find(row => row.dataset.id === focused.id);
+                const control = row?.querySelector(`.${focused.className}`);
+                const canTakeFocus = ":not(:disabled):not(.hidden)";
+                const fallback =
+                    row?.querySelector(`input${canTakeFocus}, button${canTakeFocus}`) ??
+                    document.querySelector("#install");
+                (control?.matches(canTakeFocus) ? control : fallback).focus();
+            }
+
+            // NB: What a mod holds is in the browser's words, so all of it is set as text.
+            function render(mods) {
+                const focused = focusedControl();
+                modsElement.replaceChildren();
+                emptyElement.classList.toggle("hidden", mods.length !== 0);
+
+                for (const mod of mods) {
+                    const row = template.content.cloneNode(true).querySelector(".mod");
+                    row.dataset.id = mod.id;
+                    row.querySelector(".mod-name").textContent = mod.name;
+                    row.querySelector(".mod-detail").textContent = `Version ${mod.version}`;
+                    row.querySelector(".mod-state").textContent = describeState(mod);
+
+                    const contents = row.querySelector(".mod-contents");
+                    for (const line of mod.contents ?? []) {
+                        const item = document.createElement("li");
+                        item.textContent = line;
+                        contents.append(item);
+                    }
+
+                    const enabled = row.querySelector(".mod-enabled");
+                    enabled.checked = mod.enabled;
+                    enabled.disabled = mod.removed;
+                    enabled.addEventListener("change", () =>
+                        ladybird.sendMessage("setEnabled", { id: mod.id, enabled: enabled.checked })
+                    );
+
+                    const remove = row.querySelector(".mod-remove");
+                    remove.disabled = mod.removalPending;
+                    remove.addEventListener("click", () => {
+                        if (confirm(`Remove the mod “${mod.name}”?`)) ladybird.sendMessage("remove", { id: mod.id });
+                    });
+
+                    modsElement.append(row);
+                }
+                restoreFocus(focused);
+            }
+
+            document.querySelector("#install").addEventListener("click", () => ladybird.sendMessage("installFromFile"));
+
+            document.addEventListener("WebUIMessage", event => {
+                if (event.detail.name === "loadExtensions") render(event.detail.data);
+            });
+
+            document.addEventListener("WebUILoaded", () => ladybird.sendMessage("loadExtensions"));
+        </script>
+    </body>
+</html>

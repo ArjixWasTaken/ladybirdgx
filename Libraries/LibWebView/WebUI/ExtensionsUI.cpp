@@ -91,8 +91,12 @@ void ExtensionsUI::installed_extensions_changed()
 
 void ExtensionsUI::load_extensions()
 {
+    // NB: about:mods lists the installed GX mods, and about:extensions the other installed extensions.
+    auto lists_gx_mods = host() == "mods"sv;
     JsonArray extensions;
     for (auto const& extension : Application::extension_registry().installed()) {
+        if (extension.is_gx_mod != lists_gx_mods)
+            continue;
         JsonObject object;
         object.set("id"sv, extension.id);
         object.set("name"sv, extension.name);
@@ -119,6 +123,18 @@ void ExtensionsUI::load_extensions()
                 permissions.must_append(move(group_object));
             }
             object.set("permissions"sv, move(permissions));
+        }
+        if (lists_gx_mods) {
+            if (extension.crx_id.has_value())
+                object.set("crxId"sv, *extension.crx_id);
+            if (auto contents = Application::extension_registry().installed_gx_mod_contents(extension.id); contents.is_error()) {
+                warnln("Could not read the contents of the mod {}: {}", extension.id, contents.error());
+            } else {
+                JsonArray lines;
+                for (auto const& line : contents.value())
+                    lines.must_append(line);
+                object.set("contents"sv, move(lines));
+            }
         }
         extensions.must_append(move(object));
     }
