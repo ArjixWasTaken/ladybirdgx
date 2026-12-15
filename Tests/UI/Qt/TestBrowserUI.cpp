@@ -321,3 +321,53 @@ TEST_CASE(new_tabs_of_a_window_show_one_new_tab_page)
     EXPECT_EQ(window.shared_new_tab().view(), shared_view);
     EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(other_window, *other_window.current_tab()); }) || !other_window.isVisible());
 }
+
+static Vector<BrowserWindow*> visible_browser_windows()
+{
+    Vector<BrowserWindow*> windows;
+    for (auto* widget : QApplication::topLevelWidgets()) {
+        if (auto* window = qobject_cast<BrowserWindow*>(widget); window && window->isVisible())
+            windows.append(window);
+    }
+    return windows;
+}
+
+// NB: This closes every other window, so it comes last.
+TEST_CASE(closing_the_last_tab_of_the_only_window_reveals_a_new_tab)
+{
+    auto page = URL::Parser::basic_parse("data:text/html,<title>Last</title>"sv).release_value();
+    auto& window = Application::the().new_window({ page });
+    // NB: A window whose tab still loads its first page waits on that page to close, so the windows are closed once their
+    //     pages have loaded.
+    auto has_settled = [](BrowserWindow& other_window) {
+        for (int i = 0; i < other_window.tab_count(); ++i) {
+            auto* tab = other_window.tab_at(i);
+            if (tab->is_loaded() && (tab->view().is_loading() || tab->view().url().scheme().is_empty() || tab->view().needs_beforeunload_check()))
+                return false;
+        }
+        return true;
+    };
+    for (auto* other_window : visible_browser_windows()) {
+        if (other_window == &window)
+            continue;
+        EXPECT(QTest::qWaitFor([&] { return has_settled(*other_window); }));
+        other_window->close();
+    }
+    EXPECT(QTest::qWaitFor([&] { return visible_browser_windows().size() == 1; }));
+    EXPECT(QTest::qWaitFor([&] { return window.current_tab()->view().url() == page; }));
+
+    auto* closed_tab = window.current_tab();
+    EXPECT(window.definitely_close_tab(0));
+    EXPECT(window.isVisible());
+    EXPECT_EQ(window.tab_count(), 1);
+    EXPECT(window.current_tab() != closed_tab);
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(window, *window.current_tab()); }));
+    EXPECT_EQ(window.focusWidget(), &window.current_tab()->location_edit());
+
+    // A window among others closes with its last tab.
+    auto& other_window = Application::the().new_window({ page });
+    EXPECT(QTest::qWaitFor([&] { return visible_browser_windows().size() == 2; }));
+    EXPECT(other_window.definitely_close_tab(0));
+    EXPECT(QTest::qWaitFor([&] { return visible_browser_windows().size() == 1; }));
+    EXPECT(window.isVisible());
+}

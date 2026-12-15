@@ -1451,6 +1451,17 @@ bool BrowserWindow::close_tab(int index, SessionStore::KeepForReopening keep_for
 {
     cancel_window_close_preflight();
 
+    // As in Opera GX, the only window stays open when its last tab closes, and shows a new tab in its place. The browser
+    // quits from its menu. A window among others, or a popup that a page opened, closes with its last tab.
+    auto window_outlives_its_last_tab = m_tabs_container->count() == 1 && visible_browser_window_count() <= 1 && m_is_popup_window == IsPopupWindow::No;
+    if (window_outlives_its_last_tab) {
+        QPointer<Tab> tab_to_close = m_tabs_container->tab(index);
+        open_new_tab(TabLocation::end());
+        index = tab_index(tab_to_close);
+        if (index < 0)
+            return false;
+    }
+
     if (m_tabs_container->count() == 1 && RemoteDownloads::the().has_active_downloads() && visible_browser_window_count() <= 1) {
         QPointer<Tab> tab_to_close = m_tabs_container->tab(index);
         if (!Application::the().confirm_stop_active_downloads(this))
