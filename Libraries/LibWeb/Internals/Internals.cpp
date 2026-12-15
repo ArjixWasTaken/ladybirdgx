@@ -1522,9 +1522,10 @@ static CSS::CascadeOrigin cascade_origin_from_internals(Bindings::InternalsCSSOr
     return origin == Bindings::InternalsCSSOrigin::User ? CSS::CascadeOrigin::User : CSS::CascadeOrigin::Author;
 }
 
-WebIDL::UnsignedLongLong Internals::insert_css(Utf16String const& css, Bindings::InternalsCSSOrigin origin)
+WebIDL::UnsignedLongLong Internals::insert_css(Utf16String const& css, Bindings::InternalsCSSOrigin origin, Utf16String const& location)
 {
-    return window().associated_document().style_scope().add_injected_style_sheet(css, cascade_origin_from_internals(origin));
+    auto url = location.is_empty() ? Optional<URL::URL> {} : URL::Parser::basic_parse(location.to_utf8_but_should_be_ported_to_utf16());
+    return window().associated_document().style_scope().add_injected_style_sheet(css, cascade_origin_from_internals(origin), move(url));
 }
 
 bool Internals::remove_css(Utf16String const& css, Bindings::InternalsCSSOrigin origin)

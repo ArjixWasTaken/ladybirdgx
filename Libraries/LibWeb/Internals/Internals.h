@@ -198,7 +198,7 @@ public:
     WebIDL::ExceptionOr<bool> has_cookie_for_url(Utf16String const& url, String const& name, String const& value);
 
     bool set_http_memory_cache_enabled(bool enabled);
-    WebIDL::UnsignedLongLong insert_css(Utf16String const& css, Bindings::InternalsCSSOrigin);
+    WebIDL::UnsignedLongLong insert_css(Utf16String const& css, Bindings::InternalsCSSOrigin, Utf16String const& location);
     bool remove_css(Utf16String const& css, Bindings::InternalsCSSOrigin);
     bool remove_css_by_handle(WebIDL::UnsignedLongLong handle);
     bool compiled_script_cache_contains(Utf16String const& url);

@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<div id="target"></div>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const background = () => getComputedStyle(document.getElementById("target")).backgroundImage;
+        const css = "#target { background-image: url(images/dot.png); }";
+
+        // The relative URLs of an extension's style sheet resolve against the sheet, as those of a linked sheet do.
+        const handle = internals.insertCSS(css, "author", "moz-extension://uuid/styles/site.css");
+        println(`with a location: ${background()}`);
+        internals.removeCSSByHandle(handle);
+
+        internals.insertCSS(css, "author");
+        println(`without one, against the document: ${background() === `url("${new URL("images/dot.png", document.baseURI)}")`}`);
+    });
+</script>

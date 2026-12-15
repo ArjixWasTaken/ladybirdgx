@@ -161,6 +161,15 @@ static void run_scripts(DOM::Document& document, ContentScriptsOfExtension const
     }
 }
 
+// The URL that the relative URLs of an extension's style sheet resolve against, as those of a style sheet that the
+// extension linked would.
+static Optional<URL::URL> location_of(ContentScriptFile const& file)
+{
+    if (file.url.is_empty())
+        return {};
+    return URL::Parser::basic_parse(file.url);
+}
+
 static CSS::CascadeOrigin cascade_origin_of(ContentInjection const& injection)
 {
     return injection.is_user_style_sheet ? CSS::CascadeOrigin::User : CSS::CascadeOrigin::Author;
@@ -215,7 +224,7 @@ static void inject_now(DOM::Document& document, ContentInjection const& injectio
         auto& entry = sheets.ensure(document.id(), [&] { return DocumentStyleSheets { document, {} }; });
         for (auto const& file : injection.files) {
             auto text = Utf16String::from_utf8(file.source);
-            auto handle = document.style_scope().add_injected_style_sheet(text, origin);
+            auto handle = document.style_scope().add_injected_style_sheet(text, origin, location_of(file));
             entry.sheets.append({ injection.extension_uuid, move(text), origin, handle });
         }
         callback(ContentInjectionOutcome::Done, {});
@@ -402,10 +411,22 @@ static void run_declared_content_scripts_whose_time_came(DOM::Document& document
         for (auto const& files : to_run) {
             // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/content_scripts
             // INTEROP: The style sheets of content scripts are author style sheets, as in other browsers.
-            for (auto const& style_sheet : files.style_sheets)
-                document.style_scope().add_injected_style_sheet(Utf16String::from_utf8(style_sheet.source), CSS::CascadeOrigin::Author);
-            for (auto const& style_sheet : files.user_style_sheets)
-                document.style_scope().add_injected_style_sheet(Utf16String::from_utf8(style_sheet.source), CSS::CascadeOrigin::User);
+            // NB: The sheets are kept as those of insertCSS() are, so that the browser can take them out again, as it
+            //     does when the user turns off the page styles of a GX mod.
+            auto insert = [&](Vector<ContentScriptFile> const& style_sheets, CSS::CascadeOrigin origin) {
+                if (style_sheets.is_empty())
+                    return;
+                auto& sheets = inserted_style_sheets();
+                sheets.remove_all_matching([](auto const&, auto const& entry) { return !entry.document; });
+                auto& entry = sheets.ensure(document.id(), [&] { return DocumentStyleSheets { document, {} }; });
+                for (auto const& style_sheet : style_sheets) {
+                    auto text = Utf16String::from_utf8(style_sheet.source);
+                    auto handle = document.style_scope().add_injected_style_sheet(text, origin, location_of(style_sheet));
+                    entry.sheets.append({ files.extension_uuid, move(text), origin, handle });
+                }
+            };
+            insert(files.style_sheets, CSS::CascadeOrigin::Author);
+            insert(files.user_style_sheets, CSS::CascadeOrigin::User);
             run_scripts(document, files, files.document_start_scripts);
             run_scripts(document, files, files.document_end_scripts);
             run_scripts(document, files, files.document_idle_scripts);

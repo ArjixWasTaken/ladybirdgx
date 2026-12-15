@@ -1,0 +1,2 @@
+with a location: url("moz-extension://uuid/styles/images/dot.png")
+without one, against the document: true
