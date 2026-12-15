@@ -11,6 +11,7 @@
 #include <LibGfx/SystemTheme.h>
 #include <LibURL/Parser.h>
 #include <LibWebCommon/WebView/Utilities.h>
+#include <LibWebView/Application.h>
 #include <LibWebView/GXModSounds.h>
 #include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/WebUI/ModSoundsUI.h>
@@ -52,6 +53,10 @@ static constexpr int maximum_restarts_after_crashes = 3;
 
 // How often the page's music moves on, while it needs to: the page is hidden, so its own timers barely run.
 static constexpr auto tick_interval = AK::Duration::from_milliseconds(250);
+// NB: Often enough for bars that move with the music, and the page answers each with a few bytes.
+static constexpr auto meter_interval = AK::Duration::from_milliseconds(40);
+static constexpr size_t meter_bands = 16;
+static bool s_music_meter_wanted = false;
 
 // NB: About as much as the most active user makes the music do.
 static constexpr float maximum_activity = 1.2f;
@@ -88,17 +93,23 @@ void GXModSounds::update(JsonValue const& sounds)
     }
     s_the->m_config = sounds;
     s_the->send("config"sv, sounds);
+    s_the->update_meter();
 }
 
 GXModSounds::GXModSounds()
 {
     m_tick_timer = Core::Timer::create_repeating(tick_interval, [this] { send("tick"sv, JsonObject {}); });
+    m_meter_timer = Core::Timer::create_repeating(meter_interval, [this] { send("meter"sv, JsonObject {}); });
 }
 
 GXModSounds::~GXModSounds()
 {
     m_tick_timer->stop();
+    m_meter_timer->stop();
     m_ui = nullptr;
+    // NB: The UI's meter falls silent with the music.
+    if (m_meter_reported_levels)
+        Application::the().gx_mod_music_levels_did_change(Vector<u8> {});
 }
 
 bool GXModSounds::is_running() const
@@ -131,6 +142,7 @@ void GXModSounds::did_crash()
 {
     m_ui = nullptr;
     m_tick_timer->stop();
+    update_meter();
     m_view = nullptr;
     if (++m_restarts_after_crashes > maximum_restarts_after_crashes) {
         warnln("The sounds of mods crashed too often, and are off until the mods change");
@@ -146,6 +158,7 @@ void GXModSounds::page_is_ready(ModSoundsUI& ui)
     m_media_playing = media_is_playing();
     send("config"sv, m_config);
     send_state();
+    update_meter();
 }
 
 void GXModSounds::page_went_away(ModSoundsUI& ui)
@@ -154,12 +167,47 @@ void GXModSounds::page_went_away(ModSoundsUI& ui)
         return;
     m_ui = nullptr;
     update_ticks();
+    update_meter();
 }
 
 void GXModSounds::page_reported_status(JsonValue status)
 {
     m_status = move(status);
     update_ticks();
+}
+
+void GXModSounds::set_music_meter_wanted(bool wanted)
+{
+    s_music_meter_wanted = wanted;
+    if (s_the)
+        s_the->update_meter();
+}
+
+// NB: The page measures the music only while someone sees it: a window of the UI shows the meter, the music plays, and
+//     a window that is not private has the focus. Otherwise the UI's meter falls silent.
+void GXModSounds::update_meter()
+{
+    auto has_music = m_config.is_object() && m_config.as_object().get("background_music"sv).has_value()
+        && !m_config.as_object().get("background_music"sv)->is_null();
+    if (s_music_meter_wanted && m_ui && has_music && m_focused && !m_private_focused) {
+        if (!m_meter_timer->is_active())
+            m_meter_timer->start();
+        return;
+    }
+    m_meter_timer->stop();
+    if (m_meter_reported_levels) {
+        m_meter_reported_levels = false;
+        Application::the().gx_mod_music_levels_did_change(Vector<u8> {});
+    }
+}
+
+void GXModSounds::page_reported_levels(Vector<u8> levels)
+{
+    if (!m_meter_timer->is_active() || levels.size() != meter_bands)
+        return;
+    m_meter_reported_levels = true;
+    m_music_levels = levels;
+    Application::the().gx_mod_music_levels_did_change(move(levels));
 }
 
 void GXModSounds::send(StringView name, JsonValue data)
@@ -211,6 +259,7 @@ void GXModSounds::set_context(bool focused, bool private_focused)
     m_private_focused = private_focused;
     send_state();
     update_ticks();
+    update_meter();
 }
 
 void GXModSounds::view_audibility_did_change()

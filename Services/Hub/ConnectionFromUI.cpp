@@ -21,6 +21,7 @@
 #include <LibWebView/ExtensionActions.h>
 #include <LibWebView/ExtensionMenus.h>
 #include <LibWebView/ExtensionPopup.h>
+#include <LibWebView/ExtensionRegistry.h>
 #include <LibWebView/ExtensionTabs.h>
 #include <LibWebView/GXModSounds.h>
 #include <LibWebView/GamepadManager.h>
@@ -721,6 +722,25 @@ void ConnectionFromUI::gx_mod_sound_context(bool focused, bool private_focused)
         sounds->set_context(focused, private_focused);
 }
 
+void ConnectionFromUI::gx_mod_set_feature(String key, bool enabled)
+{
+    JsonObject command;
+    command.set("action"sv, "setFeature"sv);
+    command.set("feature"sv, key);
+    command.set("enabled"sv, enabled);
+    if (auto result = Application::extension_registry().change_gx_mod_selection(JsonValue { move(command) }.serialized()); result.is_error()) {
+        warnln("Couldn’t change the mods: {}", result.error());
+        return;
+    }
+    Application::the().gx_mod_selection_did_change();
+}
+
+void ConnectionFromUI::gx_mod_music_meter(bool wanted)
+{
+    if (auto* sounds = WebView::GXModSounds::the())
+        sounds->set_music_meter_wanted(wanted);
+}
+
 void ConnectionFromUI::add_web_ui_page(String host, String title)
 {
     WebView::WebUI::add_application_page(move(host), move(title));
@@ -757,6 +777,7 @@ Messages::HubServer::InitializeResponse ConnectionFromUI::initialize()
     state.new_window = options.new_window;
     state.crash_report_directory = WebView::CrashReportStore::the().directory();
     state.gx_appearance = Application::the().gx_appearance();
+    state.gx_mod_features = Application::the().gx_mod_features();
     state.devtools_port = options.devtools_port;
     auto const& profile = Application::profile();
     state.config_directory = profile.paths().config;

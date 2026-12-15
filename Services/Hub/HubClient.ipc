@@ -264,6 +264,8 @@ struct Hub::InitialState {
     bool profile_is_temporary;
     // What the browser applies of GX mods. See WebView::Application::gx_appearance().
     JsonValue gx_appearance;
+    // Whether each feature of GX mods is on and available. See WebView::Application::gx_mod_features().
+    JsonValue gx_mod_features;
 }
 
 [ExistingCpp]
@@ -377,6 +379,9 @@ endpoint HubClient
     pip_close(u64 view_id) =|
     extension_actions_changed(Vector<Hub::ExtensionAction> actions, bool has_loaded_extensions) =|
     gx_appearance_changed(JsonValue appearance) =|
+    gx_mod_features_changed(JsonValue features) =|
+    // How loud the music of GX mods is now, in bands from low to high, each from 0 to 255, while the UI asks for it.
+    gx_mod_music_levels(Vector<u8> levels) =|
     extension_popup_open(u64 view_id, u64 owner_view_id, String extension_id, Gfx::IntSize size) =|
     extension_popup_resize(u64 view_id, Gfx::IntSize size) =|
     extension_popup_close(u64 view_id) =|

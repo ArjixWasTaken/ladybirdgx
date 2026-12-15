@@ -161,6 +161,18 @@ void Application::gx_appearance_did_change()
         ui->async_gx_appearance_changed(gx_appearance());
 }
 
+void Application::gx_mod_features_did_change()
+{
+    if (auto* ui = ConnectionFromUI::the())
+        ui->async_gx_mod_features_changed(gx_mod_features());
+}
+
+void Application::gx_mod_music_levels_did_change(Vector<u8> levels)
+{
+    if (auto* ui = ConnectionFromUI::the())
+        ui->async_gx_mod_music_levels(move(levels));
+}
+
 void Application::show_extension_install_prompt(WebView::ExtensionInstallPrompt const& prompt)
 {
     auto* ui = ConnectionFromUI::the();

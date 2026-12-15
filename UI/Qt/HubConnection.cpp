@@ -13,6 +13,7 @@
 #include <UI/Qt/Bookmarks.h>
 #include <UI/Qt/ExtensionInstall.h>
 #include <UI/Qt/ExtensionPopover.h>
+#include <UI/Qt/GXModState.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/RemoteView.h>
@@ -480,6 +481,16 @@ void HubConnection::pip_close(u64 view_id)
 void HubConnection::gx_appearance_changed(JsonValue appearance)
 {
     Application::the().set_gx_appearance(move(appearance));
+}
+
+void HubConnection::gx_mod_features_changed(JsonValue features)
+{
+    GXModState::the().set_features(features);
+}
+
+void HubConnection::gx_mod_music_levels(Vector<u8> levels)
+{
+    GXModState::the().set_music_levels(levels);
 }
 
 void HubConnection::extension_actions_changed(Vector<Hub::ExtensionAction> actions, bool has_loaded_extensions)

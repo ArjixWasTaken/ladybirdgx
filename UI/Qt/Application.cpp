@@ -66,6 +66,7 @@
 #include <UI/Qt/DownloadsPage.h>
 #include <UI/Qt/EventLoopImplementationQt.h>
 #include <UI/Qt/ExternalURLHandler.h>
+#include <UI/Qt/GXModState.h>
 #include <UI/Qt/HistoryPage.h>
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/NewTabPage.h>
@@ -780,6 +781,7 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
 
     m_settings = make<WebView::Settings>(WebView::Settings::create_from_json(TRY(JsonValue::from_string(state.settings_json))));
     m_gx_appearance = move(state.gx_appearance);
+    GXModState::the().set_features(state.gx_mod_features);
     create_session_store(state.data_directory, state.persists_sessions);
     create_history_store(state.data_directory, state.uses_sql_database);
     m_bookmark_store = make<BookmarkStore>(BookmarkStore::create(LexicalPath::join(state.config_directory, "Bookmarks.json"sv).string(), *m_favicon_store));
@@ -1228,6 +1230,7 @@ void Application::create_platform_actions()
     m_settings = make<WebView::Settings>(WebView::Settings::create_from_json(WebView::Application::settings().serialize_json()));
     m_profile_is_temporary = WebView::Application::profile().is_temporary();
     m_gx_appearance = hub.gx_appearance();
+    GXModState::the().set_features(hub.gx_mod_features());
     create_session_store(WebView::Application::profile().paths().data, hub.persists_sessions());
     create_history_store(WebView::Application::profile().paths().data, WebView::Application::browser_options().disable_sql_database == WebView::DisableSQLDatabase::No);
     m_bookmark_store = make<BookmarkStore>(BookmarkStore::create(LexicalPath::join(WebView::Application::profile().paths().config, "Bookmarks.json"sv).string(), *m_favicon_store));

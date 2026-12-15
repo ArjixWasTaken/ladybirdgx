@@ -161,6 +161,16 @@ def run_test(webdriver_binary):
                 "decoded",
             )
 
+            # NB: The page measures the music as it plays, in 16 bands, while the UI shows its meter.
+            status = ask("loadModSoundsStatus", {"meter": True}, "modSoundsStatus")
+            deadline = time.monotonic() + 30
+            while len(status["levels"]) != 16 or max(status["levels"]) == 0:
+                assert time.monotonic() < deadline, f"The music was never measured: {status}"
+                time.sleep(0.2)
+                status = ask("loadModSoundsStatus", None, "modSoundsStatus")
+            assert all(0 <= level <= 255 for level in status["levels"]), status["levels"]
+            ask("loadModSoundsStatus", {"meter": False}, "modSoundsStatus")
+
             # NB: The sounds are the hidden page's alone, even in a tab that shows the same page.
             assert not loads(SOUND_URL), "about:mods loaded a sound of a mod"
             command("url", {"url": "about:mod-sounds"})

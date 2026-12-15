@@ -1104,6 +1104,19 @@ static void installed_extensions_did_change()
     Application::the().gx_mods_did_change();
 }
 
+void Application::gx_mod_selection_did_change()
+{
+    ExtensionsUI::gx_mod_selection_changed();
+    gx_mods_did_change();
+}
+
+JsonValue Application::gx_mod_features() const
+{
+    if (!m_extension_registry)
+        return JsonArray {};
+    return m_extension_registry->gx_mod_feature_states();
+}
+
 void Application::gx_mods_did_change()
 {
     if (!m_extension_registry)
@@ -1112,6 +1125,7 @@ void Application::gx_mods_did_change()
     if (plays_gx_mod_sounds())
         GXModSounds::update(m_extension_registry->active_gx_sounds());
     ExtensionContentScripts::gx_page_style_may_have_changed();
+    gx_mod_features_did_change();
     auto appearance = m_extension_registry->active_gx_appearance();
     if (appearance.equals(m_gx_appearance))
         return;

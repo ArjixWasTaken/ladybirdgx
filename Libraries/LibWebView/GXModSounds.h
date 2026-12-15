@@ -11,6 +11,7 @@
 #include <AK/OwnPtr.h>
 #include <AK/RefPtr.h>
 #include <AK/String.h>
+#include <AK/Vector.h>
 #include <LibCore/Forward.h>
 #include <LibWebView/Export.h>
 #include <LibWebView/Forward.h>
@@ -40,14 +41,20 @@ public:
     void set_context(bool focused, bool private_focused);
     // A view started or stopped playing sound, which the music makes room for.
     static void view_audibility_did_change();
+    // Whether the UI shows how loud the music is, which the page then measures, about 25 times a second, while a
+    // window that is not private has the focus. See Application::gx_mod_music_levels_did_change().
+    static void set_music_meter_wanted(bool);
 
     bool is_running() const;
     // What the page last reported: what it decoded, its volumes, and whether its music needs ticks.
     JsonValue const& status() const { return m_status; }
+    // The levels of the music that the page last measured.
+    Vector<u8> const& music_levels() const { return m_music_levels; }
 
     // Called by the page's WebUI.
     void page_is_ready(ModSoundsUI&);
     void page_reported_status(JsonValue);
+    void page_reported_levels(Vector<u8>);
     void page_went_away(ModSoundsUI&);
 
     ~GXModSounds();
@@ -60,6 +67,7 @@ private:
     void send(StringView name, JsonValue data);
     void send_state();
     void update_ticks();
+    void update_meter();
     bool media_is_playing() const;
     bool has_sound(StringView event) const;
 
@@ -68,6 +76,9 @@ private:
     JsonValue m_config;
     JsonValue m_status;
     RefPtr<Core::Timer> m_tick_timer;
+    RefPtr<Core::Timer> m_meter_timer;
+    bool m_meter_reported_levels { false };
+    Vector<u8> m_music_levels;
     bool m_focused { true };
     bool m_private_focused { false };
     bool m_media_playing { false };

@@ -304,6 +304,14 @@ JsonValue ExtensionRegistry::gx_mod_hub() const
     return MUST(JsonValue::from_string(json));
 }
 
+JsonValue ExtensionRegistry::gx_mod_feature_states() const
+{
+    String json;
+    FFI::web_extensions_registry_gx_mod_feature_states(m_registry, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    // NB: The crate made the JSON.
+    return MUST(JsonValue::from_string(json));
+}
+
 JsonValue ExtensionRegistry::active_gx_appearance() const
 {
     String json;

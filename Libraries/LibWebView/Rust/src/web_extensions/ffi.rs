@@ -704,6 +704,19 @@ pub unsafe extern "C" fn web_extensions_registry_gx_mod_hub(
     abort_on_panic(|| report(ctx, on_json, &registry.gx_mod_hub().to_string()));
 }
 
+/// Calls `on_json` with the state of each feature of GX mods. See ExtensionRegistry::gx_mod_feature_states().
+///
+/// # Safety
+/// `registry` must be live, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_gx_mod_feature_states(
+    registry: &ExtensionRegistry,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| report(ctx, on_json, &registry.gx_mod_feature_states().to_string()));
+}
+
 /// Changes the picks of GX mods with the JSON command, or calls `on_error`. See
 /// ExtensionRegistry::change_gx_mod_selection(). Returns whether it changed them.
 ///

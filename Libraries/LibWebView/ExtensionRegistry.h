@@ -179,6 +179,9 @@ public:
     // What about:mods shows of the features of GX mods, and the picks of the user. See gx_mod.rs and
     // gx_mod_selection.rs.
     JsonValue gx_mod_hub() const;
+    // Whether each feature of GX mods is on, available and active, for the UI's controls of them:
+    // [{"key","name","category","enabled","available","active"}].
+    JsonValue gx_mod_feature_states() const;
     // Changes the picks of the user, by a JSON command that about:mods sends. See registry.rs.
     ErrorOr<void, String> change_gx_mod_selection(StringView command_json);
     // The packages to read the preview images of mods from, for pairs of a mod's ID and an image's path, or none for

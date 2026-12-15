@@ -153,6 +153,10 @@ endpoint HubServer
     gx_mod_sound(String event) =|
     gx_mod_activity(float amount) =|
     gx_mod_sound_context(bool focused, bool private_focused) =|
+    // Turns a feature of GX mods on or off, as its switch in about:mods does.
+    gx_mod_set_feature(String key, bool enabled) =|
+    // Whether a window of the UI shows how loud the music of GX mods is, which it then gets with gx_mod_music_levels.
+    gx_mod_music_meter(bool wanted) =|
     send_web_ui_message(u64 web_ui_id, String name, JsonValue data) =|
     web_ui_consume_user_activation(u64 web_ui_id) => (bool consumed)
     fetch_search_suggestions(u64 request_id, String engine_name, String query, WebView::IsPrivate is_private) =|

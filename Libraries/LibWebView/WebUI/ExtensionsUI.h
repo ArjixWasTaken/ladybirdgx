@@ -20,6 +20,8 @@ public:
 
     // Tells every open page to list the installed extensions anew.
     static void installed_extensions_changed();
+    // The picks of GX mods changed, so every open about:mods shows them as they are now.
+    static void gx_mod_selection_changed();
 
 private:
     virtual void register_interfaces() override;

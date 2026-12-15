@@ -15,6 +15,10 @@
 "use strict";
 
 const MUSIC = "background_music";
+// The meter of the music, which the UI shows: how finely it measures, how much it smooths, and into how many bands.
+const METER_FFT_SIZE = 256;
+const METER_SMOOTHING = 0.6;
+const METER_BANDS = 16;
 const BROWSER = "browser_sounds";
 const KEYBOARD = "keyboard_sounds";
 
@@ -100,10 +104,34 @@ function audio() {
         [KEYBOARD]: gain(1),
         duck: gain(1),
     };
+    // NB: The music passes through the meter, which measures it as heard, after its volume, for the UI.
+    nodes.meter = context.createAnalyser();
+    nodes.meter.fftSize = METER_FFT_SIZE;
+    nodes.meter.smoothingTimeConstant = METER_SMOOTHING;
     nodes.privacyGate.connect(context.destination);
-    for (const feature of [MUSIC, BROWSER, KEYBOARD]) nodes[feature].connect(nodes.privacyGate);
+    for (const feature of [BROWSER, KEYBOARD]) nodes[feature].connect(nodes.privacyGate);
+    nodes[MUSIC].connect(nodes.meter);
+    nodes.meter.connect(nodes.privacyGate);
     nodes.duck.connect(nodes[MUSIC]);
     return context;
+}
+
+// How loud the music is, in bands from low to high, each from 0 to 255, spread over the frequencies as they are heard:
+// each band is as wide as the last times the same factor.
+function musicLevels() {
+    const bars = new Array(METER_BANDS).fill(0);
+    if (!context || context.state !== "running" || !music.gains.length) return bars;
+    const bins = new Uint8Array(nodes.meter.frequencyBinCount);
+    nodes.meter.getByteFrequencyData(bins);
+    const ratio = Math.pow(bins.length, 1 / METER_BANDS);
+    for (let band = 0; band < METER_BANDS; ++band) {
+        const first = Math.floor(Math.pow(ratio, band));
+        const last = Math.max(first + 1, Math.floor(Math.pow(ratio, band + 1)));
+        let peak = 0;
+        for (let bin = first; bin < last && bin < bins.length; ++bin) peak = Math.max(peak, bins[bin]);
+        bars[band] = peak;
+    }
+    return bars;
 }
 
 // NB: Loudness is heard about as the square of the gain, so a volume of v is a gain of v².
@@ -370,6 +398,8 @@ document.addEventListener("WebUIMessage", event => {
         step();
         activity = Math.min(MAXIMUM_ACTIVITY, activity + Math.max(0, Number(data.amount) || 0));
         report();
+    } else if (name === "meter") {
+        send("levels", { bars: musicLevels() });
     } else if (name === "tick") {
         step();
         report();

@@ -130,6 +130,10 @@ public:
     // Works out again what the browser applies of GX mods, as the picks or the installed mods changed, and tells the
     // pages and the UI if that changed.
     void gx_mods_did_change();
+    // The user changed the picks of GX mods outside about:mods, which every open about:mods then shows.
+    void gx_mod_selection_did_change();
+    // Whether each feature of GX mods is on and available. See ExtensionRegistry::gx_mod_feature_states().
+    JsonValue gx_mod_features() const;
     // Loads the extension in the directory, which must be an absolute path, and starts its background page.
     ErrorOr<NonnullRefPtr<Extension>, String> load_extension(StringView directory);
     // Stops the extension with the ID: its popups and the tabs that show its pages close, without a prompt to unload,
@@ -250,6 +254,11 @@ public:
     // What the browser applies of GX mods changed: the colors of the active theme, or the active wallpaper. See
     // gx_appearance().
     virtual void gx_appearance_did_change() { }
+    // What the user picked of GX mods, or which mods are installed, may have changed. See gx_mod_features().
+    virtual void gx_mod_features_did_change() { }
+    // How loud the music of GX mods is now, in 16 bands from low to high, each from 0 to 255; none once it is not
+    // measured. See GXModSounds::set_music_meter_wanted().
+    virtual void gx_mod_music_levels_did_change(Vector<u8>) { }
     // Whether this process plays the sounds of GX mods, which only the browser process that has the UI's windows does.
     virtual bool plays_gx_mod_sounds() const { return false; }
     // Asks the user whether to install the extension, which the UI answers with answer_extension_install(). A browser

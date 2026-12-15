@@ -92,6 +92,15 @@ void ExtensionsUI::register_interfaces()
 
 static void forget_mod_previews();
 
+// NB: Every open about:mods shows the picks as they are now, as another page, or the UI, may have changed them.
+void ExtensionsUI::gx_mod_selection_changed()
+{
+    for (auto* page : *s_open_pages) {
+        if (page->has_client() && page->host() == "mods"sv)
+            page->load_mods_hub();
+    }
+}
+
 void ExtensionsUI::installed_extensions_changed()
 {
     forget_mod_previews();
@@ -162,19 +171,26 @@ void ExtensionsUI::register_mods_hub_interfaces()
             return;
         if (auto result = Application::extension_registry().change_gx_mod_selection(data.serialized()); result.is_error())
             warnln("Couldn’t change the mods: {}", result.error());
-        // NB: Every open about:mods shows the picks as they are now, as another may have changed them too.
-        for (auto* page : *s_open_pages) {
-            if (page->has_client() && page->host() == "mods"sv)
-                page->load_mods_hub();
-        }
+        gx_mod_selection_changed();
         Application::the().gx_mods_did_change();
     });
     // NB: What the page that plays the sounds of mods reports, for tests.
-    register_interface("loadModSoundsStatus"sv, [this](auto const&) {
+    register_interface("loadModSoundsStatus"sv, [this](auto const& data) {
+        // NB: A test can have the music measured, as a window that shows the meter of the music does.
+        if (data.is_object()) {
+            if (auto meter = data.as_object().get_bool("meter"sv); meter.has_value())
+                GXModSounds::set_music_meter_wanted(*meter);
+        }
         JsonObject status;
         auto* sounds = GXModSounds::the();
         status.set("running"sv, sounds && sounds->is_running());
         status.set("status"sv, sounds ? sounds->status() : JsonValue {});
+        JsonArray levels;
+        if (sounds) {
+            for (auto level : sounds->music_levels())
+                levels.must_append(level);
+        }
+        status.set("levels"sv, move(levels));
         async_send_message("modSoundsStatus"_string, move(status));
     });
     register_interface("loadPreviews"sv, [this](auto const& data) {

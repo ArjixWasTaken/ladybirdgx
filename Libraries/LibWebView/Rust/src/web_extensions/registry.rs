@@ -1656,6 +1656,40 @@ impl ExtensionRegistry {
         json!({ "overall": overall, "categories": categories, "presets": presets })
     }
 
+    /// Whether each feature of GX mods is on, and whether an installed mod provides it, for the UI's controls of them:
+    /// [{"key","name","category","enabled","available","active"}], in the order that about:mods shows them. A feature
+    /// is active when it is on and a mod's variant applies, as web modding is when it restyles a site.
+    pub fn gx_mod_feature_states(&self) -> Value {
+        let hub = self.gx_mod_hub();
+        let mut states = Vec::new();
+        for category in hub["categories"].as_array().into_iter().flatten() {
+            for feature in category["features"].as_array().into_iter().flatten() {
+                let active = match feature.get("sites").and_then(Value::as_array) {
+                    Some(sites) => {
+                        feature["enabled"] == true
+                            && sites.iter().any(|site| {
+                                site["active"]["mod"]
+                                    .as_str()
+                                    .is_some_and(|id| id != gx_mod_selection::BUILT_IN_MOD_ID)
+                            })
+                    }
+                    None => feature["active"]["mod"]
+                        .as_str()
+                        .is_some_and(|id| id != gx_mod_selection::BUILT_IN_MOD_ID),
+                };
+                states.push(json!({
+                    "key": feature["key"],
+                    "name": feature["name"],
+                    "category": category["key"],
+                    "enabled": feature["enabled"],
+                    "available": feature["available"],
+                    "active": active,
+                }));
+            }
+        }
+        Value::Array(states)
+    }
+
     /// The sites that the page styles of the mods restyle, for about:mods, each with the browser's own choice and that
     /// of each mod that restyles it, and the one that the user picked:
     /// [{"site","options":[{"mod","modName","variant","builtIn","preview"}],"active":{"mod","variant"}}].
@@ -3502,7 +3536,41 @@ mod tests {
         };
         // NB: Installing the mod picks none of its features.
         assert_eq!(registry.gx_mod_hub()["overall"], 0);
+        let state_of = |registry: &ExtensionRegistry, key: &str| {
+            registry
+                .gx_mod_feature_states()
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|state| state["key"] == key)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(registry.gx_mod_feature_states().as_array().unwrap().len(), 13);
+        let wallpaper = state_of(&registry, "wallpaper");
+        assert_eq!(
+            (
+                &wallpaper["enabled"],
+                &wallpaper["available"],
+                &wallpaper["active"],
+                &wallpaper["category"]
+            ),
+            (&json!(false), &json!(true), &json!(false), &json!("interface"))
+        );
+        let available = registry
+            .gx_mod_feature_states()
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|state| state["available"] == true)
+            .count();
+        assert_eq!(available, 8);
         turn_on_every_gx_feature(&mut registry);
+        let wallpaper = state_of(&registry, "wallpaper");
+        assert_eq!(
+            (&wallpaper["enabled"], &wallpaper["active"]),
+            (&json!(true), &json!(true))
+        );
         // NB: The mod provides 8 of the 13 features, which are all on.
         let hub = registry.gx_mod_hub();
         assert_eq!(hub["overall"], 62);
