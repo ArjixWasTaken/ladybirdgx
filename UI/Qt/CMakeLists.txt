@@ -50,6 +50,7 @@ add_library(ladybird_impl STATIC
     Menu.cpp
     NativeTextEditingLineEdit.cpp
     NativeWindowContainer.cpp
+    NewTabPage.cpp
     NotificationBar.cpp
     PageCard.cpp
     PerformanceMonitorWidget.cpp

@@ -52,6 +52,7 @@
 #include <LibWebView/ExtensionWebNavigation.h>
 #include <LibWebView/ExtensionWebRequests.h>
 #include <LibWebView/FileSystemStore.h>
+#include <LibWebView/GXModAppearance.h>
 #include <LibWebView/GXStore.h>
 #include <LibWebView/GamepadManager.h>
 #include <LibWebView/IndexedDBRegistry.h>
@@ -1873,8 +1874,47 @@ void WebContentPage::did_request_file(ByteString path, i32 request_id)
 
 // A process that hosts an extension's pages may load each of its files, and any other only the web-accessible files of
 // extensions. The response does not tell a file the process may not load from one that does not exist.
+// The new tab page, and no other, may load the files of the active wallpaper of GX mods, which it names by their place in
+// the wallpaper: resource://gx-mod/wallpaper/<dark|light>/<image|first-frame>. A private window's too, as mods change
+// only how Ladybird looks.
+void WebContentPage::serve_gx_mod_wallpaper(URL::URL const& url, StringView method, Optional<Web::HTML::CrossProcessId> client_document_id, i32 request_id)
+{
+    auto refuse = [&] { async_handle_extension_resource_return(request_id, {}, {}); };
+    if (method != "GET"sv || client().hosted_web_ui() != "newtab"sv || !client_document_id.has_value())
+        return refuse();
+    // NB: Without site isolation, a process that hosted the new tab page goes on to host other pages, so the document
+    //     that asks must be the new tab page itself.
+    auto document = hosted_document_with_id(*client_document_id);
+    if (!document || document->web_ui_host() != "newtab"sv)
+        return refuse();
+    if (url.path_segment_count() != 3 || url.path_segment_at_index(0) != "wallpaper"sv)
+        return refuse();
+    auto file = Application::extension_registry().gx_wallpaper_file(url.path_segment_at_index(1), url.path_segment_at_index(2));
+    if (!file.has_value())
+        return refuse();
+
+    GXModAppearance::read_wallpaper_file(*file, [page = NonnullRefPtr { *this }, mime = file->mime.to_byte_string(), request_id](Optional<ByteBuffer> bytes) {
+        if (!page->is_open())
+            return;
+        if (!bytes.has_value()) {
+            page->async_handle_extension_resource_return(request_id, {}, {});
+            return;
+        }
+        Vector<HTTP::Header> headers;
+        headers.append({ "Content-Type"sv, mime });
+        headers.append({ "Content-Length"sv, ByteString::number(bytes->size()) });
+        headers.append({ "X-Content-Type-Options"sv, "nosniff"sv });
+        headers.append({ "Cache-Control"sv, "no-cache"sv });
+        page->async_handle_extension_resource_return(request_id, bytes.release_value(), move(headers));
+    });
+}
+
 void WebContentPage::did_request_extension_resource(URL::URL url, ByteString method, Optional<Web::HTML::CrossProcessId> client_document_id, Optional<URL::URL> document_url, Optional<URL::URL> url_that_redirected, ByteString web_request_type, i32 request_id)
 {
+    if (url.scheme() == "resource"sv && url.serialized_host() == "gx-mod"sv) {
+        serve_gx_mod_wallpaper(url, method, client_document_id, request_id);
+        return;
+    }
     auto extension = Application::extension_registry().extension_for_url(url);
     // FIXME: Let extensions run in private sessions once the user can allow them to.
     if (!extension || !HTTP::is_method(method) || client().is_private() == IsPrivate::Yes) {

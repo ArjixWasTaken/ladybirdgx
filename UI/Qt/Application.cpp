@@ -67,6 +67,7 @@
 #include <UI/Qt/ExternalURLHandler.h>
 #include <UI/Qt/HistoryPage.h>
 #include <UI/Qt/Menu.h>
+#include <UI/Qt/NewTabPage.h>
 #include <UI/Qt/PageCard.h>
 #include <UI/Qt/PictureInPictureWindow.h>
 #include <UI/Qt/PlainText.h>
@@ -1202,6 +1203,7 @@ void Application::set_gx_appearance(JsonValue appearance)
 {
     m_gx_appearance = move(appearance);
     SystemAppearance::the().apply_mod_theme(gx_mod_theme());
+    NewTabPage::wallpaper_changed();
 }
 
 void Application::create_platform_actions()
@@ -1266,6 +1268,9 @@ void Application::initialize_platform_actions(PageOptions const& options)
     });
     m_web_ui_pages->register_page("version"_string, "Version"_string, [](u64 web_ui_id, WebView::IsPrivate) -> NonnullOwnPtr<WebUIPage> {
         return make<VersionPage>(web_ui_id);
+    });
+    m_web_ui_pages->register_page("newtab"_string, "New Tab"_string, [](u64 web_ui_id, WebView::IsPrivate is_private) -> NonnullOwnPtr<WebUIPage> {
+        return make<NewTabPage>(web_ui_id, is_private);
     });
 
     if (m_application) {

@@ -36,6 +36,7 @@ if (BUILD_TESTING AND NOT WIN32)
     # AppKit view, which only the Cocoa platform makes.
     if (LINUX)
         ladybird_python_test(test-webdriver-graphical-pointer-actions.py ARGS $<TARGET_FILE:WebDriver>)
+        ladybird_python_test(test-webdriver-new-tab.py ARGS $<TARGET_FILE:WebDriver>)
     endif()
 
     ladybird_python_test(test-webdriver-bidi.py ARGS $<TARGET_FILE:WebDriver>)

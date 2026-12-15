@@ -52,7 +52,9 @@ set(ABOUT_PAGES
     mods.css
     mods.html
     mods.js
+    newtab.css
     newtab.html
+    newtab.js
     settings.html
     support.html
     version.html
