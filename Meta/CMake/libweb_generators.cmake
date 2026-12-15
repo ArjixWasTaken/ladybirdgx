@@ -192,6 +192,14 @@ function (generate_web_extensions_implementation)
         "extension_api_surface_script_source"
         NAMESPACE "Web::WebExtensions"
     )
+
+    embed_as_string(
+        "GXStoreAPISurfaceScriptSource.cpp"
+        "${LIBWEB_INPUT_FOLDER}/WebExtensions/GXStoreAPI.js"
+        "WebExtensions/GXStoreAPISurfaceScriptSource.cpp"
+        "gx_store_api_surface_script_source"
+        NAMESPACE "Web::WebExtensions"
+    )
 endfunction()
 
 function (generate_picture_in_picture_implementation)

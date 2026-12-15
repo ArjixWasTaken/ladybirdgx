@@ -160,6 +160,8 @@ public:
     ErrorOr<NonnullRefPtr<Extension>, ExtensionError> load_installed(StringView id);
     // Copies the package at the path into the profile and checks it, for the user to accept or decline.
     ErrorOr<ExtensionInstallPrompt, ExtensionError> begin_install(StringView path);
+    // As begin_install(), for a package that the browser downloaded, which must be the GX mod with the ID.
+    ErrorOr<ExtensionInstallPrompt, ExtensionError> begin_gx_mod_install(ReadonlyBytes package, StringView expected_id);
     struct InstallAnswer {
         String id;
         InstalledExtensionChange change { InstalledExtensionChange::Nothing };

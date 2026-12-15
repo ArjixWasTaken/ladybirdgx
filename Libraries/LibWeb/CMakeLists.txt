@@ -583,6 +583,7 @@ set(GENERATED_SOURCES
     HTML/MediaControlsDOM.cpp
     PictureInPicture/PictureInPicturePlayerDOM.cpp
     WebExtensions/ExtensionAPISurfaceScriptSource.cpp
+    WebExtensions/GXStoreAPISurfaceScriptSource.cpp
 )
 
 ladybird_lib(LibWeb web EXPLICIT_SYMBOL_EXPORT)

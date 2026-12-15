@@ -35,8 +35,8 @@ use super::permission_text;
 use super::popup;
 use super::registered_content_scripts::{self, ExtensionFileSource, RegisteredContentScripts};
 use super::registry::{
-    self, ContentScriptFile, Extension, ExtensionRegistry, InstallError, InstalledChange, ProfileOwnership,
-    ResourceAccess, ResourceSource, UndeclaredId, new_undeclared_id,
+    self, ContentScriptFile, ExpectedPackage, Extension, ExtensionRegistry, InstallError, InstalledChange,
+    ProfileOwnership, ResourceAccess, ResourceSource, UndeclaredId, new_undeclared_id,
 };
 use super::resource_path::{self, ResourcePathError};
 use super::storage::{self, ExtensionStorage};
@@ -546,6 +546,75 @@ pub unsafe extern "C" fn web_extensions_registry_begin_install(
         match registry.begin_install(&path) {
             Ok((request, prompt)) => report(ctx, on_prompt, &prompt_json(request, &prompt)),
             Err(error) => report_install_error(ctx, on_error, on_detail, &error),
+        }
+    });
+}
+
+/// As `web_extensions_registry_begin_install()`, for a package that is not a file the user picked but bytes that the
+/// browser downloaded, which must be the GX mod with the ID `expected_id`.
+///
+/// # Safety
+/// `registry` must be live, `package` and `expected_id` must lend their bytes for the call, and the callbacks must be
+/// safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_begin_gx_mod_install(
+    registry: &mut ExtensionRegistry,
+    package: FfiBytes,
+    expected_id: FfiBytes,
+    ctx: *mut c_void,
+    on_prompt: OnString,
+    on_error: OnString,
+    on_detail: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (package, expected_id) = unsafe { (package.as_slice(), expected_id.to_string_lossy()) };
+        let expected = ExpectedPackage {
+            id: expected_id,
+            must_be_gx_mod: true,
+        };
+        match registry.begin_install_package(package, Some(&expected)) {
+            Ok((request, prompt)) => report(ctx, on_prompt, &prompt_json(request, &prompt)),
+            Err(error) => report_install_error(ctx, on_error, on_detail, &error),
+        }
+    });
+}
+
+/// Calls `on_url` with the URL that asks the GX store where the package of the mod with the CRX ID is, or does nothing
+/// if the CRX ID is not valid.
+///
+/// # Safety
+/// `crx_id` must lend its bytes for the call, and `on_url` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_gx_mod_update_check_url(crx_id: FfiBytes, ctx: *mut c_void, on_url: OnString) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let crx_id = unsafe { crx_id.to_string_lossy() };
+        if let Some(url) = gx_mod::update_check_url(&crx_id) {
+            report(ctx, on_url, &url);
+        }
+    });
+}
+
+/// Calls `on_codebase` with the URL of the package of the mod with the CRX ID, which the response of an update check
+/// names, or `on_error`.
+///
+/// # Safety
+/// `xml` and `crx_id` must lend their bytes for the call, and the callbacks must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_gx_mod_parse_update_response(
+    xml: FfiBytes,
+    crx_id: FfiBytes,
+    ctx: *mut c_void,
+    on_codebase: OnString,
+    on_error: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (xml, crx_id) = unsafe { (xml.to_string_lossy(), crx_id.to_string_lossy()) };
+        match gx_mod::parse_update_response(&xml, &crx_id) {
+            Ok(check) => report(ctx, on_codebase, &check.codebase),
+            Err(error) => report(ctx, on_error, &terminal_text(&error)),
         }
     });
 }

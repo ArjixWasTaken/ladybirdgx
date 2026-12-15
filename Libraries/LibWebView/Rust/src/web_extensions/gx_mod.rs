@@ -113,6 +113,120 @@ pub fn crx_id_of(id: &str) -> Option<&str> {
         .filter(|crx_id| is_valid_crx_id(crx_id))
 }
 
+/// The host of the GX store's API, which tells where the package of a mod is.
+pub const STORE_API_HOST: &str = "api.gx.me";
+
+/// The URL that asks the GX store's API where the package of the mod with the CRX ID is, in Chromium's update protocol.
+/// https://chromium.googlesource.com/chromium/src/+/main/docs/updater/protocol_3_1.md
+pub fn update_check_url(crx_id: &str) -> Option<String> {
+    is_valid_crx_id(crx_id)
+        .then(|| format!("https://{STORE_API_HOST}/store/mods/update?x=id%3D{crx_id}%26v%3D0.0.0.0%26uc"))
+}
+
+/// What an update check tells of a mod: the URL of its package, and its version.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UpdateCheck {
+    pub codebase: String,
+    pub version: String,
+}
+
+/// The most bytes of an update check's response that are read.
+pub const MAX_UPDATE_CHECK_LENGTH: usize = 64 * 1024;
+
+// The value of the attribute of the XML element's start tag, with its entities decoded. The tag is the text between
+// "<" and ">", which an attribute value of an update check never has, as the protocol escapes them.
+fn attribute(tag: &str, name: &str) -> Option<String> {
+    let mut rest = tag;
+    while let Some(index) = rest.find(name) {
+        let before = rest[..index].chars().next_back();
+        rest = &rest[index + name.len()..];
+        if !before.is_some_and(char::is_whitespace) {
+            continue;
+        }
+        let Some(value) = rest.trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let value = value.trim_start();
+        let quote = value.chars().next().filter(|quote| *quote == '"' || *quote == '\'')?;
+        let value = &value[1..];
+        let end = value.find(quote)?;
+        return decode_entities(&value[..end]);
+    }
+    None
+}
+
+// Decodes the entities that XML predefines, and numeric ones. Any other entity makes the text invalid.
+fn decode_entities(text: &str) -> Option<String> {
+    let mut decoded = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(index) = rest.find('&') {
+        decoded.push_str(&rest[..index]);
+        rest = &rest[index + 1..];
+        let end = rest.find(';')?;
+        let entity = &rest[..end];
+        rest = &rest[end + 1..];
+        let character = match entity {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            _ => {
+                let number = entity.strip_prefix('#')?;
+                let code_point = match number.strip_prefix('x') {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                    None => number.parse().ok()?,
+                };
+                char::from_u32(code_point)?
+            }
+        };
+        decoded.push(character);
+    }
+    decoded.push_str(rest);
+    Some(decoded)
+}
+
+/// Reads where the package of the mod with the CRX ID is from the response of an update check, which is XML in
+/// Chromium's update protocol: <gupdate><app appid="..."><updatecheck codebase="..." version="..."/></app></gupdate>.
+/// Only what is needed is read, as the browser has no use for the rest.
+pub fn parse_update_response(xml: &str, crx_id: &str) -> std::result::Result<UpdateCheck, String> {
+    if xml.len() > MAX_UPDATE_CHECK_LENGTH {
+        return Err("The response is too long".to_owned());
+    }
+    let tags = || {
+        xml.split('<').skip(1).map(|piece| {
+            let end = piece.find('>');
+            (end.map(|end| &piece[..end]), piece)
+        })
+    };
+    let mut in_app = false;
+    for (tag, _) in tags() {
+        let Some(tag) = tag else {
+            return Err("The response is not valid XML".to_owned());
+        };
+        let name = tag
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or_default();
+        match name {
+            "app" => in_app = attribute(tag, "appid").as_deref() == Some(crx_id),
+            "/app" => in_app = false,
+            "updatecheck" if in_app => {
+                if let Some(status) = attribute(tag, "status")
+                    && status != "ok"
+                {
+                    return Err(format!("The store has no package for the mod: {status}"));
+                }
+                let codebase = attribute(tag, "codebase").ok_or("The response names no package")?;
+                let version = attribute(tag, "version").unwrap_or_default();
+                return Ok(UpdateCheck { codebase, version });
+            }
+            _ => {}
+        }
+    }
+    Err("The store does not know the mod".to_owned())
+}
+
 /// A color, as GX mods give theirs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hsl {
@@ -866,6 +980,63 @@ pub(crate) mod tests {
                 "Other: shaders",
             ]
         );
+    }
+
+    const ANIME_ID: &str = "iajhnnicpkigbcgacemjglkopjpiogak";
+
+    #[test]
+    fn update_checks_ask_for_valid_ids_only() {
+        assert_eq!(
+            update_check_url(ANIME_ID).unwrap(),
+            "https://api.gx.me/store/mods/update?x=id%3Diajhnnicpkigbcgacemjglkopjpiogak%26v%3D0.0.0.0%26uc"
+        );
+        assert_eq!(update_check_url("../../evil"), None);
+        assert_eq!(update_check_url("IAJHNNICPKIGBCGACEMJGLKOPJPIOGAK"), None);
+    }
+
+    #[test]
+    fn the_package_of_a_mod_is_read_from_an_update_check() {
+        // NB: This is what the GX store answered, with a shorter URL.
+        let xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><gupdate xmlns="http://www.google.com/update2/response" protocol="2.0"><app appid="iajhnnicpkigbcgacemjglkopjpiogak"><updatecheck codebase="https://mods.store.gx.me/mods/605a8f04/mod.crx?9865506e" version="1.8.0"/></app></gupdate>"#;
+        assert_eq!(
+            parse_update_response(xml, ANIME_ID).unwrap(),
+            UpdateCheck {
+                codebase: "https://mods.store.gx.me/mods/605a8f04/mod.crx?9865506e".to_owned(),
+                version: "1.8.0".to_owned(),
+            }
+        );
+
+        let xml = r#"<gupdate><app appid="other"><updatecheck codebase="https://a/" version="1"/></app>
+            <app  appid = 'iajhnnicpkigbcgacemjglkopjpiogak' ><updatecheck status="ok" version="2" codebase="https://b/x?a=1&amp;b=&#x32;"/></app></gupdate>"#;
+        let check = parse_update_response(xml, ANIME_ID).unwrap();
+        assert_eq!(check.codebase, "https://b/x?a=1&b=2");
+        assert_eq!(check.version, "2");
+    }
+
+    #[test]
+    fn update_checks_without_a_package_are_errors() {
+        let error_of = |xml: &str| parse_update_response(xml, ANIME_ID).unwrap_err();
+        assert!(error_of(r#"<gupdate protocol="2.0"/>"#).contains("does not know"));
+        assert!(
+            error_of(r#"<gupdate><app appid="other"><updatecheck codebase="https://a/"/></app></gupdate>"#)
+                .contains("does not know")
+        );
+        assert!(error_of(r#"<gupdate><app appid="iajhnnicpkigbcgacemjglkopjpiogak"><updatecheck status="noupdate"/></app></gupdate>"#).contains("noupdate"));
+        assert!(
+            error_of(
+                r#"<gupdate><app appid="iajhnnicpkigbcgacemjglkopjpiogak"><updatecheck version="1"/></app></gupdate>"#
+            )
+            .contains("no package")
+        );
+        assert!(
+            error_of(r#"<gupdate><app appid="iajhnnicpkigbcgacemjglkopjpiogak"><updatecheck codebase="https://a"#)
+                .contains("not valid")
+        );
+        assert!(
+            error_of(r#"<app appid="iajhnnicpkigbcgacemjglkopjpiogak"><updatecheck codebase="&bogus;"/></app>"#)
+                .contains("no package")
+        );
+        assert!(error_of(&"x".repeat(MAX_UPDATE_CHECK_LENGTH + 1)).contains("too long"));
     }
 
     #[test]

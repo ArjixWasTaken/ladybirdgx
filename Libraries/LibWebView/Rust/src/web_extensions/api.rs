@@ -362,6 +362,8 @@ fn arguments_limit(namespace: &str, function: &str) -> Option<usize> {
         ("webNavigation", "addListener") => Some(MAX_WEB_REQUEST_FILTER_LENGTH),
         ("webNavigation", "removeListener" | "getFrame" | "getAllFrames") => Some(SMALL_ARGUMENTS_LENGTH),
         ("management", "getSelf" | "getAll" | "get") => Some(SMALL_ARGUMENTS_LENGTH),
+        // NB: The API of the Opera GX store, which the Hub answers only for its pages. See LibWebView/GXStore.cpp.
+        ("gxStore", "get" | "setEnabled" | "uninstall" | "install") => Some(SMALL_ARGUMENTS_LENGTH),
         // NB: The URLs of tabs, and the patterns of a query, may be long.
         ("tabs", "query" | "create" | "update") => Some(MAX_TABS_URL_ARGUMENTS_LENGTH),
         ("search", "query" | "search") => Some(MAX_TABS_URL_ARGUMENTS_LENGTH),
@@ -953,6 +955,15 @@ mod tests {
         assert!(response_error("[1]").is_none());
         assert!(response_error(&format!("{}{}", "[".repeat(200), "]".repeat(200))).is_some());
         assert!(response_error(r#""\ud800""#).is_some());
+    }
+
+    #[test]
+    fn the_requests_of_the_gx_store_are_small() {
+        for function in ["get", "setEnabled", "uninstall", "install"] {
+            assert_eq!(check_request("gxStore", function, 64), Ok(()));
+            assert!(check_request("gxStore", function, SMALL_ARGUMENTS_LENGTH + 1).is_err());
+        }
+        assert!(check_request("gxStore", "getAll", 2).is_err());
     }
 
     #[test]

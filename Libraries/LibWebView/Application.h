@@ -152,6 +152,9 @@ public:
     // Installs the extension in the packed file at the path, which the user picked, once the user accepts the prompt
     // that this has the UI show. Nothing is copied into the profile for good or loaded before then.
     void begin_extension_install(StringView path);
+    // Asks the user whether to install the GX mod with the ID, which the browser downloaded for the GX store. Calls
+    // before_prompt with the request of the prompt before it is shown, as a prompt may be answered at once.
+    ErrorOr<void, String> begin_gx_mod_install(ReadonlyBytes package, StringView expected_id, Function<void(u64)> before_prompt);
     void answer_extension_install(u64 request_id, bool accepted);
     // Enables, disables or removes an extension that the user installed, which loads or unloads it at once. What cannot
     // take effect at once, as in a browser that does not own the profile, does at the next start, which the UI tells.

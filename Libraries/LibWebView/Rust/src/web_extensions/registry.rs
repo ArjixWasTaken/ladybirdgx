@@ -149,6 +149,21 @@ pub enum InstallError {
     NotInstalled(String),
     Profile(String),
     Changed(String),
+    /// The package is not the one that was asked for: its ID is the one given, and the one asked for is the other.
+    UnexpectedPackage {
+        id: String,
+        expected_id: String,
+    },
+    /// The package is not a GX mod, which was asked for.
+    NotAGxMod,
+}
+
+/// The package that an install from elsewhere than a file that the user picked must be, such as one that the GX store
+/// asks for by its ID.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExpectedPackage {
+    pub id: String,
+    pub must_be_gx_mod: bool,
 }
 
 impl From<String> for InstallError {
@@ -181,6 +196,10 @@ impl fmt::Display for InstallError {
                 formatter.write_str(message)
             }
             Self::NotInstalled(id) => write!(formatter, "No enabled extension with the ID {id} is installed"),
+            Self::UnexpectedPackage { id, expected_id } => {
+                write!(formatter, "The package is that of {id}, not of {expected_id}")
+            }
+            Self::NotAGxMod => formatter.write_str("The package is not a GX mod"),
         }
     }
 }
@@ -198,6 +217,8 @@ impl InstallError {
             Self::NotInstalled(_) => "The extension isn\u{2019}t installed.",
             Self::Profile(_) => "Couldn\u{2019}t save the extension.",
             Self::Changed(_) => "Something changed. Try again.",
+            Self::UnexpectedPackage { .. } => "The download isn\u{2019}t the mod that was asked for.",
+            Self::NotAGxMod => "The download isn\u{2019}t a mod.",
         }
     }
 }
@@ -1300,9 +1321,25 @@ impl ExtensionRegistry {
                 ResourcePathError::TooLarge => InstallError::TooLarge,
                 _ => InstallError::Unreadable(source.display().to_string()),
             })?;
-        installed::judge_package(&package)?;
-        let staged_package = self.installed.stage_package(&package)?;
-        match self.check_staged_package(&staged_package) {
+        self.begin_install_package(&package, None)
+    }
+
+    /// Copies the package into the profile, and checks it as it would load, as begin_install() does with a file. A
+    /// package that is not the one expected, if any is, is refused.
+    pub fn begin_install_package(
+        &mut self,
+        package: &[u8],
+        expected: Option<&ExpectedPackage>,
+    ) -> Result<(u64, InstallPrompt), InstallError> {
+        if self.ownership != ProfileOwnership::Owner {
+            return Err(InstallError::NotOwner);
+        }
+        if package.len() as u64 > zip_archive::MAX_ARCHIVE_LENGTH {
+            return Err(InstallError::TooLarge);
+        }
+        installed::judge_package(package)?;
+        let staged_package = self.installed.stage_package(package)?;
+        match self.check_staged_package(&staged_package, expected) {
             Ok((prompt, uuid)) => {
                 let request = self.next_install_request;
                 self.next_install_request += 1;
@@ -1330,7 +1367,11 @@ impl ExtensionRegistry {
     // bound for it yet.
     // The UUID that the extension will have is given too, as the one that an update keeps, or a new one that is kept
     // only once the user accepts.
-    fn check_staged_package(&self, staged_package: &Path) -> Result<(InstallPrompt, String), InstallError> {
+    fn check_staged_package(
+        &self,
+        staged_package: &Path,
+        expected: Option<&ExpectedPackage>,
+    ) -> Result<(InstallPrompt, String), InstallError> {
         let given_id = new_undeclared_id();
         let load_staged = |uuid: Option<(&str, &str)>| -> Result<Extension, InstallError> {
             let mut uuids_in_memory = ExtensionUuids::load(None)?;
@@ -1345,7 +1386,21 @@ impl ExtensionRegistry {
                 None,
             )?)
         };
-        let id = load_staged(None)?.id;
+        let id = {
+            let extension = load_staged(None)?;
+            if let Some(expected) = expected {
+                if extension.id != expected.id {
+                    return Err(InstallError::UnexpectedPackage {
+                        id: extension.id,
+                        expected_id: expected.id.clone(),
+                    });
+                }
+                if expected.must_be_gx_mod && extension.gx_mod.is_none() {
+                    return Err(InstallError::NotAGxMod);
+                }
+            }
+            extension.id
+        };
         // NB: Only a package that declares its ID updates an installed extension. One that the user removed while it
         //     was loaded is still the extension that is loaded, so installing it again keeps it.
         let installed = if id == given_id { None } else { self.installed.find(&id) };
@@ -2415,6 +2470,35 @@ mod tests {
         assert_eq!(prompt.id, id);
         assert_eq!(prompt.installed_version.as_deref(), Some("1.8"));
         assert_eq!(prompt.text().title, "Update mod \u{201c}Anime\u{201d}?");
+        assert_eq!(registry.installed().len(), 1);
+    }
+
+    #[test]
+    fn a_package_that_is_not_the_one_expected_is_refused_and_leaves_nothing() {
+        let profile = TemporaryDirectory::new("profile");
+        let mut registry = profile_registry(&profile);
+        let packages = profile.path.join("Extensions").join(installed::PACKAGES_DIRECTORY_NAME);
+        let anime = gx_mod_package("1.8", &[]);
+        let expect = |id: &str, must_be_gx_mod: bool| ExpectedPackage {
+            id: id.to_owned(),
+            must_be_gx_mod,
+        };
+
+        assert!(matches!(
+            registry.begin_install_package(&anime, Some(&expect("abcdefghijklmnopabcdefghijklmnop@crx", true))),
+            Err(InstallError::UnexpectedPackage { id, .. }) if id == "iajhnnicpkigbcgacemjglkopjpiogak@crx"
+        ));
+        assert!(matches!(
+            registry.begin_install_package(&package_of(INSTALLED_V1), Some(&expect("installed@example.com", true))),
+            Err(InstallError::NotAGxMod)
+        ));
+        assert_eq!(std::fs::read_dir(&packages).unwrap().count(), 0);
+
+        let (request, prompt) = registry
+            .begin_install_package(&anime, Some(&expect("iajhnnicpkigbcgacemjglkopjpiogak@crx", true)))
+            .unwrap();
+        assert!(prompt.is_gx_mod());
+        assert!(registry.answer_install(request, true, 1).unwrap().is_some());
         assert_eq!(registry.installed().len(), 1);
     }
 

@@ -28,6 +28,7 @@
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibWebCommon/SecureContexts/AbstractOperations.h>
 #include <LibWebCommon/WebDriver/Error.h>
+#include <LibWebCommon/WebExtensions/GXStore.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/AuthenticatorManager.h>
 #include <LibWebView/BlobURLStore.h>
@@ -51,6 +52,7 @@
 #include <LibWebView/ExtensionWebNavigation.h>
 #include <LibWebView/ExtensionWebRequests.h>
 #include <LibWebView/FileSystemStore.h>
+#include <LibWebView/GXStore.h>
 #include <LibWebView/GamepadManager.h>
 #include <LibWebView/IndexedDBRegistry.h>
 #include <LibWebView/NavigationLoader.h>
@@ -2014,6 +2016,20 @@ void WebContentPage::did_send_extension_api_request(Web::HTML::CrossProcessId do
     // NB: The Hub reads only what it has a function for, and no more of it than that function takes.
     if (auto error = Extension::check_api_request(namespace_name, function_name, arguments_json.bytes().size()); error.has_value()) {
         async_deliver_extension_api_response(document_id, content_script_extension_uuid, request_id, move(error), {});
+        return;
+    }
+
+    // NB: The Opera GX store gets the API it expects of Opera GX in its top-level documents only, by the origin that the
+    //     browser knows each to have, and never in private windows.
+    if (namespace_name == "gxStore"sv) {
+        auto sender = extension_request_sender(*this, document_id, [](CanonicalNavigable const& navigable, CanonicalDocument const& document) {
+            return navigable.is_top_level_traversable() && Web::WebExtensions::is_gx_store_origin(document.origin());
+        });
+        if (content_script_extension_uuid.has_value() || client().is_private() == IsPrivate::Yes || !sender.has_value()) {
+            async_deliver_extension_api_response(document_id, content_script_extension_uuid, request_id, "The document cannot use the API of the GX store"_string, {});
+            return;
+        }
+        GXStore::handle_request(*this, document_id, request_id, function_name, arguments_json);
         return;
     }
 

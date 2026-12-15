@@ -73,6 +73,7 @@
 #include <LibWebView/FileSystemStore.h>
 #include <LibWebView/FontService.h>
 #include <LibWebView/FontServiceHost.h>
+#include <LibWebView/GXStore.h>
 #include <LibWebView/HSTSStore.h>
 #include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/HelperProcess.h>
@@ -1084,6 +1085,13 @@ static void show_extension_error(Application& application, String const& title, 
     application.show_extension_notice(title, error.message);
 }
 
+// Tells the pages that list installed extensions, and those of the GX store, of what changed.
+static void installed_extensions_did_change()
+{
+    ExtensionsUI::installed_extensions_changed();
+    GXStore::installed_extensions_did_change();
+}
+
 void Application::begin_extension_install(StringView path)
 {
     auto prompt = m_extension_registry->begin_install(path);
@@ -1092,6 +1100,18 @@ void Application::begin_extension_install(StringView path)
         return;
     }
     show_extension_install_prompt(prompt.value());
+}
+
+ErrorOr<void, String> Application::begin_gx_mod_install(ReadonlyBytes package, StringView expected_id, Function<void(u64)> before_prompt)
+{
+    auto prompt = m_extension_registry->begin_gx_mod_install(package, expected_id);
+    if (prompt.is_error()) {
+        show_extension_error(*this, "Couldn’t install mod"_string, prompt.error());
+        return prompt.release_error().detail;
+    }
+    before_prompt(prompt.value().request_id);
+    show_extension_install_prompt(prompt.value());
+    return {};
 }
 
 void Application::show_extension_install_prompt(ExtensionInstallPrompt const& prompt)
@@ -1107,11 +1127,19 @@ void Application::show_extension_notice(String const& title, String const& text)
 void Application::answer_extension_install(u64 request_id, bool accepted)
 {
     auto answer = m_extension_registry->answer_install(request_id, accepted);
-    ScopeGuard update_pages = [] { ExtensionsUI::installed_extensions_changed(); };
+    ScopeGuard update_pages = [] { installed_extensions_did_change(); };
     clear_site_data_of_forgotten_extensions();
     if (answer.is_error()) {
         show_extension_error(*this, "Couldn’t install extension"_string, answer.error());
+        GXStore::install_did_finish(request_id, answer.error().detail);
         return;
+    }
+    // NB: An install that unloads the extension it replaces first goes on below, and ends there.
+    if (answer.value().change != InstalledExtensionChange::UnloadNow) {
+        Optional<String> error;
+        if (answer.value().change == InstalledExtensionChange::Nothing)
+            error = accepted ? "The install was cancelled"_string : "User cancelled install"_string;
+        GXStore::install_did_finish(request_id, move(error));
     }
     switch (answer.value().change) {
     case InstalledExtensionChange::Nothing:
@@ -1148,7 +1176,7 @@ void Application::load_installed_extension(StringView id, String const& error_ti
 void Application::set_installed_extension_enabled(StringView id, bool enabled)
 {
     auto change = m_extension_registry->set_installed_enabled(id, enabled);
-    ScopeGuard update_pages = [] { ExtensionsUI::installed_extensions_changed(); };
+    ScopeGuard update_pages = [] { installed_extensions_did_change(); };
     if (change.is_error()) {
         show_extension_error(*this, "Couldn’t save changes"_string, { "Try again."_string, change.release_error() });
         return;
@@ -1161,7 +1189,7 @@ void Application::set_installed_extension_enabled(StringView id, bool enabled)
 
 void Application::remove_installed_extension(StringView id)
 {
-    ScopeGuard update_pages = [] { ExtensionsUI::installed_extensions_changed(); };
+    ScopeGuard update_pages = [] { installed_extensions_did_change(); };
     auto change = m_extension_registry->remove_installed(id);
     // NB: A loaded extension stops first, so that what it keeps can be deleted with it. Only a running extension can
     //     have set the URL to open once it is removed, as in other browsers.

@@ -54,6 +54,7 @@ set(SOURCES
     FileSystemStore.cpp
     FontService.cpp
     FontServiceHost.cpp
+    GXStore.cpp
     GamepadManager.cpp
     HeadlessWebView.cpp
     HelperProcess.cpp
