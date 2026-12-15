@@ -1,0 +1,622 @@
+/* about:mods, the hub of the features of GX mods. The stage and its circuits share one coordinate space: the SVG's
+   viewBox is 1000 by 700, and the stage has the same aspect ratio, so a node placed in percent of the stage sits where
+   its circuit ends. */
+
+:root {
+    --hub-accent: var(--brand);
+    --hub-accent-soft: color-mix(in srgb, var(--brand) 35%, transparent);
+    --hub-line: color-mix(in srgb, var(--text) 18%, transparent);
+    --hub-panel: color-mix(in srgb, var(--tile) 88%, transparent);
+    --hub-grid: color-mix(in srgb, var(--text) 6%, transparent);
+    --hub-cut: 14px;
+}
+
+body {
+    max-width: none;
+    min-height: 100vh;
+    padding: 24px 32px 48px;
+    overflow-x: hidden;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+/* A floor of lines that recedes from the bottom of the page. */
+.backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background:
+        linear-gradient(var(--page), transparent 55%),
+        repeating-linear-gradient(90deg, var(--hub-grid) 0 1px, transparent 1px 64px),
+        repeating-linear-gradient(0deg, var(--hub-grid) 0 1px, transparent 1px 64px),
+        var(--page);
+    mask-image: linear-gradient(transparent, black 40%);
+}
+
+/* Panels and buttons have one corner cut off, as do the parts of a circuit board. */
+.panel {
+    padding: 16px;
+    background: var(--hub-panel);
+    border: 1px solid var(--edge);
+    clip-path: polygon(0 0, calc(100% - var(--hub-cut)) 0, 100% var(--hub-cut), 100% 100%, 0 100%);
+}
+
+.panel-title {
+    margin: 0 0 12px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.panel-note {
+    margin: 8px 0 0;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.action-button {
+    display: block;
+    padding: 10px 14px;
+    border: 1px solid var(--edge);
+    background: var(--control);
+    color: var(--text);
+    font-size: 13px;
+    text-align: left;
+    text-decoration: none;
+    cursor: default;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
+}
+
+.action-button:hover {
+    background: var(--control-hover);
+}
+
+.action-button.primary {
+    display: inline-block;
+    margin-top: 20px;
+    background: var(--hub-accent);
+    border-color: transparent;
+    color: white;
+}
+
+/* The hub. */
+#hub-view {
+    display: grid;
+    grid-template-columns: 220px minmax(420px, 1fr) 260px;
+    gap: 24px;
+    align-items: start;
+    max-width: 1400px;
+    margin: 0 auto;
+}
+
+.presets {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.preset {
+    position: relative;
+}
+
+.preset-button {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    aspect-ratio: 1;
+    padding: 6px;
+    border: 1px solid var(--edge);
+    background: var(--control);
+    color: var(--text);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+}
+
+.preset-button:hover {
+    border-color: var(--hub-accent);
+}
+
+.preset-remove {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1;
+}
+
+.preset-remove:hover {
+    color: var(--error);
+}
+
+.preset-empty {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 1;
+    border: 1px dashed var(--edge);
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.save-preset {
+    display: flex;
+    gap: 6px;
+    margin-top: 12px;
+}
+
+.save-preset input {
+    flex: 1;
+    min-width: 0;
+}
+
+/* The stage, with the core node, the category nodes and the circuits between them. */
+.stage {
+    position: relative;
+    aspect-ratio: 1000 / 700;
+    margin-bottom: 40px;
+}
+
+.circuits {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+.trace path {
+    fill: none;
+    stroke: var(--hub-line);
+    stroke-width: 2;
+    vector-effect: non-scaling-stroke;
+}
+
+.trace circle {
+    fill: var(--hub-line);
+}
+
+.trace.active path {
+    stroke: var(--hub-accent);
+    filter: drop-shadow(0 0 4px var(--hub-accent-soft));
+}
+
+.trace.active circle {
+    fill: var(--hub-accent);
+}
+
+.node {
+    position: absolute;
+    left: var(--x);
+    top: var(--y);
+    width: var(--size);
+    aspect-ratio: 1;
+    translate: -50% -50%;
+    display: grid;
+    place-items: center;
+    align-content: center;
+    gap: 6px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text);
+}
+
+.node::before {
+    content: "";
+    position: absolute;
+    inset: 6%;
+    z-index: -1;
+    background: var(--hub-panel);
+    clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
+}
+
+.core-node {
+    --x: 50%;
+    --y: 40%;
+    --size: 22%;
+}
+
+.category-node {
+    --size: 16%;
+    cursor: default;
+}
+
+.category-node:hover::before {
+    background: var(--control-hover);
+}
+
+.category-node:focus-visible {
+    outline: none;
+}
+
+.category-node:focus-visible .ring-track {
+    stroke: var(--focus-edge);
+}
+
+.ring {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+.ring polygon {
+    fill: none;
+    stroke-width: 3;
+    vector-effect: non-scaling-stroke;
+}
+
+.ring-track {
+    stroke: var(--hub-line);
+}
+
+.ring-fill {
+    stroke: var(--hub-accent);
+    stroke-width: 4;
+    stroke-dasharray: var(--percent, 0) 100;
+    filter: drop-shadow(0 0 3px var(--hub-accent-soft));
+    transition: stroke-dasharray 300ms ease;
+}
+
+.core-node picture {
+    display: block;
+    width: 38%;
+}
+
+.core-node .logomark {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.node-percent {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
+
+.node-label {
+    position: absolute;
+    top: 100%;
+    margin-top: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+}
+
+.glyph {
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+}
+
+.glyph svg {
+    width: 36px;
+    height: 36px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.side {
+    display: grid;
+    gap: 16px;
+}
+
+.suggestions {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.suggestion {
+    position: relative;
+    display: block;
+    aspect-ratio: 16 / 7;
+    overflow: hidden;
+    border: 1px solid var(--edge);
+    background: var(--control);
+    color: white;
+    text-decoration: none;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+}
+
+.suggestion:hover {
+    border-color: var(--hub-accent);
+}
+
+.suggestion img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.suggestion span {
+    position: absolute;
+    inset: auto 0 0;
+    padding: 18px 10px 6px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+    font-size: 13px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.actions {
+    display: grid;
+    gap: 8px;
+}
+
+/* A category, with a tile for each of its features. */
+#category-view {
+    max-width: 900px;
+    margin: 0 auto;
+}
+
+.category-header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin: 12px 0 24px;
+}
+
+.category-header h1 {
+    font-size: 26px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+
+.back {
+    color: var(--text);
+    font-size: 28px;
+    text-decoration: none;
+}
+
+.tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 24px 20px;
+    padding: 24px;
+    background: var(--hub-panel);
+    border: 1px solid var(--edge);
+    clip-path: polygon(0 0, calc(100% - 20px) 0, 100% 20px, 100% 100%, 0 100%);
+}
+
+.tile {
+    display: grid;
+    gap: 10px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text);
+    text-align: left;
+}
+
+.tile-preview,
+.variant-preview {
+    position: relative;
+    display: grid;
+    place-items: center;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border: 1px solid var(--edge);
+    background:
+        repeating-linear-gradient(135deg, var(--hub-grid) 0 1px, transparent 1px 10px),
+        var(--control);
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
+}
+
+.tile:hover .tile-preview,
+.tile:focus-visible .tile-preview {
+    border-color: var(--hub-accent);
+}
+
+.tile-preview img,
+.variant-preview img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.tile.off .tile-preview > :not(.badge) {
+    opacity: 0.35;
+}
+
+.tile-label {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+
+.badge {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    padding: 1px 5px;
+    background: var(--hub-accent);
+    color: white;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.swatches {
+    display: flex;
+    width: 70%;
+    height: 40%;
+}
+
+.swatches span {
+    flex: 1;
+}
+
+/* The drawer of a feature, at the right of the page. */
+.drawer,
+.manage-dialog {
+    max-width: none;
+    max-height: none;
+    margin: 0 0 0 auto;
+    height: 100vh;
+    padding: 20px 24px;
+    border: none;
+    border-left: 1px solid var(--edge);
+    background: var(--tile);
+    color: var(--text);
+    box-shadow: var(--dialog-shadow);
+}
+
+.drawer {
+    width: min(520px, 100vw);
+}
+
+.manage-dialog {
+    width: min(640px, 100vw);
+}
+
+.drawer::backdrop,
+.manage-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.35);
+}
+
+.drawer-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.drawer-header h2 {
+    flex: 1;
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+
+.close {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text);
+    font-size: 24px;
+}
+
+.variant-group h3 {
+    margin: 16px 0 8px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+}
+
+.variant-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 12px;
+}
+
+.variant {
+    display: grid;
+    gap: 6px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text);
+    font-size: 12px;
+    text-align: left;
+}
+
+.variant .variant-preview {
+    aspect-ratio: 16 / 9;
+}
+
+.variant[aria-pressed="true"] .variant-preview {
+    border: 2px solid var(--hub-accent);
+}
+
+.variant:disabled {
+    opacity: 0.5;
+}
+
+/* Manage Mods. */
+.mod {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0;
+}
+
+.mod + .mod {
+    border-top: 1px solid var(--border-color);
+}
+
+.mod-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.mod-name {
+    font-weight: 500;
+    overflow-wrap: anywhere;
+}
+
+.mod-detail {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--secondary-text-color);
+}
+
+.mod-contents {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 6px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.mod-contents li {
+    padding: 1px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    font-size: 12px;
+}
+
+.mod-enabled-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+@media (max-width: 1080px) {
+    #hub-view {
+        grid-template-columns: 1fr;
+    }
+
+    .stage {
+        order: -1;
+    }
+}

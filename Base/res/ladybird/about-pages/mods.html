@@ -7,80 +7,132 @@
         <link rel="icon" type="image/svg+xml" href="resource://icons/16x16/page-extensions.svg" />
         <link rel="stylesheet" type="text/css" href="resource://ladybird/ladybird.css" />
         <link rel="stylesheet" type="text/css" href="resource://ladybird/about-pages/webui.css" />
-        <style>
-            .mod {
-                display: flex;
-                align-items: center;
-                gap: 12px;
-                padding: 12px 16px;
-            }
-
-            .mod + .mod {
-                border-top: 1px solid var(--border-color);
-            }
-
-            .mod-text {
-                flex: 1;
-                min-width: 0;
-            }
-
-            .mod-name {
-                font-weight: 500;
-                overflow-wrap: anywhere;
-            }
-
-            .mod-detail {
-                margin-top: 2px;
-                font-size: 12px;
-                color: var(--secondary-text-color);
-                overflow-wrap: anywhere;
-            }
-
-            .mod-contents {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 4px;
-                margin: 6px 0 0;
-                padding: 0;
-                list-style: none;
-            }
-
-            .mod-contents li {
-                padding: 1px 8px;
-                border: 1px solid var(--border-color);
-                border-radius: 999px;
-                font-size: 12px;
-            }
-
-            #empty {
-                padding: 16px;
-                color: var(--secondary-text-color);
-            }
-
-            .mod-enabled-label {
-                display: flex;
-                align-items: center;
-                gap: 6px;
-            }
-
-            .hidden {
-                display: none;
-            }
-        </style>
+        <link rel="stylesheet" type="text/css" href="resource://ladybird/about-pages/mods.css" />
+        <script src="resource://ladybird/about-pages/mods.js" defer></script>
     </head>
     <body>
-        <header>
-            <h1>Mods</h1>
-            <button id="install" class="primary-button">Install from file…</button>
-        </header>
-        <div class="card">
+        <div class="backdrop" aria-hidden="true"></div>
+
+        <main id="hub-view">
+            <aside class="panel presets-panel" aria-labelledby="presets-title">
+                <h2 id="presets-title" class="panel-title">Presets</h2>
+                <ul id="presets" class="presets"></ul>
+                <form id="save-preset" class="save-preset">
+                    <input id="preset-name" type="text" maxlength="40" placeholder="Name" aria-label="Preset name" />
+                    <button type="submit" class="secondary-button">Save current</button>
+                </form>
+            </aside>
+
+            <section class="stage" aria-label="Mod features">
+                <svg class="circuits" viewBox="0 0 1000 700" aria-hidden="true">
+                    <g class="trace decoration">
+                        <path d="M390 230 H330 L290 190 H40" />
+                        <path d="M610 230 H670 L710 190 H960" />
+                        <path d="M500 170 V110 L540 70 H700" />
+                        <circle cx="40" cy="190" r="4" />
+                        <circle cx="960" cy="190" r="4" />
+                        <circle cx="700" cy="70" r="4" />
+                    </g>
+                    <g class="trace" data-category="effects">
+                        <path d="M390 330 H300 L190 440 V480" />
+                        <circle cx="190" cy="480" r="4" />
+                    </g>
+                    <g class="trace" data-category="interface">
+                        <path d="M500 390 V520" />
+                        <circle cx="500" cy="520" r="4" />
+                    </g>
+                    <g class="trace" data-category="sounds">
+                        <path d="M610 330 H700 L810 440 V480" />
+                        <circle cx="810" cy="480" r="4" />
+                    </g>
+                </svg>
+
+                <div class="node core-node" aria-label="Mods in use">
+                    <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+                        <polygon class="ring-track" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                        <polygon class="ring-fill" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                    </svg>
+                    <picture>
+                        <source srcset="resource://ladybird/about-pages/logomark-bright.svg" media="(prefers-color-scheme: dark)" />
+                        <img class="logomark" src="resource://ladybird/about-pages/logomark-dark.svg" alt="" />
+                    </picture>
+                    <span class="node-percent" id="overall-percent">0%</span>
+                </div>
+
+                <button class="node category-node" data-category="effects" style="--x: 19%; --y: 80%">
+                    <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+                        <polygon class="ring-track" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                        <polygon class="ring-fill" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                    </svg>
+                    <span class="glyph" data-glyph="effects"></span>
+                    <span class="node-percent">0%</span>
+                    <span class="node-label">Effects</span>
+                </button>
+                <button class="node category-node" data-category="interface" style="--x: 50%; --y: 86%">
+                    <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+                        <polygon class="ring-track" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                        <polygon class="ring-fill" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                    </svg>
+                    <span class="glyph" data-glyph="interface"></span>
+                    <span class="node-percent">0%</span>
+                    <span class="node-label">Interface</span>
+                </button>
+                <button class="node category-node" data-category="sounds" style="--x: 81%; --y: 80%">
+                    <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+                        <polygon class="ring-track" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                        <polygon class="ring-fill" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                    </svg>
+                    <span class="glyph" data-glyph="sounds"></span>
+                    <span class="node-percent">0%</span>
+                    <span class="node-label">Sounds</span>
+                </button>
+            </section>
+
+            <aside class="side">
+                <section class="panel suggestions-panel" aria-labelledby="suggestions-title">
+                    <h2 id="suggestions-title" class="panel-title">Suggestions</h2>
+                    <ul id="suggestions" class="suggestions"></ul>
+                    <p id="suggestions-status" class="panel-note">Loading…</p>
+                </section>
+                <nav class="panel actions">
+                    <a class="action-button" href="https://store.gx.me/" target="_blank" rel="noopener noreferrer">Store</a>
+                    <button id="manage-mods" class="action-button">Manage Mods</button>
+                </nav>
+            </aside>
+        </main>
+
+        <main id="category-view" hidden>
+            <header class="category-header">
+                <a class="back" href="#" aria-label="Back to the hub">←</a>
+                <h1 id="category-title"></h1>
+            </header>
+            <div id="tiles" class="tiles"></div>
+        </main>
+
+        <dialog id="drawer" class="drawer" closedby="any" aria-labelledby="drawer-title">
+            <header class="drawer-header">
+                <h2 id="drawer-title"></h2>
+                <input id="drawer-switch" type="checkbox" switch aria-label="On" />
+                <button id="drawer-close" class="close" aria-label="Close">×</button>
+            </header>
+            <div id="drawer-variants" class="drawer-variants"></div>
+            <p id="drawer-empty" class="panel-note" hidden>None of your mods have this. Get one from the store.</p>
+            <a class="action-button primary" href="https://store.gx.me/" target="_blank" rel="noopener noreferrer">Get more ↗</a>
+        </dialog>
+
+        <dialog id="manage-dialog" class="manage-dialog" closedby="any" aria-labelledby="manage-title">
+            <header class="drawer-header">
+                <h2 id="manage-title">Manage Mods</h2>
+                <button id="install" class="secondary-button">Install from file…</button>
+                <button id="manage-close" class="close" aria-label="Close">×</button>
+            </header>
             <div id="mods"></div>
-            <div id="empty" class="hidden">No mods installed.</div>
-        </div>
-        <p class="description">
-            Mods are Opera GX mods, from .crx files. Ladybird keeps the mods you install, but doesn’t apply them yet.
-            Other extensions are in <a href="about:extensions">Extensions</a>.
-        </p>
+            <div id="empty" class="panel-note" hidden>No mods installed.</div>
+            <p class="panel-note">
+                Mods are Opera GX mods, from .crx files. Ladybird keeps your picks, but doesn’t apply mods yet. Other
+                extensions are in <a href="about:extensions">Extensions</a>.
+            </p>
+        </dialog>
 
         <template id="mod-template">
             <section class="mod">
@@ -91,93 +143,11 @@
                     <ul class="mod-contents"></ul>
                 </div>
                 <label class="mod-enabled-label">
-                    <input type="checkbox" class="mod-enabled" />
+                    <input type="checkbox" class="mod-enabled" switch />
                     Enabled
                 </label>
                 <button class="secondary-button mod-remove">Remove</button>
             </section>
         </template>
-
-        <script>
-            const modsElement = document.querySelector("#mods");
-            const emptyElement = document.querySelector("#empty");
-            const template = document.querySelector("#mod-template");
-
-            // What the user changed that only takes effect once the browser starts again, as about:extensions tells it.
-            function describeState(mod) {
-                if (mod.removalPending) return "Removed when Ladybird restarts.";
-                if (mod.removed) return "Couldn’t be removed. Try again.";
-                if (!mod.enabled && mod.loaded) return "Disabled when Ladybird restarts.";
-                if (mod.loaded && mod.updatePending) return "Updates when Ladybird restarts.";
-                return "";
-            }
-
-            // The control that has the keyboard focus, by the ID of its mod and its class, so that it keeps the focus
-            // once the list is made anew.
-            function focusedControl() {
-                const control = document.activeElement;
-                const row = control?.closest(".mod");
-                if (!row) return null;
-                const className = ["mod-enabled", "mod-remove"].find(name => control.classList.contains(name));
-                return className ? { id: row.dataset.id, className } : null;
-            }
-
-            function restoreFocus(focused) {
-                if (!focused) return;
-                const row = [...modsElement.children].find(row => row.dataset.id === focused.id);
-                const control = row?.querySelector(`.${focused.className}`);
-                const canTakeFocus = ":not(:disabled):not(.hidden)";
-                const fallback =
-                    row?.querySelector(`input${canTakeFocus}, button${canTakeFocus}`) ??
-                    document.querySelector("#install");
-                (control?.matches(canTakeFocus) ? control : fallback).focus();
-            }
-
-            // NB: What a mod holds is in the browser's words, so all of it is set as text.
-            function render(mods) {
-                const focused = focusedControl();
-                modsElement.replaceChildren();
-                emptyElement.classList.toggle("hidden", mods.length !== 0);
-
-                for (const mod of mods) {
-                    const row = template.content.cloneNode(true).querySelector(".mod");
-                    row.dataset.id = mod.id;
-                    row.querySelector(".mod-name").textContent = mod.name;
-                    row.querySelector(".mod-detail").textContent = `Version ${mod.version}`;
-                    row.querySelector(".mod-state").textContent = describeState(mod);
-
-                    const contents = row.querySelector(".mod-contents");
-                    for (const line of mod.contents ?? []) {
-                        const item = document.createElement("li");
-                        item.textContent = line;
-                        contents.append(item);
-                    }
-
-                    const enabled = row.querySelector(".mod-enabled");
-                    enabled.checked = mod.enabled;
-                    enabled.disabled = mod.removed;
-                    enabled.addEventListener("change", () =>
-                        ladybird.sendMessage("setEnabled", { id: mod.id, enabled: enabled.checked })
-                    );
-
-                    const remove = row.querySelector(".mod-remove");
-                    remove.disabled = mod.removalPending;
-                    remove.addEventListener("click", () => {
-                        if (confirm(`Remove the mod “${mod.name}”?`)) ladybird.sendMessage("remove", { id: mod.id });
-                    });
-
-                    modsElement.append(row);
-                }
-                restoreFocus(focused);
-            }
-
-            document.querySelector("#install").addEventListener("click", () => ladybird.sendMessage("installFromFile"));
-
-            document.addEventListener("WebUIMessage", event => {
-                if (event.detail.name === "loadExtensions") render(event.detail.data);
-            });
-
-            document.addEventListener("WebUILoaded", () => ladybird.sendMessage("loadExtensions"));
-        </script>
     </body>
 </html>
