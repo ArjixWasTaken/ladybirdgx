@@ -589,6 +589,39 @@ const KNOWN_PAYLOAD_KEYS: &[&str] = &[
     "stickers",
 ];
 
+// Mods of the first schema give each part of the payload as one variant rather than as a list of them: the theme and
+// the wallpaper as their object, the browser and keyboard sounds as the object of their events, and the music as the
+// list of its tracks. Such a part becomes a list of that one variant, with the ID "0", so that the browser reads every
+// mod the same way, whatever its schema says, as mods mix both.
+fn normalize_payload(payload: &Map<String, Value>) -> Map<String, Value> {
+    let mut normalized = payload.clone();
+    for key in KNOWN_PAYLOAD_KEYS {
+        let Some(value) = normalized.get_mut(*key) else {
+            continue;
+        };
+        let variant = match (*key, &*value) {
+            ("background_music", Value::Array(tracks)) if !tracks.is_empty() && tracks.iter().all(Value::is_string) => {
+                let mut variant = Map::new();
+                variant.insert("tracks".to_owned(), Value::Array(tracks.clone()));
+                variant
+            }
+            ("browser_sounds" | "keyboard_sounds", Value::Object(events)) if !events.contains_key("sounds") => {
+                let mut variant = Map::new();
+                variant.insert("sounds".to_owned(), Value::Object(events.clone()));
+                variant
+            }
+            (_, Value::Object(object)) => object.clone(),
+            _ => continue,
+        };
+        let mut variant = variant;
+        variant
+            .entry("id".to_owned())
+            .or_insert_with(|| Value::String("0".to_owned()));
+        *value = Value::Array(vec![Value::Object(variant)]);
+    }
+    normalized
+}
+
 impl GxMod {
     /// Reads the "mod" object of the manifest's JSON object, if it has one. Parts that the browser knows must have the
     /// types it expects, while parts and keys that it does not know are left alone, as mods gain new ones.
@@ -617,6 +650,11 @@ impl GxMod {
             .unwrap_or_default();
         let payload = root
             .with_object("payload", |payload| {
+                let normalized = normalize_payload(payload.map);
+                let payload = Object {
+                    map: &normalized,
+                    path: payload.path,
+                };
                 let mut other = Map::new();
                 for (key, value) in payload.map {
                     if !KNOWN_PAYLOAD_KEYS.contains(&key.as_str()) {
@@ -1767,5 +1805,73 @@ pub(crate) mod tests {
         for event in ["", "tab", "_X", "A/B", "A B", &"A".repeat(33)] {
             assert!(!is_valid_sound_event(event), "{event}");
         }
+    }
+
+    // The manifest of a mod of the GX store of the first schema, which gives each part as one variant.
+    fn first_schema_manifest() -> Value {
+        json!({
+            "manifest_version": 3,
+            "name": "First",
+            "version": "0.9.1",
+            "mod": {
+                "license": "license.txt",
+                "schema_version": 1,
+                "payload": {
+                    "background_music": ["music/track_1.mp3"],
+                    "browser_sounds": { "CLICK": ["sound/click.mp3"], "TAB_INSERT": ["sound/new_tab.mp3"] },
+                    "keyboard_sounds": {
+                        "TYPING_LETTER": ["keyboard/letter_1.wav", "keyboard/letter_2.wav"],
+                        "TYPING_ENTER": ["keyboard/enter.wav"]
+                    },
+                    "page_styles": [{ "css": ["webmodding/opera.css"], "matches": ["https://*.opera.com/*"] }],
+                    "theme": {
+                        "dark": { "gx_accent": { "h": 266, "s": 58, "l": 79 }, "gx_secondary_base": { "h": 266, "s": 20, "l": 95 } },
+                        "light": { "gx_accent": { "h": 266, "s": 58, "l": 79 } }
+                    },
+                    "wallpaper": {
+                        "dark": { "image": "wallpaper/video_dark.webm", "first_frame": "wallpaper/first_frame.jpg", "text_color": "#992A3F" },
+                        "light": { "image": "wallpaper/video_dark.webm", "first_frame": "wallpaper/first_frame.jpg" }
+                    }
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn a_mod_of_the_first_schema_has_one_variant_of_each_part() {
+        let manifest = first_schema_manifest();
+        let gx_mod = GxMod::from_manifest(manifest.as_object().unwrap()).unwrap().unwrap();
+        assert_eq!(gx_mod.schema_version, 1);
+        assert_eq!(gx_mod.theme.len(), 1);
+        assert_eq!(gx_mod.theme[0].id, "0");
+        assert_eq!(gx_mod.theme[0].dark.as_ref().unwrap().accent.unwrap().hue, 266.0);
+        assert_eq!(gx_mod.wallpaper.len(), 1);
+        assert_eq!(
+            gx_mod.wallpaper[0].dark.as_ref().unwrap().image,
+            "wallpaper/video_dark.webm"
+        );
+        assert_eq!(gx_mod.background_music[0].tracks, ["music/track_1.mp3"]);
+        assert_eq!(gx_mod.browser_sounds[0].sounds.len(), 2);
+        assert_eq!(gx_mod.keyboard_sounds[0].sounds.len(), 2);
+        for feature in [
+            GxFeature::Theme,
+            GxFeature::Wallpaper,
+            GxFeature::BackgroundMusic,
+            GxFeature::BrowserSounds,
+            GxFeature::KeyboardSounds,
+            GxFeature::WebModding,
+        ] {
+            assert_eq!(gx_mod.variants(feature).len(), 1, "{feature:?}");
+        }
+        let paths: Vec<String> = gx_mod
+            .referenced_paths()
+            .into_iter()
+            .map(|(_, path)| path.to_owned())
+            .collect();
+        assert!(paths.iter().any(|path| path == "keyboard/letter_2.wav"), "{paths:?}");
+        assert!(
+            paths.iter().any(|path| path == "wallpaper/first_frame.jpg"),
+            "{paths:?}"
+        );
     }
 }
