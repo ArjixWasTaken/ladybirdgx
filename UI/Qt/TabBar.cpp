@@ -3855,6 +3855,13 @@ Tab* TabWidget::replace_tab(int index, Tab* widget)
         m_stacked_widget->setCurrentIndex(m_tab_bar->currentIndex());
     m_tab_bar->did_replace_tab(*old_widget, *widget);
 
+    // NB: The selected tab stays at its index, so its replacement is shown as a tab that was selected would be.
+    if (index == m_tab_bar->currentIndex()) {
+        m_toolbar->bind(widget);
+        m_bookmarks_bar->bind(widget);
+        emit current_tab_changed(index);
+    }
+
     m_tab_bar->update();
     m_tab_bar->update_loading_ring_animation();
     return old_widget;

@@ -332,37 +332,45 @@ static Vector<BrowserWindow*> visible_browser_windows()
     return windows;
 }
 
-// NB: This closes every other window, so it comes last.
 TEST_CASE(closing_the_last_tab_of_the_only_window_reveals_a_new_tab)
 {
     auto page = URL::Parser::basic_parse("data:text/html,<title>Last</title>"sv).release_value();
     auto& window = Application::the().new_window({ page });
-    // NB: A window whose tab still loads its first page waits on that page to close, so the windows are closed once their
-    //     pages have loaded.
-    auto has_settled = [](BrowserWindow& other_window) {
-        for (int i = 0; i < other_window.tab_count(); ++i) {
-            auto* tab = other_window.tab_at(i);
-            if (tab->is_loaded() && (tab->view().is_loading() || tab->view().url().scheme().is_empty() || tab->view().needs_beforeunload_check()))
-                return false;
-        }
-        return true;
-    };
+    // NB: The window counts as the only one while the others are out of sight. They are hidden rather than closed, as a
+    //     window whose page still loads may take a while to close.
+    Vector<QPointer<BrowserWindow>> hidden_windows;
     for (auto* other_window : visible_browser_windows()) {
         if (other_window == &window)
             continue;
-        EXPECT(QTest::qWaitFor([&] { return has_settled(*other_window); }));
-        other_window->close();
+        other_window->hide();
+        hidden_windows.append(other_window);
     }
-    EXPECT(QTest::qWaitFor([&] { return visible_browser_windows().size() == 1; }));
+    VERIFY(visible_browser_windows().size() == 1);
     EXPECT(QTest::qWaitFor([&] { return window.current_tab()->view().url() == page; }));
+    // NB: The session store knows the page once the tab reports its history, which it can then reopen.
+    EXPECT(QTest::qWaitFor([&] {
+        auto tab_id = window.current_tab()->session_tab_id();
+        auto history = tab_id.has_value() ? window.session().load_tab_history(*tab_id) : Optional<WebView::SessionHistorySnapshot> {};
+        return history.has_value() && !history->entries.is_empty();
+    }));
 
+    // The last tab cannot close: it becomes another tab in its place, a new one with no history to go back to, and the
+    // tab it was can be reopened.
     auto* closed_tab = window.current_tab();
     EXPECT(window.definitely_close_tab(0));
     EXPECT(window.isVisible());
     EXPECT_EQ(window.tab_count(), 1);
-    EXPECT(window.current_tab() != closed_tab);
-    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(window, *window.current_tab()); }));
-    EXPECT_EQ(window.focusWidget(), &window.current_tab()->location_edit());
+    auto* new_tab = window.current_tab();
+    EXPECT(new_tab != closed_tab);
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(window, *new_tab) && new_tab->view().url() == URL::about_newtab(); }));
+    EXPECT(!new_tab->view().can_navigate_back());
+    EXPECT_EQ(window.focusWidget(), &new_tab->location_edit());
+    EXPECT(Application::the().reopen_recently_closed_tab_action()->isEnabled());
+
+    // A new tab that went nowhere stays as it is.
+    EXPECT(!window.definitely_close_tab(0));
+    EXPECT_EQ(window.tab_count(), 1);
+    EXPECT_EQ(window.current_tab(), new_tab);
 
     // A window among others closes with its last tab.
     auto& other_window = Application::the().new_window({ page });
@@ -370,4 +378,9 @@ TEST_CASE(closing_the_last_tab_of_the_only_window_reveals_a_new_tab)
     EXPECT(other_window.definitely_close_tab(0));
     EXPECT(QTest::qWaitFor([&] { return visible_browser_windows().size() == 1; }));
     EXPECT(window.isVisible());
+
+    for (auto& hidden_window : hidden_windows) {
+        if (hidden_window)
+            hidden_window->show();
+    }
 }

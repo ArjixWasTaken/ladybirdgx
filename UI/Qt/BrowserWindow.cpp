@@ -1451,16 +1451,11 @@ bool BrowserWindow::close_tab(int index, SessionStore::KeepForReopening keep_for
 {
     cancel_window_close_preflight();
 
-    // As in Opera GX, the only window stays open when its last tab closes, and shows a new tab in its place. The browser
-    // quits from its menu. A window among others, or a popup that a page opened, closes with its last tab.
+    // As in Opera GX, the last tab of the only window cannot close, so the browser quits from its menu alone. A window
+    // among others, or a popup that a page opened, closes with its last tab.
     auto window_outlives_its_last_tab = m_tabs_container->count() == 1 && visible_browser_window_count() <= 1 && m_is_popup_window == IsPopupWindow::No;
-    if (window_outlives_its_last_tab) {
-        QPointer<Tab> tab_to_close = m_tabs_container->tab(index);
-        open_new_tab(TabLocation::end());
-        index = tab_index(tab_to_close);
-        if (index < 0)
-            return false;
-    }
+    if (window_outlives_its_last_tab)
+        return replace_last_tab_with_a_new_tab(index, keep_for_reopening);
 
     if (m_tabs_container->count() == 1 && RemoteDownloads::the().has_active_downloads() && visible_browser_window_count() <= 1) {
         QPointer<Tab> tab_to_close = m_tabs_container->tab(index);
@@ -1478,7 +1473,18 @@ bool BrowserWindow::close_tab(int index, SessionStore::KeepForReopening keep_for
         m_tabs_container->remove_tab(index);
     }
     ModSounds::the().tab_closed();
-    if (auto session_tab_id = tab->session_tab_id(); session_tab_id.has_value()) {
+    record_closed_tab(*tab, keep_for_reopening);
+    tab->deleteLater();
+
+    if (m_tabs_container->count() == 0)
+        close();
+
+    return true;
+}
+
+void BrowserWindow::record_closed_tab(Tab& tab, SessionStore::KeepForReopening keep_for_reopening)
+{
+    if (auto session_tab_id = tab.session_tab_id(); session_tab_id.has_value()) {
         SessionStore::TabClosed closed {
             .tab_id = *session_tab_id,
             .closed_at = UnixDateTime::now(),
@@ -1487,14 +1493,49 @@ bool BrowserWindow::close_tab(int index, SessionStore::KeepForReopening keep_for
         if (auto result = session().tab_closed(AK::move(closed)); result.is_error())
             dbgln("Unable to record the closed tab in the session store: {}", result.error());
         // NB: The view may still report its history until it's deleted, and reopening the tab reuses its id.
-        tab->clear_session_tab_id();
+        tab.clear_session_tab_id();
     }
     Application::the().update_reopen_recently_closed_actions();
+}
+
+// The last tab stays where it is, and becomes another tab: a new one, at the new tab page, with no history. The tab it
+// was is closed, and can be reopened. As no tab opens or closes, the tab strip stays still and GX mods play no sound.
+bool BrowserWindow::replace_last_tab_with_a_new_tab(int index, SessionStore::KeepForReopening keep_for_reopening)
+{
+    auto* tab = m_tabs_container->tab(index);
+    if (!tab)
+        return false;
+    // NB: A new tab that went nowhere would only become another of its kind.
+    if (tab->is_loaded() && tab->shows_shared_new_tab() && !tab->view().can_navigate_back() && !tab->view().can_navigate_forward())
+        return false;
+
+    auto focus_ring_transition = focus_is_in_location_edit_of(*this) ? Tab::FocusRingTransition::Immediate : Tab::FocusRingTransition::FadeIn;
+    auto* new_tab = new Tab(this);
+    new_tab->navigate(Application::settings().new_tab_page_url());
+
+    for (auto& background_tab : m_background_tabs_from_current_tab) {
+        if (background_tab == tab)
+            background_tab = new_tab;
+    }
+    for (int i = 0; i < m_tabs_container->count(); ++i) {
+        if (auto* other_tab = m_tabs_container->tab(i); other_tab && other_tab != tab)
+            other_tab->did_replace_tab(*tab, *new_tab);
+    }
+
+    uninitialize_tab(tab);
+    {
+        auto batch = batch_reports_to_hub();
+        // NB: This selects the new tab, which stands where the selected tab stood.
+        m_tabs_container->replace_tab(index, new_tab);
+    }
+    record_closed_tab(*tab, keep_for_reopening);
+    initialize_tab(new_tab);
+    tab_title_changed(index, new_tab->title());
+    tab_favicon_changed(index, new_tab->favicon());
     tab->deleteLater();
 
-    if (m_tabs_container->count() == 0)
-        close();
-
+    new_tab->set_url_is_hidden(true);
+    new_tab->focus_location_editor(focus_ring_transition);
     return true;
 }
 

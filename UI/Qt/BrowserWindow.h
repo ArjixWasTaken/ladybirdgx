@@ -341,6 +341,8 @@ public:
 private:
     void update_pointer_lock_toast();
     bool close_tab(int index, SessionStore::KeepForReopening);
+    bool replace_last_tab_with_a_new_tab(int index, SessionStore::KeepForReopening);
+    void record_closed_tab(Tab&, SessionStore::KeepForReopening);
     virtual bool event(QEvent*) override;
     virtual bool eventFilter(QObject*, QEvent*) override;
     virtual void resizeEvent(QResizeEvent*) override;
