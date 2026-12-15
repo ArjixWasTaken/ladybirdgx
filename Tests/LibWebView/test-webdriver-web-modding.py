@@ -188,6 +188,20 @@ def run_test(webdriver_binary):
             change({"action": "setFeature", "feature": "web_modding", "enabled": True, "mod": MOD_ID, "variant": "0"})
             wait_for_property("1", "restyled as web modding turned on")
 
+            change(
+                {
+                    "action": "setFeature",
+                    "feature": "web_modding",
+                    "enabled": True,
+                    "mod": "ladybird",
+                    "variant": "default",
+                }
+            )
+            wait_for_property("", "unstyled as the built-in choice was picked")
+
+            change({"action": "setFeature", "feature": "web_modding", "enabled": True, "mod": MOD_ID, "variant": "0"})
+            wait_for_property("1", "restyled as the mod's page style was picked again")
+
             change({"action": "setFeature", "feature": "web_modding", "enabled": True, "mod": MOD_ID, "variant": "1"})
             wait_for_property("", "unstyled as the page style of another site was picked")
 

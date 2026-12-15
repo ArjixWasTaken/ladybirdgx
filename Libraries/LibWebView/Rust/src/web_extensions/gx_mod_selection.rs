@@ -361,13 +361,41 @@ impl CatalogMod {
     }
 }
 
+/// The source of the browser's own look and sound of a feature, which the user can pick in place of a mod's, as GX
+/// offers its built-in wallpapers, themes and sounds: the wallpaper, theme and sounds of Ladybird, which are none, and
+/// pages as their sites style them. No ID of a mod can be it, as those of packages are made of the letters a to p.
+pub const BUILT_IN_MOD_ID: &str = "ladybird";
+pub const BUILT_IN_VARIANT_ID: &str = "default";
+
+impl VariantRef {
+    pub fn built_in() -> Self {
+        Self {
+            mod_id: BUILT_IN_MOD_ID.to_owned(),
+            variant_id: BUILT_IN_VARIANT_ID.to_owned(),
+        }
+    }
+
+    pub fn is_built_in(&self) -> bool {
+        self.mod_id == BUILT_IN_MOD_ID
+    }
+}
+
+/// Whether the user picked the browser's own look or sound of the feature, which keeps it on with no mod applied.
+pub fn is_built_in(choice: Option<&FeatureChoice>) -> bool {
+    choice.is_some_and(|choice| choice.enabled && choice.source.as_ref().is_some_and(VariantRef::is_built_in))
+}
+
 /// The variant of the feature that is active, given the user's pick and the mods that are installed and enabled, in
 /// the order of the list of installed extensions:
-/// - none if the feature is off, or was never turned on, or its mod is not in the catalog, as when it is disabled;
+/// - none if the feature is off, or was never turned on, or its mod is not in the catalog, as when it is disabled,
+///   or if the browser's own was picked;
 /// - the variant that was picked, or the first of its mod if the mod no longer has it, as after an update;
 /// - the first of all mods, if the feature is on without a pick.
 pub fn resolve(choice: Option<&FeatureChoice>, feature: GxFeature, catalog: &[CatalogMod]) -> Option<VariantRef> {
     let choice = choice.filter(|choice| choice.enabled)?;
+    if choice.source.as_ref().is_some_and(VariantRef::is_built_in) {
+        return None;
+    }
     let variant_ref = |catalog_mod: &CatalogMod, variant: &VariantInfo| VariantRef {
         mod_id: catalog_mod.id.clone(),
         variant_id: variant.id.clone(),

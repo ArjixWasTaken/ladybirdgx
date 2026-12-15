@@ -1600,8 +1600,12 @@ impl ExtensionRegistry {
                     .filter(|feature| feature.category() == category)
                     .map(|feature| {
                         let choice = choices.get(&feature);
-                        let active = gx_mod_selection::resolve(choice, feature, &catalog);
-                        let variants: Vec<Value> = catalog
+                        let active = if gx_mod_selection::is_built_in(choice) {
+                            Some(VariantRef::built_in())
+                        } else {
+                            gx_mod_selection::resolve(choice, feature, &catalog)
+                        };
+                        let mut variants: Vec<Value> = catalog
                             .iter()
                             .flat_map(|catalog_mod| {
                                 catalog_mod.variants.get(&feature).into_iter().flatten().map(|variant| {
@@ -1615,6 +1619,21 @@ impl ExtensionRegistry {
                                 })
                             })
                             .collect();
+                        // NB: The browser's own choice comes first, as GX's built-in ones do, once a mod offers the
+                        //     feature at all.
+                        if !variants.is_empty() {
+                            variants.insert(
+                                0,
+                                json!({
+                                    "mod": gx_mod_selection::BUILT_IN_MOD_ID,
+                                    "modName": "Built-in",
+                                    "variant": gx_mod_selection::BUILT_IN_VARIANT_ID,
+                                    "name": "Ladybird",
+                                    "builtIn": true,
+                                    "preview": { "kind": "none" },
+                                }),
+                            );
+                        }
                         let mut entry = json!({
                             "key": feature.key(),
                             "name": feature.display_name(),
@@ -1662,6 +1681,9 @@ impl ExtensionRegistry {
                     .and_then(Value::as_bool)
                     .ok_or("enabled must be a boolean")?;
                 let source = match (text("mod"), text("variant")) {
+                    (Some(gx_mod_selection::BUILT_IN_MOD_ID), Some(gx_mod_selection::BUILT_IN_VARIANT_ID)) => {
+                        Some(VariantRef::built_in())
+                    }
                     (Some(mod_id), Some(variant_id)) => {
                         // NB: Only a variant that an enabled mod provides can be picked.
                         let catalog = self.gx_mod_catalog();
@@ -3303,6 +3325,32 @@ mod tests {
         assert!(style.applies_to("https://www.discord.com/app", None, true));
         assert!(!style.applies_to(page, None, true));
 
+        // NB: With the browser's own choice, web modding stays on, but restyles nothing.
+        registry
+            .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "web_modding", "enabled": true, "mod": "ladybird", "variant": "default" }))
+            .unwrap();
+        assert!(registry.active_gx_page_style().is_none());
+        let hub = registry.gx_mod_hub();
+        let web_modding = hub["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|category| category["features"].as_array().unwrap())
+            .find(|feature| feature["key"] == "web_modding")
+            .unwrap()
+            .clone();
+        assert_eq!(web_modding["enabled"], true);
+        assert_eq!(
+            web_modding["active"],
+            json!({ "mod": "ladybird", "variant": "default" })
+        );
+        assert_eq!(web_modding["variants"][0]["builtIn"], true);
+        assert_eq!(web_modding["variants"].as_array().unwrap().len(), 3);
+        assert!(registry
+            .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "web_modding", "enabled": true, "mod": "ladybird", "variant": "other" }))
+            .is_err());
+        assert!(!registry.may_load_gx_web_mod_asset(&id, "/webmodding/img/dot.png", page));
+
         registry
             .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "web_modding", "enabled": false }))
             .unwrap();
@@ -3334,8 +3382,10 @@ mod tests {
         let wallpaper = feature(&hub, "wallpaper");
         assert_eq!(wallpaper["enabled"], true);
         assert_eq!(wallpaper["active"]["mod"], id.as_str());
+        // NB: The browser's own wallpaper comes first.
+        assert_eq!(wallpaper["variants"][0]["builtIn"], true);
         assert_eq!(
-            wallpaper["variants"][0]["preview"]["path"],
+            wallpaper["variants"][1]["preview"]["path"],
             "wallpaper/first_frame_dark.jpg"
         );
         assert_eq!(feature(&hub, "fonts")["available"], false);

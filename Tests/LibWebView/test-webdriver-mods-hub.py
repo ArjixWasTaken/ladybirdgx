@@ -140,7 +140,9 @@ def run_test(webdriver_binary):
             assert hub["overall"] == 0, hub["overall"]
             wallpaper = feature(hub, "wallpaper")
             assert wallpaper["available"] and not wallpaper["enabled"], wallpaper
-            assert wallpaper["variants"][0]["preview"] == {"kind": "image", "path": "wallpaper/first_frame_dark.jpg"}
+            # NB: The browser's own wallpaper comes before those of mods, as GX's built-in ones do.
+            assert wallpaper["variants"][0]["builtIn"], wallpaper["variants"][0]
+            assert wallpaper["variants"][1]["preview"] == {"kind": "image", "path": "wallpaper/first_frame_dark.jpg"}
             assert not feature(hub, "cursors")["available"]
             assert script("return document.querySelector('#overall-percent').textContent;") == "0%"
 
@@ -154,6 +156,14 @@ def run_test(webdriver_binary):
             bogus = dict(change, feature="background_music", variant="nope")
             hub = ask("changeSelection", bogus, "hub")
             assert feature(hub, "background_music")["active"] is None
+
+            # NB: The built-in wallpaper keeps the feature on, with no mod's wallpaper.
+            built_in = dict(change, mod="ladybird", variant="default")
+            hub = ask("changeSelection", built_in, "hub")
+            assert feature(hub, "wallpaper")["enabled"], feature(hub, "wallpaper")
+            assert feature(hub, "wallpaper")["active"] == {"mod": "ladybird", "variant": "default"}
+            assert hub["overall"] == 0, hub["overall"]
+            hub = ask("changeSelection", change, "hub")
 
             hub = ask("changeSelection", {"action": "savePreset", "name": "Mine"}, "hub")
             assert [preset["name"] for preset in hub["presets"]] == ["Default", "Mine"], hub["presets"]

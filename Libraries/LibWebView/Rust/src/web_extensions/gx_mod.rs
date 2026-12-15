@@ -960,6 +960,8 @@ pub fn wallpaper_media_type(path: &str) -> Option<(WallpaperMedia, &'static str)
 #[derive(Clone, Debug, PartialEq)]
 pub struct PageStyle {
     pub id: String,
+    /// The name that the mod gives the style, if any.
+    pub name: Option<String>,
     pub css: Vec<String>,
     pub matches: Vec<String>,
 }
@@ -1244,7 +1246,22 @@ impl GxMod {
                     .map(|sounds| variant(&sounds.id, &sounds.name, Preview::None))
                     .collect()
             }
-            GxFeature::Shaders | GxFeature::WebModding | GxFeature::Fonts => {
+            GxFeature::WebModding => {
+                let variants: Vec<VariantInfo> = self
+                    .page_styles()
+                    .into_iter()
+                    .map(|style| {
+                        // NB: A page style is known by the sites that it restyles.
+                        let name = style
+                            .name
+                            .clone()
+                            .unwrap_or_else(|| hosts_of_match_patterns(&style.matches).join(", "));
+                        variant(&style.id, &name, Preview::None)
+                    })
+                    .collect();
+                variants
+            }
+            GxFeature::Shaders | GxFeature::Fonts => {
                 let Some(value) = feature.other_keys().iter().find_map(|key| self.other.get(*key)) else {
                     return Vec::new();
                 };
@@ -1262,18 +1279,7 @@ impl GxMod {
                             _ => None,
                         };
                         let id = field("id").unwrap_or_else(|| index.to_string());
-                        // NB: A page style is known by the sites that it restyles.
-                        let name = field("name").unwrap_or_else(|| {
-                            if feature != GxFeature::WebModding {
-                                return String::new();
-                            }
-                            let matches: Vec<String> = object
-                                .and_then(|object| object.get("matches"))
-                                .and_then(Value::as_array)
-                                .map(|values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-                                .unwrap_or_default();
-                            hosts_of_match_patterns(&matches).join(", ")
-                        });
+                        let name = field("name").unwrap_or_default();
                         variant(&id, &name, image_preview(field("preview").as_deref()))
                     })
                     .collect()
@@ -1314,7 +1320,8 @@ impl GxMod {
                     .take(MAX_PAGE_STYLE_FILES)
                     .collect();
                 let matches = strings("matches").into_iter().take(MAX_PAGE_STYLE_MATCHES).collect();
-                Some(PageStyle { id, css, matches })
+                let name = object.get("name").and_then(Value::as_str).map(str::to_owned);
+                Some(PageStyle { id, name, css, matches })
             })
             .collect()
     }
@@ -1973,5 +1980,6 @@ pub(crate) mod tests {
         let variants = gx_mod.variants(GxFeature::WebModding);
         assert_eq!(variants[0].name.as_deref(), Some("opera.com"));
         assert_eq!(variants[1].name.as_deref(), Some("discord.com"));
+        assert_eq!(variants.len(), 2);
     }
 }
