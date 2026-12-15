@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    // Once an AudioBufferSourceNode acquires a buffer's content, the samples are kept once, in what was acquired, until
+    // script reaches for the channel data again. Reading them in the meantime, playing the buffer again, and rendering it
+    // all see the same samples.
+    promiseTest(async () => {
+        const context = new OfflineAudioContext(1, 128, 8000);
+        const buffer = context.createBuffer(1, 128, 8000);
+        buffer.getChannelData(0).fill(0.25);
+
+        const first = new AudioBufferSourceNode(context, { buffer });
+        first.connect(context.destination);
+        first.start();
+
+        const copy = new Float32Array(128);
+        buffer.copyFromChannel(copy, 0, 64);
+        println(`copyFromChannel reads the acquired samples: ${copy.slice(0, 64).every(sample => sample === 0.25)}`);
+        println(`copyFromChannel leaves the rest: ${copy.slice(64).every(sample => sample === 0)}`);
+
+        const second = new AudioBufferSourceNode(context, { buffer });
+        second.connect(context.destination);
+        second.start();
+
+        const rendered = await context.startRendering();
+        println(`both sources play the samples: ${rendered.getChannelData(0).every(sample => sample === 0.5)}`);
+
+        buffer.copyToChannel(new Float32Array(128).fill(0.75), 0);
+        println(`copyToChannel writes again: ${buffer.getChannelData(0).every(sample => sample === 0.75)}`);
+    });
+</script>
