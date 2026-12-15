@@ -239,6 +239,30 @@ ErrorOr<Vector<ExtensionPermissionGroup>, String> ExtensionRegistry::installed_p
     return permission_groups_of(object, "groups"sv);
 }
 
+ErrorOr<Vector<String>, String> ExtensionRegistry::installed_gx_mod_contents(StringView id) const
+{
+    struct Answer {
+        Optional<String> contents;
+        String error;
+    } answer;
+    FFI::web_extensions_registry_installed_gx_mod_contents(
+        m_registry, bytes_of(id), &answer,
+        [](void* context, FFI::FfiBytes contents) {
+            String text;
+            set_error(&text, contents);
+            static_cast<Answer*>(context)->contents = move(text);
+        },
+        [](void* context, FFI::FfiBytes error) { set_error(&static_cast<Answer*>(context)->error, error); });
+    if (!answer.contents.has_value())
+        return answer.error;
+    // NB: The crate made the JSON, so it is an array of strings.
+    Vector<String> contents;
+    MUST(JsonValue::from_string(*answer.contents)).as_array().for_each([&](JsonValue const& line) {
+        contents.append(line.as_string());
+    });
+    return contents;
+}
+
 static ErrorOr<InstalledExtensionChange, String> change_of(FFI::FfiInstalledChange change, String error)
 {
     switch (change) {
@@ -304,6 +328,9 @@ Vector<InstalledExtension> ExtensionRegistry::installed() const
     Vector<InstalledExtension> extensions;
     MUST(JsonValue::from_string(list)).as_array().for_each([&](JsonValue const& value) {
         auto const& object = value.as_object();
+        Optional<String> crx_id;
+        if (auto id = object.get_string("crxId"sv); id.has_value())
+            crx_id = *id;
         extensions.append({
             .id = object.get_string("id"sv).value_or({}),
             .name = object.get_string("name"sv).value_or({}),
@@ -313,6 +340,8 @@ Vector<InstalledExtension> ExtensionRegistry::installed() const
             .is_update_pending = object.get_bool("updatePending"sv).value_or(false),
             .removed = object.get_bool("removed"sv).value_or(false),
             .is_removal_pending = object.get_bool("removalPending"sv).value_or(false),
+            .is_gx_mod = object.get_bool("isGxMod"sv).value_or(false),
+            .crx_id = move(crx_id),
         });
     });
     return extensions;

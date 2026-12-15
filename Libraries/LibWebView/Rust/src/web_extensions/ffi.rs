@@ -25,7 +25,8 @@ use super::content_scripts::{ContentScriptInjection, ContentScripts};
 use super::cookies::{self, CookieAccess, CookieToSet, JarCookie, JarRules, Outcome};
 use super::dns;
 use super::extension_files::FileReader;
-use super::installed::InstallPrompt;
+use super::gx_mod;
+use super::installed::{InstallPrompt, PackageKind};
 use super::management;
 use super::manifest::{ContentScriptWorld, RunAt};
 use super::menus::{ExtensionMenus, MenuContext, PageAccess};
@@ -496,6 +497,17 @@ fn report_install_error(ctx: *mut c_void, on_error: OnString, on_detail: OnStrin
     report(ctx, on_error, error.user_message());
 }
 
+// The groups of what the prompt tells, and for a GX mod, a last group of what it holds.
+fn prompt_groups_json(prompt: &InstallPrompt) -> serde_json::Value {
+    let mut groups = permission_text::groups_json(&prompt.groups);
+    if let (Some(contents), serde_json::Value::Array(groups)) = (&prompt.gx_mod_contents, &mut groups)
+        && !contents.is_empty()
+    {
+        groups.push(serde_json::json!({ "heading": "Contents", "lines": contents }));
+    }
+    groups
+}
+
 fn prompt_json(request: u64, prompt: &InstallPrompt) -> String {
     let text = prompt.text();
     serde_json::json!({
@@ -504,7 +516,7 @@ fn prompt_json(request: u64, prompt: &InstallPrompt) -> String {
         "title": text.title,
         "versionLine": text.version_line,
         "intro": text.intro,
-        "groups": permission_text::groups_json(&prompt.groups),
+        "groups": prompt_groups_json(prompt),
         "keptIntro": text.kept_intro,
         "keptGroups": permission_text::groups_json(&prompt.kept_groups),
         "notice": text.notice,
@@ -588,6 +600,28 @@ pub unsafe extern "C" fn web_extensions_registry_installed_permissions(
     });
 }
 
+/// Calls `on_contents` with a JSON array of strings, of what the installed GX mod with the ID holds, or `on_error`.
+///
+/// # Safety
+/// `registry` must be live, `id` must lend its bytes for the call, and the callbacks must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_installed_gx_mod_contents(
+    registry: &ExtensionRegistry,
+    id: FfiBytes,
+    ctx: *mut c_void,
+    on_contents: OnString,
+    on_error: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let id = unsafe { id.to_string_lossy() };
+        match registry.installed_gx_mod_contents(&id) {
+            Ok(contents) => report(ctx, on_contents, &serde_json::json!(contents).to_string()),
+            Err(error) => report(ctx, on_error, &terminal_text(&error)),
+        }
+    });
+}
+
 /// Calls `on_list` with a JSON array.
 ///
 /// # Safety
@@ -615,6 +649,8 @@ pub unsafe extern "C" fn web_extensions_registry_installed(
                     "removalPending": state.is_removal_pending,
                     "installTime": extension.install_time,
                     "updateTime": extension.update_time,
+                    "isGxMod": extension.kind == PackageKind::GxMod,
+                    "crxId": gx_mod::crx_id_of(&extension.id),
                 })
             })
             .collect();

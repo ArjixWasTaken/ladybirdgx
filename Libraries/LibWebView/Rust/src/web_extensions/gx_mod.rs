@@ -1,0 +1,926 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+//! Opera GX mods: extensions whose manifest has a "mod" object, which describes how they restyle the browser (colors,
+//! wallpapers, music, sounds, cursors and more) instead of running scripts. Their packages are CRX3 files (see crx.rs),
+//! and their IDs are made from the public key of their manifest, as Chromium makes the IDs of its extensions.
+//!
+//! The browser does not apply mods yet. It reads them, checks that the files they name are in their packages, and
+//! tells what they hold.
+
+use serde_json::{Map, Value};
+
+use libcrypto_rust::{ShaHashKind, sha_digest};
+
+use super::manifest::{CRX_KEY_ID_SUFFIX, ManifestError};
+
+type Result<T> = std::result::Result<T, ManifestError>;
+
+/// The longest public key that an ID is made from, in bytes. RSA keys of 4096 bits are about 550 bytes long.
+const MAX_KEY_LENGTH: usize = 4096;
+/// The most files that a mod may name.
+pub const MAX_REFERENCED_PATHS: usize = 4096;
+
+/// Whether the text is a CRX ID: 32 letters from "a" to "p", as Chromium writes the 128 bits of one.
+pub fn is_valid_crx_id(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|byte| (b'a'..=b'p').contains(&byte))
+}
+
+// Decodes base64 as the "key" of a manifest has it: the standard alphabet, with or without padding, and with ASCII
+// whitespace anywhere, which Chromium allows as keys are often wrapped.
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    let mut sextets = Vec::with_capacity(text.len());
+    let mut padding = 0;
+    for byte in text.bytes() {
+        let sextet = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => {
+                padding += 1;
+                continue;
+            }
+            b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' => continue,
+            _ => return None,
+        };
+        // NB: Padding ends the data.
+        if padding > 0 {
+            return None;
+        }
+        sextets.push(u32::from(sextet));
+    }
+    if padding > 2 || sextets.len() % 4 == 1 || (padding > 0 && (sextets.len() + padding) % 4 != 0) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(sextets.len() * 3 / 4);
+    for chunk in sextets.chunks(4) {
+        let bits = chunk.iter().fold(0u32, |bits, sextet| (bits << 6) | sextet) << (6 * (4 - chunk.len()));
+        let chunk_bytes = bits.to_be_bytes();
+        bytes.extend(&chunk_bytes[1..chunk.len()]);
+    }
+    Some(bytes)
+}
+
+/// The CRX ID of the public key, given in base64 as the "key" of a manifest is: the first 128 bits of the key's SHA-256
+/// digest, with each 4 bits written as a letter from "a" to "p".
+/// https://source.chromium.org/chromium/chromium/src/+/main:components/crx_file/id_util.cc
+pub fn crx_id_from_key(key: &str) -> std::result::Result<String, &'static str> {
+    let key = decode_base64(key).ok_or("The key is not base64")?;
+    if key.is_empty() {
+        return Err("The key is empty");
+    }
+    if key.len() > MAX_KEY_LENGTH {
+        return Err("The key is too long");
+    }
+    let digest = sha_digest(ShaHashKind::Sha256, &key).map_err(|_| "The key could not be hashed")?;
+    Ok(digest
+        .iter()
+        .take(16)
+        .flat_map(|byte| [byte >> 4, byte & 0xf])
+        .map(|nibble| char::from(b'a' + nibble))
+        .collect())
+}
+
+/// Whether the manifest's JSON object is that of a GX mod.
+pub fn is_gx_mod_manifest(object: &Map<String, Value>) -> bool {
+    matches!(object.get("mod"), Some(Value::Object(_)))
+}
+
+/// The ID that the "key" of a GX mod's manifest gives it, as "<CRX ID>@crx", if the manifest is that of a GX mod and
+/// has a key. Other extensions get no ID from their key, as only mods are installed by their CRX IDs.
+pub fn declared_crx_id(object: &Map<String, Value>) -> Result<Option<String>> {
+    if !is_gx_mod_manifest(object) {
+        return Ok(None);
+    }
+    match object.get("key") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(key)) => {
+            let crx_id = crx_id_from_key(key).map_err(|message| ManifestError::new("key", message))?;
+            Ok(Some(format!("{crx_id}{CRX_KEY_ID_SUFFIX}")))
+        }
+        Some(_) => Err(ManifestError::new("key", "Expected a string")),
+    }
+}
+
+/// The CRX ID in an ID that declared_crx_id() made, if it is one.
+pub fn crx_id_of(id: &str) -> Option<&str> {
+    id.strip_suffix(CRX_KEY_ID_SUFFIX)
+        .filter(|crx_id| is_valid_crx_id(crx_id))
+}
+
+/// A color, as GX mods give theirs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hsl {
+    pub hue: f64,
+    pub saturation: f64,
+    pub lightness: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThemeColors {
+    pub accent: Option<Hsl>,
+    pub secondary_base: Option<Hsl>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThemeVariant {
+    pub id: String,
+    pub name: String,
+    pub dark: Option<ThemeColors>,
+    pub light: Option<ThemeColors>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WallpaperUiSettings {
+    pub background_opacity: Option<f64>,
+    pub background_blur: Option<f64>,
+    pub islands_opacity: Option<f64>,
+    pub vignette_strength: Option<f64>,
+    pub focus_mode: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WallpaperMode {
+    /// An image or a video.
+    pub image: String,
+    pub first_frame: Option<String>,
+    pub image_mobile: Option<String>,
+    pub text_color: Option<String>,
+    pub text_shadow: Option<String>,
+    pub speeddial_position: Option<String>,
+    pub ui_settings: WallpaperUiSettings,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WallpaperVariant {
+    pub id: String,
+    pub name: String,
+    pub dark: Option<WallpaperMode>,
+    pub light: Option<WallpaperMode>,
+}
+
+/// Background music, as layers of one loop that play together, more of them as the user does more.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MusicVariant {
+    pub id: String,
+    pub name: String,
+    pub tracks: Vec<String>,
+}
+
+/// Sounds for events such as "CLICK" or "TYPING_LETTER", in the order that the manifest gives the events. An event can
+/// have several sounds, of which one plays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SoundsVariant {
+    pub id: String,
+    pub name: String,
+    pub sounds: Vec<(String, Vec<String>)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CursorItem {
+    pub path: String,
+    /// What the cursor is for, such as "POINTER" or "I_BEAM".
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CursorSet {
+    pub id: String,
+    pub name: String,
+    pub preview: Option<String>,
+    pub items: Vec<CursorItem>,
+}
+
+/// Images of the browser's UI that the mod replaces, by what they are, such as "sidebar_history_button".
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageOverrides {
+    pub id: String,
+    pub name: String,
+    pub images: Vec<(String, String)>,
+}
+
+/// A variant that is one file, such as a splash screen or an app icon.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathVariant {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stickers {
+    pub id: String,
+    pub name: String,
+    pub images: Vec<String>,
+    pub preview: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GxModFlavor {
+    pub features: Vec<String>,
+    pub hash: Option<String>,
+    pub parent_hash: Option<String>,
+}
+
+/// What the "mod" object of a GX mod's manifest holds. Each part is a list of variants, of which the user picks one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GxMod {
+    pub schema_version: u64,
+    pub flavor: GxModFlavor,
+    pub theme: Vec<ThemeVariant>,
+    pub wallpaper: Vec<WallpaperVariant>,
+    pub background_music: Vec<MusicVariant>,
+    pub browser_sounds: Vec<SoundsVariant>,
+    pub keyboard_sounds: Vec<SoundsVariant>,
+    pub cursors: Vec<CursorSet>,
+    pub image_overrides: Vec<ImageOverrides>,
+    pub mobile_image_overrides: Vec<ImageOverrides>,
+    pub splash_screen: Vec<PathVariant>,
+    pub app_icon: Vec<PathVariant>,
+    pub stickers: Vec<Stickers>,
+    /// The parts of the payload that the browser does not know, such as shaders or fonts, as the manifest has them.
+    pub other: Map<String, Value>,
+}
+
+// Reads the values of a JSON object of a mod, naming each key it finds fault with by its path from the manifest.
+#[derive(Clone, Copy)]
+struct Object<'a> {
+    map: &'a Map<String, Value>,
+    path: &'a str,
+}
+
+impl<'a> Object<'a> {
+    fn key_path(&self, key: &str) -> String {
+        format!("{}.{key}", self.path)
+    }
+
+    fn value(&self, key: &str) -> Option<&'a Value> {
+        self.map.get(key).filter(|value| !value.is_null())
+    }
+
+    fn string(&self, key: &str) -> Result<Option<String>> {
+        match self.value(key) {
+            None => Ok(None),
+            Some(Value::String(string)) => Ok(Some(string.clone())),
+            Some(_) => Err(ManifestError::new(self.key_path(key), "Expected a string")),
+        }
+    }
+
+    fn required_string(&self, key: &str) -> Result<String> {
+        self.string(key)?
+            .ok_or_else(|| ManifestError::new(self.key_path(key), "Required, but missing"))
+    }
+
+    // NB: Mods give the IDs and names of their variants as strings, but a number is taken as its text.
+    fn label(&self, key: &str) -> Result<String> {
+        match self.value(key) {
+            None => Ok(String::new()),
+            Some(Value::String(string)) => Ok(string.clone()),
+            Some(Value::Number(number)) => Ok(number.to_string()),
+            Some(_) => Err(ManifestError::new(self.key_path(key), "Expected a string")),
+        }
+    }
+
+    fn number(&self, key: &str) -> Result<Option<f64>> {
+        match self.value(key) {
+            None => Ok(None),
+            Some(Value::Number(number)) => Ok(number.as_f64()),
+            Some(_) => Err(ManifestError::new(self.key_path(key), "Expected a number")),
+        }
+    }
+
+    fn boolean(&self, key: &str) -> Result<Option<bool>> {
+        match self.value(key) {
+            None => Ok(None),
+            Some(Value::Bool(value)) => Ok(Some(*value)),
+            Some(_) => Err(ManifestError::new(self.key_path(key), "Expected a boolean")),
+        }
+    }
+
+    fn with_object<T>(&self, key: &str, read: impl FnOnce(Object<'_>) -> Result<T>) -> Result<Option<T>> {
+        match self.value(key) {
+            None => Ok(None),
+            Some(Value::Object(map)) => read(Object {
+                map,
+                path: &self.key_path(key),
+            })
+            .map(Some),
+            Some(_) => Err(ManifestError::new(self.key_path(key), "Expected an object")),
+        }
+    }
+
+    fn string_list(&self, key: &str) -> Result<Vec<String>> {
+        let Some(value) = self.value(key) else {
+            return Ok(Vec::new());
+        };
+        let Value::Array(values) = value else {
+            return Err(ManifestError::new(self.key_path(key), "Expected an array of strings"));
+        };
+        values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| match value {
+                Value::String(string) => Ok(string.clone()),
+                _ => Err(ManifestError::new(
+                    format!("{}[{index}]", self.key_path(key)),
+                    "Expected a string",
+                )),
+            })
+            .collect()
+    }
+
+    // Reads a list of objects, of which a missing one is an empty list.
+    fn objects<T>(&self, key: &str, read: impl Fn(Object<'_>) -> Result<T>) -> Result<Vec<T>> {
+        let Some(value) = self.value(key) else {
+            return Ok(Vec::new());
+        };
+        let Value::Array(values) = value else {
+            return Err(ManifestError::new(self.key_path(key), "Expected an array of objects"));
+        };
+        values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| {
+                let path = format!("{}[{index}]", self.key_path(key));
+                match value {
+                    Value::Object(map) => read(Object { map, path: &path }),
+                    _ => Err(ManifestError::new(path, "Expected an object")),
+                }
+            })
+            .collect()
+    }
+
+    // Reads an object whose values are strings, in the order that the manifest gives them.
+    fn string_map(&self, key: &str) -> Result<Vec<(String, String)>> {
+        let Some(value) = self.value(key) else {
+            return Ok(Vec::new());
+        };
+        let Value::Object(map) = value else {
+            return Err(ManifestError::new(self.key_path(key), "Expected an object"));
+        };
+        map.iter()
+            .filter(|(_, value)| !value.is_null())
+            .map(|(name, value)| match value {
+                Value::String(string) => Ok((name.clone(), string.clone())),
+                _ => Err(ManifestError::new(
+                    format!("{}.{name}", self.key_path(key)),
+                    "Expected a string",
+                )),
+            })
+            .collect()
+    }
+
+    // Reads an object whose values are lists of strings, in the order that the manifest gives them.
+    fn string_list_map(&self, key: &str) -> Result<Vec<(String, Vec<String>)>> {
+        let Some(value) = self.value(key) else {
+            return Ok(Vec::new());
+        };
+        let Value::Object(map) = value else {
+            return Err(ManifestError::new(self.key_path(key), "Expected an object"));
+        };
+        let object = Object {
+            map,
+            path: &self.key_path(key),
+        };
+        map.keys()
+            .map(|name| Ok((name.clone(), object.string_list(name)?)))
+            .collect()
+    }
+}
+
+fn read_hsl(object: Object<'_>) -> Result<Hsl> {
+    let component = |key: &str| {
+        object
+            .number(key)?
+            .ok_or_else(|| ManifestError::new(object.key_path(key), "Required, but missing"))
+    };
+    Ok(Hsl {
+        hue: component("h")?,
+        saturation: component("s")?,
+        lightness: component("l")?,
+    })
+}
+
+fn read_theme_colors(object: Object<'_>) -> Result<ThemeColors> {
+    Ok(ThemeColors {
+        accent: object.with_object("gx_accent", read_hsl)?,
+        secondary_base: object.with_object("gx_secondary_base", read_hsl)?,
+    })
+}
+
+fn read_wallpaper_mode(object: Object<'_>) -> Result<WallpaperMode> {
+    let ui_settings = object
+        .with_object("ui_settings", |settings| {
+            Ok(WallpaperUiSettings {
+                background_opacity: settings.number("background_opacity")?,
+                background_blur: settings.number("background_blur")?,
+                islands_opacity: settings.number("islands_opacity")?,
+                vignette_strength: settings.number("vignette_strength")?,
+                focus_mode: settings.boolean("focus_mode")?,
+            })
+        })?
+        .unwrap_or_default();
+    Ok(WallpaperMode {
+        image: object.required_string("image")?,
+        first_frame: object.string("first_frame")?,
+        image_mobile: object.string("image_mobile")?,
+        text_color: object.string("text_color")?,
+        text_shadow: object.string("text_shadow")?,
+        speeddial_position: object.string("speeddial_position")?,
+        ui_settings,
+    })
+}
+
+fn read_sounds(object: Object<'_>) -> Result<SoundsVariant> {
+    Ok(SoundsVariant {
+        id: object.label("id")?,
+        name: object.label("name")?,
+        sounds: object.string_list_map("sounds")?,
+    })
+}
+
+fn read_image_overrides(object: Object<'_>) -> Result<ImageOverrides> {
+    Ok(ImageOverrides {
+        id: object.label("id")?,
+        name: object.label("name")?,
+        images: object.string_map("images")?,
+    })
+}
+
+fn read_path_variant(object: Object<'_>) -> Result<PathVariant> {
+    Ok(PathVariant {
+        id: object.label("id")?,
+        name: object.label("name")?,
+        path: object.required_string("path")?,
+    })
+}
+
+/// The keys of the payload that GxMod reads. The others are kept as they are, in GxMod::other.
+const KNOWN_PAYLOAD_KEYS: &[&str] = &[
+    "theme",
+    "wallpaper",
+    "background_music",
+    "browser_sounds",
+    "keyboard_sounds",
+    "cursors",
+    "image_overrides",
+    "mobile_image_overrides",
+    "splash_screen",
+    "app_icon",
+    "stickers",
+];
+
+impl GxMod {
+    /// Reads the "mod" object of the manifest's JSON object, if it has one. Parts that the browser knows must have the
+    /// types it expects, while parts and keys that it does not know are left alone, as mods gain new ones.
+    pub fn from_manifest(object: &Map<String, Value>) -> Result<Option<Self>> {
+        let Some(value) = object.get("mod") else {
+            return Ok(None);
+        };
+        let Value::Object(map) = value else {
+            return Err(ManifestError::new("mod", "Expected an object"));
+        };
+        let root = Object { map, path: "mod" };
+        let schema_version = match root.value("schema_version") {
+            None => return Err(ManifestError::new("mod.schema_version", "Required, but missing")),
+            Some(value) => value
+                .as_u64()
+                .ok_or_else(|| ManifestError::new("mod.schema_version", "Expected an integer"))?,
+        };
+        let flavor = root
+            .with_object("flavor", |flavor| {
+                Ok(GxModFlavor {
+                    features: flavor.string_list("features")?,
+                    hash: flavor.string("hash")?,
+                    parent_hash: flavor.string("parent_hash")?,
+                })
+            })?
+            .unwrap_or_default();
+        let payload = root
+            .with_object("payload", |payload| {
+                let mut other = Map::new();
+                for (key, value) in payload.map {
+                    if !KNOWN_PAYLOAD_KEYS.contains(&key.as_str()) {
+                        other.insert(key.clone(), value.clone());
+                    }
+                }
+                Ok(Self {
+                    schema_version,
+                    flavor: flavor.clone(),
+                    theme: payload.objects("theme", |theme| {
+                        Ok(ThemeVariant {
+                            id: theme.label("id")?,
+                            name: theme.label("name")?,
+                            dark: theme.with_object("dark", read_theme_colors)?,
+                            light: theme.with_object("light", read_theme_colors)?,
+                        })
+                    })?,
+                    wallpaper: payload.objects("wallpaper", |wallpaper| {
+                        Ok(WallpaperVariant {
+                            id: wallpaper.label("id")?,
+                            name: wallpaper.label("name")?,
+                            dark: wallpaper.with_object("dark", read_wallpaper_mode)?,
+                            light: wallpaper.with_object("light", read_wallpaper_mode)?,
+                        })
+                    })?,
+                    background_music: payload.objects("background_music", |music| {
+                        Ok(MusicVariant {
+                            id: music.label("id")?,
+                            name: music.label("name")?,
+                            tracks: music.string_list("tracks")?,
+                        })
+                    })?,
+                    browser_sounds: payload.objects("browser_sounds", read_sounds)?,
+                    keyboard_sounds: payload.objects("keyboard_sounds", read_sounds)?,
+                    cursors: payload.objects("cursors", |cursors| {
+                        Ok(CursorSet {
+                            id: cursors.label("id")?,
+                            name: cursors.label("name")?,
+                            preview: cursors.string("preview")?,
+                            items: cursors.objects("items", |item| {
+                                Ok(CursorItem {
+                                    path: item.required_string("path")?,
+                                    kind: item.required_string("type")?,
+                                })
+                            })?,
+                        })
+                    })?,
+                    image_overrides: payload.objects("image_overrides", read_image_overrides)?,
+                    mobile_image_overrides: payload.objects("mobile_image_overrides", read_image_overrides)?,
+                    splash_screen: payload.objects("splash_screen", read_path_variant)?,
+                    app_icon: payload.objects("app_icon", read_path_variant)?,
+                    stickers: payload.objects("stickers", |stickers| {
+                        Ok(Stickers {
+                            id: stickers.label("id")?,
+                            name: stickers.label("name")?,
+                            images: stickers.string_list("images")?,
+                            preview: stickers.string("preview")?,
+                        })
+                    })?,
+                    other,
+                })
+            })?
+            .ok_or_else(|| ManifestError::new("mod.payload", "Required, but missing"))?;
+        Ok(Some(payload))
+    }
+
+    /// The files that the mod names, each with the key that names it, such as
+    /// ("mod.payload.wallpaper[0].dark.image", "wallpaper/animated_dark.webm"). Parts that the browser does not know
+    /// are left out, as it cannot tell which of their strings are files.
+    pub fn referenced_paths(&self) -> Vec<(String, &str)> {
+        let mut paths = Vec::new();
+        let base = "mod.payload";
+        for (index, variant) in self.wallpaper.iter().enumerate() {
+            for (mode_name, mode) in [("dark", &variant.dark), ("light", &variant.light)] {
+                let Some(mode) = mode else { continue };
+                let key = format!("{base}.wallpaper[{index}].{mode_name}");
+                paths.push((format!("{key}.image"), mode.image.as_str()));
+                if let Some(path) = &mode.first_frame {
+                    paths.push((format!("{key}.first_frame"), path.as_str()));
+                }
+                if let Some(path) = &mode.image_mobile {
+                    paths.push((format!("{key}.image_mobile"), path.as_str()));
+                }
+            }
+        }
+        for (index, variant) in self.background_music.iter().enumerate() {
+            for (track_index, track) in variant.tracks.iter().enumerate() {
+                paths.push((
+                    format!("{base}.background_music[{index}].tracks[{track_index}]"),
+                    track.as_str(),
+                ));
+            }
+        }
+        for (part, variants) in [
+            ("browser_sounds", &self.browser_sounds),
+            ("keyboard_sounds", &self.keyboard_sounds),
+        ] {
+            for (index, variant) in variants.iter().enumerate() {
+                for (event, sounds) in &variant.sounds {
+                    for (sound_index, sound) in sounds.iter().enumerate() {
+                        paths.push((
+                            format!("{base}.{part}[{index}].sounds.{event}[{sound_index}]"),
+                            sound.as_str(),
+                        ));
+                    }
+                }
+            }
+        }
+        for (index, cursors) in self.cursors.iter().enumerate() {
+            if let Some(preview) = &cursors.preview {
+                paths.push((format!("{base}.cursors[{index}].preview"), preview.as_str()));
+            }
+            for (item_index, item) in cursors.items.iter().enumerate() {
+                paths.push((
+                    format!("{base}.cursors[{index}].items[{item_index}].path"),
+                    item.path.as_str(),
+                ));
+            }
+        }
+        for (part, variants) in [
+            ("image_overrides", &self.image_overrides),
+            ("mobile_image_overrides", &self.mobile_image_overrides),
+        ] {
+            for (index, variant) in variants.iter().enumerate() {
+                for (name, path) in &variant.images {
+                    paths.push((format!("{base}.{part}[{index}].images.{name}"), path.as_str()));
+                }
+            }
+        }
+        for (part, variants) in [("splash_screen", &self.splash_screen), ("app_icon", &self.app_icon)] {
+            for (index, variant) in variants.iter().enumerate() {
+                paths.push((format!("{base}.{part}[{index}].path"), variant.path.as_str()));
+            }
+        }
+        for (index, stickers) in self.stickers.iter().enumerate() {
+            for (image_index, image) in stickers.images.iter().enumerate() {
+                paths.push((
+                    format!("{base}.stickers[{index}].images[{image_index}]"),
+                    image.as_str(),
+                ));
+            }
+            if let Some(preview) = &stickers.preview {
+                paths.push((format!("{base}.stickers[{index}].preview"), preview.as_str()));
+            }
+        }
+        paths
+    }
+
+    /// What the mod holds, one line for each part, in words that the browser's UI shows, such as
+    /// "Background music (4 layers)".
+    pub fn contents(&self) -> Vec<String> {
+        fn counted(name: &str, count: usize, singular: &str, plural: &str) -> String {
+            if count == 1 {
+                format!("{name} (1 {singular})")
+            } else {
+                format!("{name} ({count} {plural})")
+            }
+        }
+        let mut lines = Vec::new();
+        if !self.theme.is_empty() {
+            lines.push("Theme colors".to_owned());
+        }
+        if !self.wallpaper.is_empty() {
+            let is_animated = self.wallpaper.iter().any(|variant| {
+                [&variant.dark, &variant.light].into_iter().flatten().any(|mode| {
+                    let image = mode.image.to_ascii_lowercase();
+                    image.ends_with(".webm") || image.ends_with(".mp4")
+                })
+            });
+            lines.push(if is_animated { "Animated wallpaper" } else { "Wallpaper" }.to_owned());
+        }
+        if let Some(layers) = self.background_music.iter().map(|variant| variant.tracks.len()).max() {
+            lines.push(counted("Background music", layers, "layer", "layers"));
+        }
+        if !self.browser_sounds.is_empty() {
+            lines.push("Browser sounds".to_owned());
+        }
+        if !self.keyboard_sounds.is_empty() {
+            lines.push("Keyboard sounds".to_owned());
+        }
+        if !self.cursors.is_empty() {
+            lines.push(counted("Cursors", self.cursors.len(), "set", "sets"));
+        }
+        if !self.image_overrides.is_empty() {
+            lines.push("Icons".to_owned());
+        }
+        if !self.splash_screen.is_empty() {
+            lines.push("Splash screen".to_owned());
+        }
+        if let Some(count) = self.stickers.iter().map(|stickers| stickers.images.len()).max() {
+            lines.push(counted("Stickers", count, "sticker", "stickers"));
+        }
+        if !self.app_icon.is_empty() {
+            lines.push("App icon".to_owned());
+        }
+        if !self.other.is_empty() {
+            let names: Vec<String> = self.other.keys().map(|key| key.replace('_', " ")).collect();
+            lines.push(format!("Other: {}", names.join(", ")));
+        }
+        lines
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The key of the Anime mod of the GX store, whose CRX ID is iajhnnicpkigbcgacemjglkopjpiogak.
+    pub(crate) const ANIME_KEY: &str = "MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAz8O/f/eTydJWH84NME77L7PJAYqIN739r6sbJZ0Y4pxlt3jYJqqDM/o+lFYf4Triwj+bUdxgO0az9ZzkezTN1nJ0xRarjL6bLyftdBxF5kx9/+4qwk5VYQ1V9iKGU3A1ZcixLjAQs9TKxtf9DHVF2JziNsHWV/6iZPDGQuVdPX26QUBIMyrDvqx4TRGyWr3dgf7zdQAE5Kg4fzsVk/l6eICjiFS4t5EBF9VxtCurlRItEYEjhljirdmdv03wHlg8mjnBF7PKKgNSTaKV8LY6yduihTUnN8RiZzeIMmy5O53BaacASzsqPZAFvUoybp6obJIxWAI8Jpc6NPhFasBn9fgkhlLQldjyiDTN9hni/uR7poNhE0TUZrAJ3/85O5ShzS3zNOm9suYM6xsPDhC9fgLUeZ7Mys9NlqyNvNNBYWCu74AWh9jHYBgYdF0zqG3BZPw7TBaJI2pzPJLqsuiucJn312BhD1+ATMLwRP5seG8OVgTAhWz9lyz+mME+Dr8cRuXXyPWd4MpnCg3M0o2s9OIgYlk+9yMjaWgj0kGawiVn9QU/GVBQGznmTd0D1K5wfKDFCei10rtm1Un7C/gtqj5DdsSfR4xpaOhNliOGPJX+cjDzJ2ai7aoN4uLYWgQzllyaX6fbT7T4Z72p9Ew+INVjR62L0BjnZflIW0/JMisCAwEAAQ==";
+
+    /// A manifest like that of the Anime mod, with fewer files.
+    pub(crate) fn anime_manifest() -> Value {
+        json!({
+            "manifest_version": 3,
+            "name": "Anime",
+            "version": "1.8",
+            "key": ANIME_KEY,
+            "update_url": "https://api.gx.me/store/mods/update",
+            "developer": { "name": "Opera Software" },
+            "mod": {
+                "schema_version": 2,
+                "flavor": { "features": [], "parent_hash": "d41d8cd98f00b204e9800998ecf8427e", "hash": "74be16979710d4c4e7c6647856088456" },
+                "payload": {
+                    "theme": [{ "id": "0", "name": "Anime",
+                        "dark": { "gx_accent": { "h": 4, "s": 83, "l": 72 }, "gx_secondary_base": { "h": 20, "s": 27, "l": 32 } },
+                        "light": { "gx_accent": { "h": 327, "s": 80, "l": 57 } } }],
+                    "wallpaper": [{ "id": "0", "name": "Anime",
+                        "dark": { "image": "wallpaper/animated_dark.webm", "first_frame": "wallpaper/first_frame_dark.jpg",
+                            "text_color": "#f0f0f0", "speeddial_position": "top",
+                            "ui_settings": { "background_opacity": 0, "vignette_strength": 35, "focus_mode": false } } }],
+                    "background_music": [{ "id": "0", "name": "Anime", "tracks": ["music/layer1.mp3", "music/layer2.mp3"] }],
+                    "browser_sounds": [{ "id": "0", "name": "Anime", "sounds": { "CLICK": ["sound/click.mp3"], "HOVER": ["sound/hover.mp3"] } }],
+                    "cursors": [{ "id": "cursors_0", "name": "Dark", "preview": "cursors/dark/preview.png",
+                        "items": [{ "path": "cursors/dark/pointer.cur", "type": "POINTER" }] }],
+                    "image_overrides": [{ "id": "image_overrides_01", "name": "Anime",
+                        "images": { "sidebar_history_button": "icons/gx_sidebar_history.json" } }],
+                    "splash_screen": [{ "id": "splash_screen_01", "name": "Anime", "path": "splash/splash1.mp4" }],
+                    "shaders": [{ "id": "0", "name": "Glow" }]
+                }
+            }
+        })
+    }
+
+    /// The files that anime_manifest() names.
+    pub(crate) const ANIME_FILES: &[&str] = &[
+        "wallpaper/animated_dark.webm",
+        "wallpaper/first_frame_dark.jpg",
+        "music/layer1.mp3",
+        "music/layer2.mp3",
+        "sound/click.mp3",
+        "sound/hover.mp3",
+        "cursors/dark/preview.png",
+        "cursors/dark/pointer.cur",
+        "icons/gx_sidebar_history.json",
+        "splash/splash1.mp4",
+    ];
+
+    fn object_of(value: Value) -> Map<String, Value> {
+        let Value::Object(object) = value else { panic!() };
+        object
+    }
+
+    #[test]
+    fn crx_ids_are_made_from_keys_as_chromium_makes_them() {
+        assert_eq!(crx_id_from_key(ANIME_KEY).unwrap(), "iajhnnicpkigbcgacemjglkopjpiogak");
+        assert!(is_valid_crx_id("iajhnnicpkigbcgacemjglkopjpiogak"));
+        assert!(!is_valid_crx_id("iajhnnicpkigbcgacemjglkopjpiogaz"));
+        assert!(!is_valid_crx_id("iajhnnicpkigbcgacemjglkopjpioga"));
+        assert!(crx_id_from_key("not base64!").is_err());
+        assert!(crx_id_from_key("").is_err());
+    }
+
+    #[test]
+    fn base64_is_decoded_with_or_without_padding() {
+        assert_eq!(decode_base64("TWFu").unwrap(), b"Man");
+        assert_eq!(decode_base64("TWE=").unwrap(), b"Ma");
+        assert_eq!(decode_base64("TWE").unwrap(), b"Ma");
+        assert_eq!(decode_base64("TQ==").unwrap(), b"M");
+        assert_eq!(decode_base64("T W\nF u").unwrap(), b"Man");
+        assert_eq!(decode_base64("").unwrap(), b"");
+        assert_eq!(decode_base64("T"), None);
+        assert_eq!(decode_base64("TQ=a"), None);
+        assert_eq!(decode_base64("TQ==="), None);
+        assert_eq!(decode_base64("TQ="), None);
+        assert_eq!(decode_base64("T-Q="), None);
+    }
+
+    #[test]
+    fn only_mods_get_ids_from_their_keys() {
+        let mut object = object_of(anime_manifest());
+        assert_eq!(
+            declared_crx_id(&object).unwrap().as_deref(),
+            Some("iajhnnicpkigbcgacemjglkopjpiogak@crx")
+        );
+        assert_eq!(
+            crx_id_of("iajhnnicpkigbcgacemjglkopjpiogak@crx"),
+            Some("iajhnnicpkigbcgacemjglkopjpiogak")
+        );
+        assert_eq!(crx_id_of("name@example.com"), None);
+
+        object.insert("key".to_owned(), json!(42));
+        assert_eq!(declared_crx_id(&object).unwrap_err().key, "key");
+        object.insert("key".to_owned(), json!("%%%"));
+        assert_eq!(declared_crx_id(&object).unwrap_err().key, "key");
+        object.remove("key");
+        assert_eq!(declared_crx_id(&object).unwrap(), None);
+
+        let mut object = object_of(anime_manifest());
+        object.remove("mod");
+        assert_eq!(declared_crx_id(&object).unwrap(), None);
+    }
+
+    #[test]
+    fn the_parts_of_a_mod_are_read() {
+        let gx_mod = GxMod::from_manifest(&object_of(anime_manifest())).unwrap().unwrap();
+        assert_eq!(gx_mod.schema_version, 2);
+        assert_eq!(gx_mod.flavor.hash.as_deref(), Some("74be16979710d4c4e7c6647856088456"));
+        let dark = gx_mod.theme[0].dark.as_ref().unwrap();
+        assert_eq!(
+            dark.accent,
+            Some(Hsl {
+                hue: 4.0,
+                saturation: 83.0,
+                lightness: 72.0
+            })
+        );
+        assert_eq!(gx_mod.theme[0].light.as_ref().unwrap().secondary_base, None);
+        let wallpaper = gx_mod.wallpaper[0].dark.as_ref().unwrap();
+        assert_eq!(wallpaper.image, "wallpaper/animated_dark.webm");
+        assert_eq!(wallpaper.ui_settings.vignette_strength, Some(35.0));
+        assert_eq!(wallpaper.ui_settings.focus_mode, Some(false));
+        assert!(gx_mod.wallpaper[0].light.is_none());
+        assert_eq!(gx_mod.background_music[0].tracks.len(), 2);
+        let events: Vec<&str> = gx_mod.browser_sounds[0]
+            .sounds
+            .iter()
+            .map(|(event, _)| event.as_str())
+            .collect();
+        assert_eq!(events, ["CLICK", "HOVER"]);
+        assert_eq!(gx_mod.cursors[0].items[0].kind, "POINTER");
+        assert_eq!(gx_mod.splash_screen[0].path, "splash/splash1.mp4");
+        assert_eq!(gx_mod.other.keys().collect::<Vec<_>>(), ["shaders"]);
+
+        let mut paths: Vec<&str> = gx_mod.referenced_paths().into_iter().map(|(_, path)| path).collect();
+        paths.sort_unstable();
+        let mut expected = ANIME_FILES.to_vec();
+        expected.sort_unstable();
+        assert_eq!(paths, expected);
+
+        assert_eq!(
+            gx_mod.contents(),
+            [
+                "Theme colors",
+                "Animated wallpaper",
+                "Background music (2 layers)",
+                "Browser sounds",
+                "Cursors (1 set)",
+                "Icons",
+                "Splash screen",
+                "Other: shaders",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_manifest_without_a_mod_has_none() {
+        let mut object = object_of(anime_manifest());
+        object.remove("mod");
+        assert_eq!(GxMod::from_manifest(&object).unwrap(), None);
+    }
+
+    #[test]
+    fn parts_of_the_wrong_type_are_refused_with_their_keys() {
+        let error_of = |change: &dyn Fn(&mut Value)| {
+            let mut manifest = anime_manifest();
+            change(&mut manifest);
+            GxMod::from_manifest(&object_of(manifest)).unwrap_err()
+        };
+        assert_eq!(error_of(&|m| m["mod"] = json!(1)).key, "mod");
+        assert_eq!(
+            error_of(&|m| m["mod"]["payload"]["wallpaper"] = json!("x")).key,
+            "mod.payload.wallpaper"
+        );
+        assert_eq!(
+            error_of(&|m| m["mod"]["payload"]["wallpaper"][0]["dark"]["image"] = json!(3)).key,
+            "mod.payload.wallpaper[0].dark.image"
+        );
+        assert_eq!(
+            error_of(&|m| m["mod"]["payload"]["cursors"][0]["items"][0] = json!({ "path": "a.cur" })).key,
+            "mod.payload.cursors[0].items[0].type"
+        );
+        assert_eq!(
+            error_of(&|m| m["mod"]["payload"]["browser_sounds"][0]["sounds"]["CLICK"] = json!([1])).key,
+            "mod.payload.browser_sounds[0].sounds.CLICK[0]"
+        );
+        assert_eq!(
+            error_of(&|m| m["mod"]["payload"]["theme"][0]["dark"]["gx_accent"]["h"] = json!("4")).key,
+            "mod.payload.theme[0].dark.gx_accent.h"
+        );
+        assert_eq!(
+            error_of(&|m| m["mod"]["schema_version"] = json!("2")).key,
+            "mod.schema_version"
+        );
+        assert_eq!(
+            error_of(&|m| {
+                m["mod"].as_object_mut().unwrap().remove("payload");
+            })
+            .key,
+            "mod.payload"
+        );
+    }
+
+    #[test]
+    fn numbers_are_taken_as_the_ids_and_names_of_variants() {
+        let mut manifest = anime_manifest();
+        manifest["mod"]["payload"]["theme"][0]["id"] = json!(7);
+        let gx_mod = GxMod::from_manifest(&object_of(manifest)).unwrap().unwrap();
+        assert_eq!(gx_mod.theme[0].id, "7");
+    }
+}

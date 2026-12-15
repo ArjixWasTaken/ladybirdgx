@@ -28,6 +28,32 @@ pub const PACKAGES_DIRECTORY_NAME: &str = "Installed";
 // The start of the name of a package that waits for the user to accept its install.
 const PENDING_PACKAGE_PREFIX: &str = ".pending-";
 
+/// What an installed package is.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PackageKind {
+    #[default]
+    Extension,
+    /// An Opera GX mod. See gx_mod.rs.
+    GxMod,
+}
+
+impl PackageKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Extension => "extension",
+            Self::GxMod => "gxMod",
+        }
+    }
+
+    // NB: A kind that this version of the browser does not know is read as an extension, which is what it can load.
+    fn from_name(name: &str) -> Self {
+        match name {
+            "gxMod" => Self::GxMod,
+            _ => Self::Extension,
+        }
+    }
+}
+
 /// An installed extension, as the list keeps it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstalledExtension {
@@ -52,6 +78,8 @@ pub struct InstalledExtension {
     pub previous_version: Option<String>,
     /// The host permissions that the user approved as the extension was last installed, if the install recorded them.
     pub approved_hosts: Option<Vec<String>>,
+    /// What the package is, as it was last installed, so that lists can tell mods apart without reading packages.
+    pub kind: PackageKind,
 }
 
 impl InstalledExtension {
@@ -68,6 +96,7 @@ impl InstalledExtension {
             "firstLoadPending": self.first_load_pending,
             "previousVersion": self.previous_version,
             "approvedHosts": self.approved_hosts,
+            "kind": self.kind.name(),
         })
     }
 
@@ -131,6 +160,13 @@ impl InstalledExtension {
             first_load_pending: field(object, &id, "firstLoadPending", Value::as_bool, false)?,
             previous_version: field(object, &id, "previousVersion", optional_text, None)?.filter(is_version),
             approved_hosts: field(object, &id, "approvedHosts", hosts, None)?,
+            kind: field(
+                object,
+                &id,
+                "kind",
+                |value| value.as_str().map(PackageKind::from_name),
+                PackageKind::Extension,
+            )?,
             id,
             uuid,
         })
@@ -160,6 +196,8 @@ pub struct InstallPrompt {
     pub replaces_folder_copy: bool,
     /// The host permissions of the extension, which the install records as what the user approved.
     pub hosts: Vec<String>,
+    /// What the package holds, one line for each part, if it is a GX mod. See GxMod::contents().
+    pub gx_mod_contents: Option<Vec<String>>,
 }
 
 /// The text of the install prompt, other than what the extension may do, which the browser's UI lays out.
@@ -175,11 +213,17 @@ pub struct InstallPromptText {
 }
 
 impl InstallPrompt {
+    /// Whether the package is a GX mod.
+    pub fn is_gx_mod(&self) -> bool {
+        self.gx_mod_contents.is_some()
+    }
+
     pub fn text(&self) -> InstallPromptText {
         let version = sanitize_ui_text(&self.version, MAX_NAME_LENGTH);
+        let what = if self.is_gx_mod() { "mod " } else { "" };
         let (title, version_line, intro) = match &self.installed_version {
             Some(installed_version) => (
-                format!("Update \u{201c}{}\u{201d}?", self.name),
+                format!("Update {what}\u{201c}{}\u{201d}?", self.name),
                 format!(
                     "Version {} to {version}",
                     sanitize_ui_text(installed_version, MAX_NAME_LENGTH)
@@ -191,7 +235,7 @@ impl InstallPrompt {
                 },
             ),
             None => (
-                format!("Add \u{201c}{}\u{201d}?", self.name),
+                format!("Add {what}\u{201c}{}\u{201d}?", self.name),
                 format!("Version {version}"),
                 if self.groups.is_empty() {
                     "No permissions needed."
@@ -205,10 +249,11 @@ impl InstallPrompt {
             version_line,
             intro: intro.to_owned(),
             kept_intro: (!self.kept_groups.is_empty()).then(|| "Already allowed".to_owned()),
-            notice: if self.installed_version.is_some() {
-                "Ladybird can\u{2019}t verify this extension. Update it only if you trust its source."
-            } else {
-                "Ladybird can\u{2019}t verify this extension. Add it only if you trust its source."
+            notice: match (self.is_gx_mod(), self.installed_version.is_some()) {
+                (false, true) => "Ladybird can\u{2019}t verify this extension. Update it only if you trust its source.",
+                (false, false) => "Ladybird can\u{2019}t verify this extension. Add it only if you trust its source.",
+                (true, true) => "Ladybird can\u{2019}t verify this mod. Update it only if you trust its source.",
+                (true, false) => "Ladybird can\u{2019}t verify this mod. Add it only if you trust its source.",
             },
         }
     }
@@ -256,13 +301,15 @@ pub fn install_prompt(
         installed_version: installed.map(|installed| installed.version.clone()),
         replaces_folder_copy: false,
         hosts: manifest.permissions.hosts.clone(),
+        gx_mod_contents: None,
     })
 }
 
 /// Judges the package of an extension before the user is asked to install it. Only a package that this accepts is
 /// installed.
 // FIXME: Check the signature of the package, once the browser knows whose signatures it trusts. Until then, unsigned
-//        packages are accepted, as the user picked the file.
+//        packages are accepted, as the user picked the file. That includes the signatures in the header of a CRX3 file
+//        (see crx.rs), which would need a protobuf reader and the RSA keys of the header.
 pub fn judge_package(_package: &[u8]) -> Result<(), String> {
     Ok(())
 }
@@ -547,6 +594,7 @@ impl InstalledExtensions {
                         first_load_pending: true,
                         previous_version: None,
                         approved_hosts: None,
+                        kind: PackageKind::Extension,
                     });
                     entries.last_mut().expect("an entry was just added")
                 }
@@ -568,6 +616,11 @@ impl InstalledExtensions {
             entry.name = prompt.name.clone();
             entry.version = prompt.version.clone();
             entry.approved_hosts = Some(prompt.hosts.clone());
+            entry.kind = if prompt.is_gx_mod() {
+                PackageKind::GxMod
+            } else {
+                PackageKind::Extension
+            };
             entry.update_time = now;
             entry.removed = false;
             let path = packages.join(entry.package_file_name());
@@ -701,6 +754,7 @@ pub(crate) mod tests {
             installed_version: None,
             replaces_folder_copy: false,
             hosts: vec!["https://example.com/*".to_owned()],
+            gx_mod_contents: None,
         }
     }
 
@@ -744,6 +798,7 @@ pub(crate) mod tests {
             first_load_pending: false,
             previous_version: None,
             approved_hosts: None,
+            kind: PackageKind::Extension,
         };
         let installed_grants = Grants::of_manifest(&manifest_of(
             r#"{ "manifest_version": 2, "name": "T", "version": "1", "permissions": ["storage"] }"#,
@@ -865,6 +920,42 @@ pub(crate) mod tests {
                 "Read and change all bank.example.com sites",
                 "Read and change site00.example",
             ]
+        );
+    }
+
+    #[test]
+    fn the_kind_of_a_package_is_kept_and_defaults_to_an_extension() {
+        let mut entry =
+            InstalledExtension::from_json(&json!({ "id": "t@example.com", "uuid": generate_uuid() })).unwrap();
+        assert_eq!(entry.kind, PackageKind::Extension);
+        entry.kind = PackageKind::GxMod;
+        let json = entry.to_json();
+        assert_eq!(json["kind"], "gxMod");
+        assert_eq!(InstalledExtension::from_json(&json).unwrap(), entry);
+        // NB: A kind from a later version of the browser loads as an extension, but one of the wrong type is not read.
+        let mut json = entry.to_json();
+        json["kind"] = json!("theme");
+        assert_eq!(
+            InstalledExtension::from_json(&json).unwrap().kind,
+            PackageKind::Extension
+        );
+        json["kind"] = json!(1);
+        assert!(InstalledExtension::from_json(&json).is_err());
+    }
+
+    #[test]
+    fn the_prompt_of_a_mod_says_so() {
+        let mut prompt = prompt("m@crx", "1");
+        prompt.gx_mod_contents = Some(vec!["Theme colors".to_owned()]);
+        let text = prompt.text();
+        assert_eq!(text.title, "Add mod \u{201c}Name\u{201d}?");
+        assert!(text.notice.contains("this mod"));
+        let mut update = update_prompt("m@crx", "2", "1");
+        update.gx_mod_contents = Some(Vec::new());
+        assert_eq!(update.text().title, "Update mod \u{201c}Name\u{201d}?");
+        assert_eq!(
+            update_prompt("m@crx", "2", "1").text().title,
+            "Update \u{201c}Name\u{201d}?"
         );
     }
 

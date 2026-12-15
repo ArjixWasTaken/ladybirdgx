@@ -12,12 +12,14 @@ pub mod api;
 pub mod browser_settings;
 pub mod content_scripts;
 pub mod cookies;
+pub mod crx;
 pub mod dns;
 pub mod extension_files;
 pub mod extension_uuids;
 pub mod ffi;
 #[cfg(test)]
 mod ffi_test_stubs;
+pub mod gx_mod;
 pub mod installed;
 pub mod management;
 pub mod manifest;

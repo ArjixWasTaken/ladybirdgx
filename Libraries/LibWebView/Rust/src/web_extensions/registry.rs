@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 use super::browser_settings;
 use super::extension_files::{ExtensionFiles, FileReader, OpenError, ResolvedFile};
 use super::extension_uuids::{ExtensionUuids, UuidError, generate_uuid, is_valid_uuid};
+use super::gx_mod::{self, GxMod};
 use super::installed::{self, InstallPrompt, InstalledExtension, InstalledExtensions};
 use super::manifest::{self, Background, ContentScriptEntry, Manifest, ManifestError};
 use super::messages::{LocalizedMessages, MessageCatalog, locale_fallback_chain};
@@ -268,6 +269,8 @@ pub struct Extension {
     /// The version that ran before, if the version of the extension changed since it was last told of its install or
     /// update.
     pub previous_version: Option<String>,
+    /// What the extension's manifest describes, if it is a GX mod. See gx_mod.rs.
+    pub gx_mod: Option<GxMod>,
 }
 
 // Where an extension loaded from, and the ID that it was given, if any, so that it can load again from there.
@@ -495,7 +498,10 @@ impl Extension {
 
         // The ID is needed before the messages are, as @@extension_id names the UUID that the ID has.
         // NB: This is the ID that the UUID is stored under, so it is checked here, before anything is stored for it.
-        let declared_id = manifest::declared_id(&object).map_err(LoadError::InvalidManifest)?;
+        let declared_id = match manifest::declared_id(&object).map_err(LoadError::InvalidManifest)? {
+            Some(id) => Some(id),
+            None => gx_mod::declared_crx_id(&object).map_err(LoadError::InvalidManifest)?,
+        };
         let id = declared_id.unwrap_or_else(|| match undeclared_id {
             UndeclaredId::FromPath => id_for_directory(&root),
             UndeclaredId::Given(id) | UndeclaredId::Installed(id) => id.to_owned(),
@@ -603,6 +609,21 @@ impl Extension {
             None => {}
         }
 
+        // NB: The files that a mod names are only looked up, so that a missing one is reported now, but none is read.
+        let gx_mod = GxMod::from_manifest(&manifest_json).map_err(LoadError::InvalidManifest)?;
+        if let Some(gx_mod) = &gx_mod {
+            let paths = gx_mod.referenced_paths();
+            if paths.len() > gx_mod::MAX_REFERENCED_PATHS {
+                return Err(LoadError::InvalidManifest(ManifestError {
+                    key: "mod.payload".to_owned(),
+                    message: format!("A mod may name at most {} files", gx_mod::MAX_REFERENCED_PATHS),
+                }));
+            }
+            for (key, path) in paths {
+                resolve_file(&files, path, &key)?;
+            }
+        }
+
         let web_accessible_resources = WebAccessibleResources::new(&manifest.web_accessible_resources);
         match uuids.bind(&id, &root, &uuid) {
             Ok(()) => {}
@@ -645,6 +666,7 @@ impl Extension {
             display_name,
             is_new_to_profile,
             previous_version,
+            gx_mod,
         })
     }
 
@@ -803,6 +825,8 @@ struct InstalledGrants {
     version: String,
     update_time: u64,
     grants: Grants,
+    // What the package holds, if it is a GX mod. See GxMod::contents().
+    gx_mod_contents: Option<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -1360,6 +1384,7 @@ impl ExtensionRegistry {
         )
         .map_err(InstallError::TooMuchToShow)?;
         prompt.replaces_folder_copy = replaces_folder_copy;
+        prompt.gx_mod_contents = extension.gx_mod.as_ref().map(GxMod::contents);
         Ok((prompt, uuid))
     }
 
@@ -1383,6 +1408,15 @@ impl ExtensionRegistry {
     // What the installed extension was granted, as its package in the profile tells, read as it loads but with its
     // UUID kept in memory only.
     fn grants_of_installed(&self, installed: &InstalledExtension) -> Result<Grants, String> {
+        self.with_installed_package_info(installed, |info| info.grants.clone())
+    }
+
+    // Reads what the package of the installed extension tells, which is kept until the package changes.
+    fn with_installed_package_info<T>(
+        &self,
+        installed: &InstalledExtension,
+        read: impl FnOnce(&InstalledGrants) -> T,
+    ) -> Result<T, String> {
         // NB: A package in the profile changes only as it is installed again. Another browser of the profile that does
         //     that gives it another update time.
         if let Some(known) = self.installed_grants.borrow().get(&installed.id)
@@ -1390,7 +1424,7 @@ impl ExtensionRegistry {
             && known.version == installed.version
             && known.update_time == installed.update_time
         {
-            return Ok(known.grants.clone());
+            return Ok(read(known));
         }
         let path = self
             .installed
@@ -1406,19 +1440,29 @@ impl ExtensionRegistry {
             None,
         )
         .map_err(|error| error.to_string())?;
+        let gx_mod_contents = extension.gx_mod.as_ref().map(GxMod::contents);
         let mut manifest = extension.manifest;
         manifest.keep_approved_hosts(installed.approved_hosts.as_deref());
-        let grants = Grants::of_manifest(&manifest);
-        self.installed_grants.borrow_mut().insert(
-            installed.id.clone(),
-            InstalledGrants {
-                uuid: installed.uuid.clone(),
-                version: installed.version.clone(),
-                update_time: installed.update_time,
-                grants: grants.clone(),
-            },
-        );
-        Ok(grants)
+        let info = InstalledGrants {
+            uuid: installed.uuid.clone(),
+            version: installed.version.clone(),
+            update_time: installed.update_time,
+            grants: Grants::of_manifest(&manifest),
+            gx_mod_contents,
+        };
+        let result = read(&info);
+        self.installed_grants.borrow_mut().insert(installed.id.clone(), info);
+        Ok(result)
+    }
+
+    /// What the installed GX mod with the ID holds, one line for each part, as its package in the profile tells. An
+    /// installed extension that is not a mod holds nothing.
+    pub fn installed_gx_mod_contents(&self, id: &str) -> Result<Vec<String>, String> {
+        let installed = self
+            .installed
+            .find(id)
+            .ok_or_else(|| format!("No extension with the ID {id} is installed"))?;
+        self.with_installed_package_info(installed, |info| info.gx_mod_contents.clone().unwrap_or_default())
     }
 
     /// What the installed extension with the ID may do, in plain words, as its package in the profile tells.
@@ -2308,6 +2352,88 @@ mod tests {
         assert!(registry.installed().is_empty());
         let packages = profile.path.join("Extensions").join(installed::PACKAGES_DIRECTORY_NAME);
         assert_eq!(std::fs::read_dir(packages).unwrap().count(), 0);
+    }
+
+    // A CRX3 file of a GX mod like the Anime mod of the GX store, with the version, and without the files left out.
+    fn gx_mod_package(version: &str, left_out: &[&str]) -> Vec<u8> {
+        use super::super::crx::tests::crx3_of;
+        use super::super::gx_mod::tests::{ANIME_FILES, anime_manifest};
+        use super::super::zip_archive::tests::{TestEntry, archive_of};
+
+        let mut manifest = anime_manifest();
+        manifest["version"] = serde_json::json!(version);
+        let mut entries = vec![TestEntry::new("manifest.json", manifest.to_string().as_bytes(), true)];
+        for file in ANIME_FILES.iter().filter(|file| !left_out.contains(file)) {
+            entries.push(TestEntry::new(file, b"data", false));
+        }
+        crx3_of(&[0x0a; 300], &archive_of(&entries))
+    }
+
+    #[test]
+    fn gx_mods_install_under_the_ids_of_their_keys_and_install_again_as_updates() {
+        let profile = TemporaryDirectory::new("profile");
+        let downloads = TemporaryDirectory::new("downloads");
+        let mut registry = profile_registry(&profile);
+        let path = downloads.path.join("anime.crx");
+        std::fs::write(&path, gx_mod_package("1.8", &[])).unwrap();
+
+        let (request, prompt) = registry.begin_install(&path).unwrap();
+        assert_eq!(prompt.id, "iajhnnicpkigbcgacemjglkopjpiogak@crx");
+        assert!(prompt.groups.is_empty());
+        assert!(
+            prompt
+                .gx_mod_contents
+                .as_ref()
+                .unwrap()
+                .contains(&"Animated wallpaper".to_owned())
+        );
+        let text = prompt.text();
+        assert_eq!(text.title, "Add mod \u{201c}Anime\u{201d}?");
+        assert_eq!(text.intro, "No permissions needed.");
+        let (id, change) = registry.answer_install(request, true, 10).unwrap().unwrap();
+        assert_eq!(change, InstalledChange::LoadNow);
+        let installed = registry.installed();
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].extension.kind, installed::PackageKind::GxMod);
+        assert!(
+            registry
+                .installed_gx_mod_contents(&id)
+                .unwrap()
+                .contains(&"Browser sounds".to_owned())
+        );
+        let extension = registry.load_installed(&id).unwrap();
+        let gx_mod = extension.gx_mod.as_ref().unwrap();
+        assert_eq!(
+            gx_mod.wallpaper[0].dark.as_ref().unwrap().image,
+            "wallpaper/animated_dark.webm"
+        );
+        assert!(extension.manifest.background.is_none());
+
+        // NB: The same mod installs again as an update of itself, not as a second copy.
+        std::fs::write(&path, gx_mod_package("1.9", &[])).unwrap();
+        let (_, prompt) = registry.begin_install(&path).unwrap();
+        assert_eq!(prompt.id, id);
+        assert_eq!(prompt.installed_version.as_deref(), Some("1.8"));
+        assert_eq!(prompt.text().title, "Update mod \u{201c}Anime\u{201d}?");
+        assert_eq!(registry.installed().len(), 1);
+    }
+
+    #[test]
+    fn a_gx_mod_that_lacks_a_file_it_names_does_not_load() {
+        let directory = TemporaryDirectory::new("gx-mod");
+        let path = directory.path.join("anime.crx");
+        std::fs::write(&path, gx_mod_package("1.8", &["music/layer2.mp3"])).unwrap();
+        match ExtensionRegistry::new(None, "en-US").load(&path) {
+            Err(LoadError::MissingFile { key, path }) => {
+                assert_eq!(key, "mod.payload.background_music[0].tracks[1]");
+                assert_eq!(path, "music/layer2.mp3");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+
+        std::fs::write(&path, gx_mod_package("1.8", &[])).unwrap();
+        let extension = ExtensionRegistry::new(None, "en-US").load(&path).unwrap();
+        assert_eq!(extension.id, "iajhnnicpkigbcgacemjglkopjpiogak@crx");
     }
 
     #[test]

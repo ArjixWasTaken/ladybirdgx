@@ -4,11 +4,13 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! The files of an extension, in an unpacked directory or in a packed one, which is a ZIP archive such as an .xpi file.
+//! The files of an extension, in an unpacked directory or in a packed one, which is a ZIP archive such as an .xpi file,
+//! or a CRX3 file that wraps one.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::crx;
 use super::resource_path::{self, ResourcePathError};
 use super::zip_archive::{self, ArchiveError, ZipArchive};
 
@@ -90,6 +92,7 @@ impl ExtensionFiles {
                 }
                 _ => OpenError::NotFound,
             })?;
+        let bytes = crx::zip_bytes_of_package(bytes).map_err(OpenError::InvalidArchive)?;
         let archive = ZipArchive::new(bytes).map_err(OpenError::InvalidArchive)?;
         Ok(Self::Archive(Arc::new(archive)))
     }

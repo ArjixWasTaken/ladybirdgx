@@ -68,6 +68,10 @@ struct InstalledExtension {
     bool removed { false };
     // Removed, and deleted at the next start, rather than removed by a removal that failed.
     bool is_removal_pending { false };
+    // An Opera GX mod, rather than an extension. See gx_mod.rs.
+    bool is_gx_mod { false };
+    // The CRX ID of a GX mod, which its ID is made from, and which the GX store knows it by.
+    Optional<String> crx_id;
 };
 
 // What became of an extension that the user installed, enabled or removed.
@@ -164,6 +168,8 @@ public:
     Vector<InstalledExtension> installed() const;
     // What the installed extension with the ID may do, in plain words, as its package tells.
     ErrorOr<Vector<ExtensionPermissionGroup>, String> installed_permissions(StringView id) const;
+    // What the installed GX mod with the ID holds, one line for each part, as its package tells.
+    ErrorOr<Vector<String>, String> installed_gx_mod_contents(StringView id) const;
     ErrorOr<InstalledExtensionChange, String> set_installed_enabled(StringView id, bool enabled);
     ErrorOr<InstalledExtensionChange, String> remove_installed(StringView id);
 
