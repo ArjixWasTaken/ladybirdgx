@@ -90,9 +90,7 @@ def run_test(webdriver_binary):
     environment.setdefault("QT_QPA_PLATFORM", "offscreen")
     with tempfile.TemporaryDirectory() as directory:
         install_fixture_mod(Path(directory))
-        process, port = helpers["launch_webdriver"](
-            webdriver_binary, "--profile-path", directory, env=environment
-        )
+        process, port = helpers["launch_webdriver"](webdriver_binary, "--profile-path", directory, env=environment)
         session = None
         try:
             status, payload, response = helpers["request"](
