@@ -15,6 +15,7 @@ use liburl_rust::url::{ExtensionFlavor, is_double_dot_path_segment, is_single_do
 use serde_json::{Map, Value, json};
 
 use super::browser_settings;
+use super::content_scripts;
 use super::extension_files::{ExtensionFiles, FileReader, OpenError, ResolvedFile};
 use super::extension_uuids::{ExtensionUuids, UuidError, generate_uuid, is_valid_uuid};
 use super::gx_mod::{self, GxCategory, GxFeature, GxMod, Preview};
@@ -837,6 +838,8 @@ pub struct ExtensionRegistry {
     /// What each installed extension was granted, by ID, with the package that it was read from, so that its package
     /// is not read again each time that it is shown. An entry goes as this registry installs or removes its ID.
     installed_grants: RefCell<HashMap<String, InstalledGrants>>,
+    /// The active page style of GX mods, with its style sheets read, kept while it stays the same.
+    gx_page_style: RefCell<Option<std::rc::Rc<GxPageStyle>>>,
     /// How many times this registry installed or removed each ID, so that a prompt made before goes stale.
     install_generations: HashMap<String, u64>,
     /// The origins of the UUIDs that were forgotten, whose site data the browser is still to delete.
@@ -1012,6 +1015,7 @@ impl ExtensionRegistry {
                     .as_deref(),
             ),
             installed_grants: RefCell::new(HashMap::new()),
+            gx_page_style: RefCell::new(None),
             install_generations: HashMap::new(),
             forgotten_origins: Vec::new(),
         }
@@ -1963,6 +1967,71 @@ impl ExtensionRegistry {
         })
     }
 
+    /// The active page style of GX mods, with its style sheets read, or none while web modding is off.
+    pub fn active_gx_page_style(&self) -> Option<std::rc::Rc<GxPageStyle>> {
+        let (entry, variant_id, page_style) = self
+            .active_gx_mod_variant(GxFeature::WebModding, |gx_mod, variant_id| {
+                gx_mod.page_styles().into_iter().find(|style| style.id == variant_id)
+            })?;
+        let key = gx_variant_version(entry, &variant_id);
+        if let Some(cached) = &*self.gx_page_style.borrow()
+            && cached.key == key
+            && cached.mod_id == entry.id
+        {
+            return Some(cached.clone());
+        }
+        let package = self.installed.package_path(entry)?;
+        let read = super::extension_files::read_files(&package, &page_style.css, MAX_GX_PAGE_STYLE_SHEET_LENGTH);
+        let mut total = 0;
+        let mut sheets = Vec::new();
+        for (path, bytes) in page_style.css.iter().zip(read) {
+            let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) else {
+                continue;
+            };
+            total += text.len();
+            if total > MAX_GX_PAGE_STYLE_LENGTH {
+                break;
+            }
+            sheets.push((path.clone(), text));
+        }
+        let style = std::rc::Rc::new(GxPageStyle {
+            mod_id: entry.id.clone(),
+            variant_id,
+            key,
+            matcher: gx_page_style_matcher(&page_style.matches),
+            entry: page_style,
+            sheets,
+        });
+        *self.gx_page_style.borrow_mut() = Some(style.clone());
+        Some(style)
+    }
+
+    /// Whether a page may load the file of the GX mod at the path, for the active page style that restyles it: only an
+    /// image or a font, next to one of the style's sheets or below, for a page that the style restyles.
+    pub fn may_load_gx_web_mod_asset(&self, mod_id: &str, path: &str, requester_url: &str) -> bool {
+        let Some(style) = self.active_gx_page_style() else {
+            return false;
+        };
+        if style.mod_id != mod_id || !style.applies_to(requester_url, None, true) {
+            return false;
+        }
+        let path = path.trim_start_matches('/');
+        if path
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+        {
+            return false;
+        }
+        let is_asset = path.rsplit_once('.').is_some_and(|(_, extension)| {
+            GX_WEB_MOD_ASSET_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+        });
+        is_asset
+            && style.entry.css.iter().any(|sheet| match sheet.rsplit_once('/') {
+                Some((directory, _)) => path.starts_with(&format!("{directory}/")),
+                None => true,
+            })
+    }
+
     /// What the installed extension with the ID may do, in plain words, as its package in the profile tells.
     pub fn installed_permissions(&self, id: &str) -> Result<Vec<PermissionGroup>, String> {
         let installed = self
@@ -2159,6 +2228,69 @@ impl ExtensionRegistry {
         })
     }
 }
+
+/// The active page style of GX mods, that web modding restyles pages with: the mod, the entry, and its style sheets as
+/// read.
+#[derive(Debug)]
+pub struct GxPageStyle {
+    pub mod_id: String,
+    pub variant_id: String,
+    /// Changes as the mod or the variant does.
+    pub key: String,
+    pub entry: gx_mod::PageStyle,
+    /// The path and the text of each style sheet that could be read.
+    pub sheets: Vec<(String, String)>,
+    matcher: content_scripts::ContentScripts,
+}
+
+impl GxPageStyle {
+    /// Whether the style goes into the document with the URL: only a document of a top-level traversable.
+    pub fn applies_to(&self, url: &str, principal_url: Option<&str>, is_top_level: bool) -> bool {
+        self.matcher
+            .matching_entries(url, principal_url, is_top_level)
+            .first()
+            .copied()
+            .unwrap_or(false)
+    }
+}
+
+/// The matcher of the documents that a page style with the match patterns goes into: those of top-level traversables
+/// that one of the patterns matches. Match patterns that do not parse are left out, rather than the whole style.
+fn gx_page_style_matcher(patterns: &[String]) -> content_scripts::ContentScripts {
+    let matches = patterns
+        .iter()
+        .filter(|pattern| {
+            content_scripts::matcher_of(&manifest::ContentScriptEntry {
+                matches: vec![(*pattern).clone()],
+                ..Default::default()
+            })
+            .is_ok()
+        })
+        .cloned()
+        .collect();
+    content_scripts::ContentScripts::new([&manifest::ContentScriptEntry {
+        matches,
+        ..Default::default()
+    }])
+}
+
+/// Whether a page style with the match patterns goes into the document with the URL, as GxPageStyle::applies_to().
+pub fn gx_page_style_applies(patterns: &[String], url: &str, principal_url: Option<&str>, is_top_level: bool) -> bool {
+    gx_page_style_matcher(patterns)
+        .matching_entries(url, principal_url, is_top_level)
+        .first()
+        .copied()
+        .unwrap_or(false)
+}
+
+/// The longest style sheet of a page style, and the most text of them all together.
+const MAX_GX_PAGE_STYLE_SHEET_LENGTH: u64 = 1024 * 1024;
+const MAX_GX_PAGE_STYLE_LENGTH: usize = 4 * 1024 * 1024;
+
+/// The files of a page style that the pages it restyles may load, by their extensions: images and fonts.
+const GX_WEB_MOD_ASSET_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "woff", "woff2", "ttf", "otf",
+];
 
 /// The host of the URLs at which the browser serves the files of the active wallpaper of GX mods to the new tab page,
 /// and those of the active sounds to the page that plays them.
@@ -3118,6 +3250,64 @@ mod tests {
             .unwrap();
         assert_eq!(registry.active_gx_sounds()["background_music"], Value::Null);
         assert_eq!(registry.gx_sound_file("background_music", "LAYER", 0), None);
+    }
+
+    #[test]
+    fn the_active_page_style_restyles_the_pages_that_it_matches() {
+        use super::super::crx::tests::crx3_of;
+        use super::super::gx_mod::tests::{ANIME_FILES, anime_manifest};
+        use super::super::zip_archive::tests::{TestEntry, archive_of};
+
+        let mut manifest = anime_manifest();
+        manifest["mod"]["payload"]["page_styles"] = json!([
+            { "css": ["webmodding/site.css"], "matches": ["http://127.0.0.1/*", "not a pattern"] },
+            { "css": ["webmodding/other.css"], "matches": ["https://*.discord.com/*"] }
+        ]);
+        let mut entries = vec![TestEntry::new("manifest.json", manifest.to_string().as_bytes(), true)];
+        for file in ANIME_FILES {
+            entries.push(TestEntry::new(file, b"data", false));
+        }
+        entries.push(TestEntry::new("webmodding/site.css", b":root { --gx-mod: 1 }", false));
+        entries.push(TestEntry::new("webmodding/other.css", b":root { --gx-mod: 2 }", false));
+        let package = crx3_of(&[0x0a; 300], &archive_of(&entries));
+
+        let profile = TemporaryDirectory::new("profile");
+        let mut registry = profile_registry(&profile);
+        let (request, _) = registry.begin_install_package(&package, None).unwrap();
+        let (id, _) = registry.answer_install(request, true, 10).unwrap().unwrap();
+
+        // NB: A new mod's first variant of each feature is picked.
+        let style = registry.active_gx_page_style().unwrap();
+        assert_eq!(style.mod_id, id);
+        assert_eq!(style.variant_id, "0");
+        assert_eq!(
+            style.sheets,
+            [("webmodding/site.css".to_owned(), ":root { --gx-mod: 1 }".to_owned())]
+        );
+        assert!(style.applies_to("http://127.0.0.1:8080/page", None, true));
+        assert!(!style.applies_to("http://127.0.0.1/page", None, false));
+        assert!(!style.applies_to("https://example.com/", None, true));
+
+        let page = "http://127.0.0.1/page";
+        assert!(registry.may_load_gx_web_mod_asset(&id, "/webmodding/img/dot.png", page));
+        assert!(!registry.may_load_gx_web_mod_asset(&id, "/webmodding/site.css", page));
+        assert!(!registry.may_load_gx_web_mod_asset(&id, "/music/layer1.png", page));
+        assert!(!registry.may_load_gx_web_mod_asset(&id, "/webmodding/../music/x.png", page));
+        assert!(!registry.may_load_gx_web_mod_asset(&id, "/webmodding/img/dot.png", "https://example.com/"));
+        assert!(!registry.may_load_gx_web_mod_asset("other@crx", "/webmodding/img/dot.png", page));
+
+        registry
+            .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "web_modding", "enabled": true, "mod": id, "variant": "1" }))
+            .unwrap();
+        let style = registry.active_gx_page_style().unwrap();
+        assert!(style.applies_to("https://www.discord.com/app", None, true));
+        assert!(!style.applies_to(page, None, true));
+
+        registry
+            .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "web_modding", "enabled": false }))
+            .unwrap();
+        assert!(registry.active_gx_page_style().is_none());
+        assert!(!registry.may_load_gx_web_mod_asset(&id, "/webmodding/img/dot.png", page));
     }
 
     #[test]

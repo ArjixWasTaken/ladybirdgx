@@ -333,6 +333,41 @@ Optional<ExtensionRegistry::GxModFile> ExtensionRegistry::gx_wallpaper_file(Stri
     return gx_mod_file_of_json(json);
 }
 
+Optional<ExtensionRegistry::GxPageStyle> ExtensionRegistry::gx_page_style(Optional<URL::URL> const& url, Optional<URL::URL> const& principal_url, bool is_top_level) const
+{
+    auto url_text = url.has_value() ? url->serialize().to_byte_string() : ByteString {};
+    auto principal_text = principal_url.has_value() ? principal_url->serialize().to_byte_string() : ByteString {};
+    String json;
+    FFI::web_extensions_registry_gx_page_style(m_registry, bytes_of(url_text), bytes_of(principal_text), is_top_level, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    if (json.is_empty())
+        return {};
+    // NB: The crate made the JSON.
+    auto object = MUST(JsonValue::from_string(json)).as_object();
+    GxPageStyle style {
+        .mod_id = *object.get_string("mod"sv),
+        .key = *object.get_string("key"sv),
+        .matches_json = object.get_array("matches"sv)->serialized(),
+        .sheets = {},
+    };
+    object.get_array("sheets"sv)->for_each([&](JsonValue const& sheet) {
+        style.sheets.append({ *sheet.as_object().get_string("path"sv), *sheet.as_object().get_string("text"sv) });
+    });
+    return style;
+}
+
+bool ExtensionRegistry::gx_page_style_applies(GxPageStyle const& style, URL::URL const& url, Optional<URL::URL> const& principal_url, bool is_top_level)
+{
+    auto url_text = url.serialize().to_byte_string();
+    auto principal_text = principal_url.has_value() ? principal_url->serialize().to_byte_string() : ByteString {};
+    return FFI::web_extensions_gx_page_style_applies(bytes_of(style.matches_json), bytes_of(url_text), bytes_of(principal_text), is_top_level);
+}
+
+bool ExtensionRegistry::may_load_gx_web_mod_asset(StringView mod_id, StringView path, URL::URL const& requester_url) const
+{
+    auto requester = requester_url.serialize().to_byte_string();
+    return FFI::web_extensions_registry_may_load_gx_web_mod_asset(m_registry, bytes_of(mod_id), bytes_of(path), bytes_of(requester));
+}
+
 JsonValue ExtensionRegistry::active_gx_sounds() const
 {
     String json;

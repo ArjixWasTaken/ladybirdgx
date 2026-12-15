@@ -860,6 +860,101 @@ pub unsafe extern "C" fn web_extensions_registry_gx_sound_file(
     });
 }
 
+fn gx_page_style_json(style: &super::registry::GxPageStyle) -> String {
+    let sheets: Vec<serde_json::Value> = style
+        .sheets
+        .iter()
+        .map(|(path, text)| serde_json::json!({ "path": path, "text": text }))
+        .collect();
+    serde_json::json!({
+        "mod": style.mod_id,
+        "key": style.key,
+        "matches": style.entry.matches,
+        "sheets": sheets,
+    })
+    .to_string()
+}
+
+/// Calls `on_json` with {"mod","key","matches","sheets":[{"path","text"}]} of the active page style of GX mods, if web
+/// modding is on and the style goes into the document with the URL; with an empty URL, whatever the document. See
+/// ExtensionRegistry::gx_page_style().
+///
+/// # Safety
+/// `registry` must be live, `url` and `principal_url` must lend their bytes for the call, and `on_json` must be safe
+/// to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_gx_page_style(
+    registry: &ExtensionRegistry,
+    url: FfiBytes,
+    principal_url: FfiBytes,
+    is_top_level: bool,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (url, principal_url) = unsafe { (url.to_string_lossy(), principal_url.to_string_lossy()) };
+        let Some(style) = registry.active_gx_page_style() else {
+            return;
+        };
+        let principal_url = (!principal_url.is_empty()).then_some(principal_url.as_str());
+        if url.is_empty() || style.applies_to(&url, principal_url, is_top_level) {
+            report(ctx, on_json, &gx_page_style_json(&style));
+        }
+    });
+}
+
+/// Whether a page style of GX mods with the match patterns, a JSON array of strings, goes into the document with the URL.
+///
+/// # Safety
+/// `matches_json`, `url` and `principal_url` must lend their bytes for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_gx_page_style_applies(
+    matches_json: FfiBytes,
+    url: FfiBytes,
+    principal_url: FfiBytes,
+    is_top_level: bool,
+) -> bool {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (matches, url, principal_url) = unsafe {
+            (
+                matches_json.to_string_lossy(),
+                url.to_string_lossy(),
+                principal_url.to_string_lossy(),
+            )
+        };
+        let matches: Vec<String> = serde_json::from_str(&matches).unwrap_or_default();
+        let principal_url = (!principal_url.is_empty()).then_some(principal_url.as_str());
+        super::registry::gx_page_style_applies(&matches, &url, principal_url, is_top_level)
+    })
+}
+
+/// Whether the page with the URL may load the file of the GX mod at the path. See
+/// ExtensionRegistry::may_load_gx_web_mod_asset().
+///
+/// # Safety
+/// `registry` must be live, and `mod_id`, `path` and `requester_url` must lend their bytes for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_may_load_gx_web_mod_asset(
+    registry: &ExtensionRegistry,
+    mod_id: FfiBytes,
+    path: FfiBytes,
+    requester_url: FfiBytes,
+) -> bool {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (mod_id, path, requester_url) = unsafe {
+            (
+                mod_id.to_string_lossy(),
+                path.to_string_lossy(),
+                requester_url.to_string_lossy(),
+            )
+        };
+        registry.may_load_gx_web_mod_asset(&mod_id, &path, &requester_url)
+    })
+}
+
 type OnIndexedBytes = unsafe extern "C" fn(ctx: *mut c_void, index: usize, bytes: FfiBytes);
 
 /// Reads the files of the package at the path, by the JSON array of their paths, each if it is no longer than

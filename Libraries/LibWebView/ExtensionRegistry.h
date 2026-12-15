@@ -203,6 +203,22 @@ public:
     // The file of an active sound of GX mods, by its feature's key, its event and its place, if there is one.
     Optional<GxModFile> gx_sound_file(StringView feature, StringView event, size_t index) const;
 
+    // The active page style of GX mods: the mod, a key that changes with it, and the path and text of each style sheet.
+    struct GxPageStyle {
+        String mod_id;
+        String key;
+        // The match patterns of the documents it goes into, as JSON.
+        String matches_json;
+        Vector<Array<String, 2>> sheets;
+    };
+    // The active page style, if web modding is on and it goes into the document with the URL, or with no URL, whatever
+    // the document.
+    Optional<GxPageStyle> gx_page_style(Optional<URL::URL> const& url = {}, Optional<URL::URL> const& principal_url = {}, bool is_top_level = true) const;
+    // Whether the page style goes into the document with the URL, whether it is still active or not.
+    static bool gx_page_style_applies(GxPageStyle const&, URL::URL const& url, Optional<URL::URL> const& principal_url, bool is_top_level);
+    // Whether the page with the URL may load the file of the GX mod at the path, for the page style that restyles it.
+    bool may_load_gx_web_mod_asset(StringView mod_id, StringView path, URL::URL const& requester_url) const;
+
     // Reads the files of the package at the path, each if it is no longer than the length. Safe on any thread.
     static Vector<Optional<ByteBuffer>> read_package_files(StringView package_path, Vector<String> const& paths, u64 max_length);
     // The mods that a listing of the GX store suggests, at most so many, without those whose CRX IDs are given.

@@ -1976,6 +1976,13 @@ void WebContentPage::did_request_extension_resource(URL::URL url, ByteString met
             web_request.parent_frame_id = frame.parent_frame_id;
         }
     }
+    // NB: A page that the active page style of GX mods restyles may load the images and fonts next to the mod's style
+    //     sheets, which the mod does not list as web-accessible, as the sheets that it was given name them.
+    if (access == ExtensionResourceAccess::WebAccessibleOnly && !url_that_redirected.has_value()
+        && web_request.document_url.has_value()
+        && Application::extension_registry().may_load_gx_web_mod_asset(extension->id(), url.serialize_path(), *web_request.document_url))
+        access = ExtensionResourceAccess::All;
+
     // NB: The process can only narrow what it loads by naming the URL that redirected: the extension's own process may
     //     load every file of the extension anyway.
     if (url_that_redirected.has_value() && !extension->narrow_access_after_redirect(url.serialize_path(), *url_that_redirected, access, requester)) {

@@ -50,6 +50,16 @@ pub struct ContentScripts {
     matchers: Vec<Option<ContentScriptMatcher>>,
 }
 
+// NB: The matchers say nothing worth printing.
+impl std::fmt::Debug for ContentScripts {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ContentScripts")
+            .field("entries", &self.matchers.len())
+            .finish()
+    }
+}
+
 impl ContentScripts {
     pub fn new<'a>(entries: impl IntoIterator<Item = &'a ContentScriptEntry>) -> Self {
         // NB: The manifest checked that every match pattern and glob is valid, so each entry has a matcher.

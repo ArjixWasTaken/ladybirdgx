@@ -44,6 +44,8 @@ static bool may_put_content_into(WebContentPage const& page, CanonicalDocument c
     return page.client().is_private() == IsPrivate::No && !document.is_the_browsers_own();
 }
 
+static void for_each_hosted_navigable(Function<void(WebContentPage&, CanonicalNavigable const&)> const& callback);
+
 void add_to_population(WebContentPage& page, CanonicalDocument* populated_document, Web::HTML::NavigationPopulation& population)
 {
     if (!population.document.has_value() || !populated_document || populated_document->id() != population.document->initialization.document_id)
@@ -67,7 +69,94 @@ void add_to_population(WebContentPage& page, CanonicalDocument* populated_docume
             extensions_with_content_scripts.set(extension->load_serial());
         }
     }
+    // NB: The mod only restyles the document, so its scripts do not count as running in it.
+    if (auto style = Application::extension_registry().gx_page_style(initialization.creation_url, principal_url, !navigable->parent()); style.has_value()) {
+        if (auto scripts = gx_page_style_sheets(*style); scripts.has_value())
+            initialization.content_scripts.append(scripts.release_value());
+    }
     populated_document->did_get_content_scripts(move(extensions_with_content_scripts));
+}
+
+Optional<Web::WebExtensions::ContentScriptsOfExtension> gx_page_style_sheets(ExtensionRegistry::GxPageStyle const& style)
+{
+    auto extension = Application::extension_registry().find_by_id(style.mod_id);
+    if (!extension)
+        return {};
+    Web::WebExtensions::ContentScriptsOfExtension scripts {
+        .extension_uuid = extension->uuid(),
+        .extension_load_serial = extension->load_serial(),
+        .api_bootstrap_json = {},
+        .style_sheets = {},
+        .user_style_sheets = {},
+        .document_start_scripts = {},
+        .document_end_scripts = {},
+        .document_idle_scripts = {},
+    };
+    for (auto const& sheet : style.sheets) {
+        auto url = extension->base_url().complete_url(sheet[0]);
+        scripts.style_sheets.append(Web::WebExtensions::ContentScriptFile {
+            .url = url.has_value() ? url->serialize() : String {},
+            .source = sheet[1],
+            .world = Web::WebExtensions::ContentScriptWorld::Isolated,
+        });
+    }
+    if (scripts.style_sheets.is_empty())
+        return {};
+    return scripts;
+}
+
+// The page style that the open documents have, as it was when it last changed.
+static Optional<ExtensionRegistry::GxPageStyle>& last_gx_page_style()
+{
+    static NeverDestroyed<Optional<ExtensionRegistry::GxPageStyle>> style;
+    return *style;
+}
+
+static void gx_page_style_did_change(Optional<ExtensionRegistry::GxPageStyle> const& old_style, Optional<ExtensionRegistry::GxPageStyle> const& new_style);
+
+void gx_page_style_may_have_changed()
+{
+    auto style = Application::extension_registry().gx_page_style();
+    auto key_of = [](Optional<ExtensionRegistry::GxPageStyle> const& style) {
+        return style.has_value() ? MUST(String::formatted("{}/{}", style->mod_id, style->key)) : String {};
+    };
+    auto& last = last_gx_page_style();
+    if (key_of(style) == key_of(last))
+        return;
+    gx_page_style_did_change(last, style);
+    last = move(style);
+}
+
+static void gx_page_style_did_change(Optional<ExtensionRegistry::GxPageStyle> const& old_style, Optional<ExtensionRegistry::GxPageStyle> const& new_style)
+{
+    auto old_sheets = old_style.has_value() ? gx_page_style_sheets(*old_style) : Optional<Web::WebExtensions::ContentScriptsOfExtension> {};
+    auto new_sheets = new_style.has_value() ? gx_page_style_sheets(*new_style) : Optional<Web::WebExtensions::ContentScriptsOfExtension> {};
+    // NB: Nobody awaits the answers, which the Hub drops, as it knows none of their tokens.
+    auto send = [](WebContentPage& page, CanonicalNavigable const& navigable, Web::WebExtensions::ContentScriptsOfExtension const& sheets, Web::WebExtensions::ContentInjectionKind kind) {
+        Web::WebExtensions::ContentInjection injection {
+            .kind = kind,
+            .extension_uuid = sheets.extension_uuid,
+            .extension_load_serial = sheets.extension_load_serial,
+            .api_bootstrap_json = {},
+            .files = sheets.style_sheets,
+            .run_at = Web::WebExtensions::ContentInjectionTime::DocumentStart,
+            .is_user_style_sheet = false,
+        };
+        page.async_inject_extension_content(navigable.id(), navigable.active_document().id(), Extension::allocate_event_token(), injection);
+    };
+    for_each_hosted_navigable([&](WebContentPage& page, CanonicalNavigable const& navigable) {
+        auto const& document = navigable.active_document();
+        if (!may_put_content_into(page, document))
+            return;
+        auto principal_url = principal_url_of(navigable, document.origin());
+        auto applies = [&](Optional<ExtensionRegistry::GxPageStyle> const& style) {
+            return style.has_value() && ExtensionRegistry::gx_page_style_applies(*style, document.creation_url(), principal_url, !navigable.parent());
+        };
+        if (old_sheets.has_value() && applies(old_style))
+            send(page, navigable, *old_sheets, Web::WebExtensions::ContentInjectionKind::RemoveStyleSheet);
+        if (new_sheets.has_value() && applies(new_style))
+            send(page, navigable, *new_sheets, Web::WebExtensions::ContentInjectionKind::InsertStyleSheet);
+    });
 }
 
 // The documents that extensions put scripts into, with the load serials of those extensions. A document that went away

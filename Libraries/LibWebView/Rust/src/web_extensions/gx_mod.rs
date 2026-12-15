@@ -955,6 +955,39 @@ pub fn wallpaper_media_type(path: &str) -> Option<(WallpaperMedia, &'static str)
     })
 }
 
+/// An entry of a mod's page styles: style sheets of the mod for the pages that its match patterns match, as the CSS of
+/// a content script. Each entry is a variant of web modding, by its ID or its place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageStyle {
+    pub id: String,
+    pub css: Vec<String>,
+    pub matches: Vec<String>,
+}
+
+const MAX_PAGE_STYLES: usize = 16;
+const MAX_PAGE_STYLE_FILES: usize = 16;
+const MAX_PAGE_STYLE_MATCHES: usize = 32;
+
+/// The hosts that match patterns name, as a user knows them: "*.opera.com" as "opera.com", once each.
+pub fn hosts_of_match_patterns(patterns: &[String]) -> Vec<String> {
+    let mut hosts = Vec::new();
+    for pattern in patterns {
+        let Some((_, rest)) = pattern.split_once("://") else {
+            continue;
+        };
+        let host = rest.split('/').next().unwrap_or_default();
+        let host = host.trim_start_matches("*.").trim_start_matches("www.");
+        if host.is_empty() || host == "*" {
+            continue;
+        }
+        let host = host.to_owned();
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    hosts
+}
+
 /// The MIME type of a sound of a mod, by its extension. A file of another type is not played.
 pub fn sound_media_type(path: &str) -> Option<&'static str> {
     let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
@@ -1229,12 +1262,61 @@ impl GxMod {
                             _ => None,
                         };
                         let id = field("id").unwrap_or_else(|| index.to_string());
-                        let name = field("name").unwrap_or_default();
+                        // NB: A page style is known by the sites that it restyles.
+                        let name = field("name").unwrap_or_else(|| {
+                            if feature != GxFeature::WebModding {
+                                return String::new();
+                            }
+                            let matches: Vec<String> = object
+                                .and_then(|object| object.get("matches"))
+                                .and_then(Value::as_array)
+                                .map(|values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                                .unwrap_or_default();
+                            hosts_of_match_patterns(&matches).join(", ")
+                        });
                         variant(&id, &name, image_preview(field("preview").as_deref()))
                     })
                     .collect()
             }
         }
+    }
+
+    /// The page styles of the mod, from its payload, with only style sheets among their files.
+    pub fn page_styles(&self) -> Vec<PageStyle> {
+        let Some(Value::Array(entries)) = GxFeature::WebModding
+            .other_keys()
+            .iter()
+            .find_map(|key| self.other.get(*key))
+        else {
+            return Vec::new();
+        };
+        entries
+            .iter()
+            .take(MAX_PAGE_STYLES)
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                let object = entry.as_object()?;
+                let strings = |key: &str| -> Vec<String> {
+                    object
+                        .get(key)
+                        .and_then(Value::as_array)
+                        .map(|values| values.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                        .unwrap_or_default()
+                };
+                let id = match object.get("id") {
+                    Some(Value::String(id)) => id.clone(),
+                    Some(Value::Number(id)) => id.to_string(),
+                    _ => index.to_string(),
+                };
+                let css = strings("css")
+                    .into_iter()
+                    .filter(|path| path.to_ascii_lowercase().ends_with(".css"))
+                    .take(MAX_PAGE_STYLE_FILES)
+                    .collect();
+                let matches = strings("matches").into_iter().take(MAX_PAGE_STYLE_MATCHES).collect();
+                Some(PageStyle { id, css, matches })
+            })
+            .collect()
     }
 
     /// The images that the previews of the mod's variants show.
@@ -1873,5 +1955,23 @@ pub(crate) mod tests {
             paths.iter().any(|path| path == "wallpaper/first_frame.jpg"),
             "{paths:?}"
         );
+    }
+
+    #[test]
+    fn page_styles_are_named_by_the_sites_that_they_restyle() {
+        let mut manifest = first_schema_manifest();
+        manifest["mod"]["payload"]["page_styles"] = json!([
+            { "css": ["webmodding/opera.css", "webmodding/script.js"], "matches": ["https://*.opera.com/*", "https://www.opera.com/*"] },
+            { "css": ["webmodding/discord.css"], "matches": ["https://*.discord.com/*"] },
+            "nonsense"
+        ]);
+        let gx_mod = GxMod::from_manifest(manifest.as_object().unwrap()).unwrap().unwrap();
+        let styles = gx_mod.page_styles();
+        assert_eq!(styles.len(), 2);
+        assert_eq!(styles[0].css, ["webmodding/opera.css"]);
+        assert_eq!(styles[1].id, "1");
+        let variants = gx_mod.variants(GxFeature::WebModding);
+        assert_eq!(variants[0].name.as_deref(), Some("opera.com"));
+        assert_eq!(variants[1].name.as_deref(), Some("discord.com"));
     }
 }

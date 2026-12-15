@@ -887,6 +887,7 @@ void Application::initialize_extensions(ProfileOwnership ownership)
     m_gx_appearance = m_extension_registry->active_gx_appearance();
     if (plays_gx_mod_sounds())
         GXModSounds::update(m_extension_registry->active_gx_sounds());
+    ExtensionContentScripts::gx_page_style_may_have_changed();
 
     for (auto const& id : m_extension_ids_to_forget) {
         if (auto result = m_extension_registry->forget(id); result.is_error()) {
@@ -1110,6 +1111,7 @@ void Application::gx_mods_did_change()
     // NB: A volume changes the sounds alone, and not what the UI shows.
     if (plays_gx_mod_sounds())
         GXModSounds::update(m_extension_registry->active_gx_sounds());
+    ExtensionContentScripts::gx_page_style_may_have_changed();
     auto appearance = m_extension_registry->active_gx_appearance();
     if (appearance.equals(m_gx_appearance))
         return;
