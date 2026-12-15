@@ -902,6 +902,72 @@ fn image_preview(path: Option<&str>) -> Preview {
     }
 }
 
+/// How a file of a wallpaper shows, by its extension: as a video or an image, with its MIME type. A file of another type is
+/// not shown, so that a mod cannot have the browser serve markup or scripts as its wallpaper.
+pub fn wallpaper_media_type(path: &str) -> Option<(WallpaperMedia, &'static str)> {
+    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "webm" => (WallpaperMedia::Video, "video/webm"),
+        "mp4" => (WallpaperMedia::Video, "video/mp4"),
+        "jpg" | "jpeg" => (WallpaperMedia::Image, "image/jpeg"),
+        "png" => (WallpaperMedia::Image, "image/png"),
+        "webp" => (WallpaperMedia::Image, "image/webp"),
+        "gif" => (WallpaperMedia::Image, "image/gif"),
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WallpaperMedia {
+    Video,
+    Image,
+}
+
+/// The longest value of a mod's CSS, such as a text color, that the browser keeps.
+pub const MAX_CSS_VALUE_LENGTH: usize = 64;
+
+/// A value of a mod for a CSS property, such as a color or a shadow, if it can be nothing more than one value: short, on
+/// one line, and without anything that ends a declaration or a block, escapes, or loads a URL.
+pub fn sanitize_css_value(value: &str) -> Option<String> {
+    let value = value.trim();
+    let forbidden = |c: char| matches!(c, ';' | '{' | '}' | '<' | '>' | '\\' | '"' | '\'' | '@') || c.is_control();
+    if value.is_empty()
+        || value.len() > MAX_CSS_VALUE_LENGTH
+        || value.contains(forbidden)
+        || value.to_ascii_lowercase().contains("url(")
+    {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
+/// The colors of a theme for the dark and the light appearance. A mode that the mod leaves out takes those of the other,
+/// and a color that a mode leaves out takes the other color of the mode. Nothing for a theme without colors.
+pub fn complete_theme_colors(theme: &ThemeVariant) -> Option<(ThemeColors, ThemeColors)> {
+    let complete = |colors: &ThemeColors| -> Option<ThemeColors> {
+        let accent = colors.accent.or(colors.secondary_base)?;
+        Some(ThemeColors {
+            accent: Some(accent),
+            secondary_base: Some(colors.secondary_base.unwrap_or(accent)),
+        })
+    };
+    let dark = theme.dark.as_ref().and_then(complete);
+    let light = theme.light.as_ref().and_then(complete);
+    match (dark, light) {
+        (Some(dark), Some(light)) => Some((dark, light)),
+        (Some(dark), None) => Some((dark.clone(), dark)),
+        (None, Some(light)) => Some((light.clone(), light)),
+        (None, None) => None,
+    }
+}
+
+/// The modes of a wallpaper for the dark and the light appearance, of which a missing one takes the other.
+pub fn complete_wallpaper_modes(wallpaper: &WallpaperVariant) -> Option<(&WallpaperMode, &WallpaperMode)> {
+    let dark = wallpaper.dark.as_ref().or(wallpaper.light.as_ref())?;
+    let light = wallpaper.light.as_ref().unwrap_or(dark);
+    Some((dark, light))
+}
+
 fn css_color(hsl: &Hsl) -> String {
     format!("hsl({} {}% {}%)", hsl.hue, hsl.saturation, hsl.lightness)
 }
@@ -1604,5 +1670,71 @@ pub(crate) mod tests {
         manifest["mod"]["payload"]["theme"][0]["id"] = json!(7);
         let gx_mod = GxMod::from_manifest(&object_of(manifest)).unwrap().unwrap();
         assert_eq!(gx_mod.theme[0].id, "7");
+    }
+
+    #[test]
+    fn css_values_of_mods_are_single_values() {
+        assert_eq!(sanitize_css_value(" #f0f0f0 "), Some("#f0f0f0".to_owned()));
+        assert_eq!(
+            sanitize_css_value("0 1px 2px rgba(0, 0, 0, 0.5)"),
+            Some("0 1px 2px rgba(0, 0, 0, 0.5)".to_owned())
+        );
+        for value in [
+            "red; background: blue",
+            "red}body{",
+            "url(x)",
+            "URL(x)",
+            "a\\62",
+            "",
+            "\"x\"",
+            "@import",
+        ] {
+            assert_eq!(sanitize_css_value(value), None, "{value}");
+        }
+        assert_eq!(sanitize_css_value(&"a".repeat(MAX_CSS_VALUE_LENGTH + 1)), None);
+    }
+
+    #[test]
+    fn wallpapers_are_only_videos_and_images() {
+        assert_eq!(
+            wallpaper_media_type("a/b.WEBM"),
+            Some((WallpaperMedia::Video, "video/webm"))
+        );
+        assert_eq!(
+            wallpaper_media_type("a.jpeg"),
+            Some((WallpaperMedia::Image, "image/jpeg"))
+        );
+        for path in ["a.svg", "a.html", "a.js", "webm"] {
+            assert_eq!(wallpaper_media_type(path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_theme_without_a_mode_or_a_color_takes_the_other() {
+        let hsl = |hue| Hsl {
+            hue,
+            saturation: 50.0,
+            lightness: 50.0,
+        };
+        let theme = ThemeVariant {
+            id: "0".to_owned(),
+            name: "T".to_owned(),
+            dark: None,
+            light: Some(ThemeColors {
+                accent: None,
+                secondary_base: Some(hsl(10.0)),
+            }),
+        };
+        let (dark, light) = complete_theme_colors(&theme).unwrap();
+        assert_eq!(dark, light);
+        assert_eq!(light.accent, Some(hsl(10.0)));
+        let empty = ThemeVariant {
+            light: Some(ThemeColors {
+                accent: None,
+                secondary_base: None,
+            }),
+            ..theme
+        };
+        assert_eq!(complete_theme_colors(&empty), None);
     }
 }

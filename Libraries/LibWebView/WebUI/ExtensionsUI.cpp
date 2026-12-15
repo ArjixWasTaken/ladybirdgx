@@ -166,6 +166,7 @@ void ExtensionsUI::register_mods_hub_interfaces()
             if (page->has_client() && page->host() == "mods"sv)
                 page->load_mods_hub();
         }
+        Application::the().gx_mods_did_change();
     });
     register_interface("loadPreviews"sv, [this](auto const& data) {
         load_mod_previews(data);

@@ -477,6 +477,11 @@ void HubConnection::pip_close(u64 view_id)
     Application::the().close_picture_in_picture_window(view_id);
 }
 
+void HubConnection::gx_appearance_changed(JsonValue appearance)
+{
+    Application::the().set_gx_appearance(move(appearance));
+}
+
 void HubConnection::extension_actions_changed(Vector<Hub::ExtensionAction> actions, bool has_loaded_extensions)
 {
     set_extension_actions(move(actions), has_loaded_extensions);

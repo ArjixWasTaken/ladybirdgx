@@ -73,6 +73,7 @@
 #include <LibWebView/FileSystemStore.h>
 #include <LibWebView/FontService.h>
 #include <LibWebView/FontServiceHost.h>
+#include <LibWebView/GXModAppearance.h>
 #include <LibWebView/GXStore.h>
 #include <LibWebView/HSTSStore.h>
 #include <LibWebView/HeadlessWebView.h>
@@ -108,6 +109,7 @@
 #include <LibWebView/WebContentPage.h>
 #include <LibWebView/WebDriverBiDi.h>
 #include <LibWebView/WebDriverBrowserConnection.h>
+#include <LibWebView/WebUI.h>
 #include <LibWebView/WebUI/ExtensionsUI.h>
 #include <LibWebView/WebUI/SettingsUI.h>
 #include <LibWebView/WebUI/SupportUI.h>
@@ -877,6 +879,8 @@ void Application::initialize_extensions(ProfileOwnership ownership)
     auto installed_ids = m_extension_registry->prepare_installed_for_start(ownership, warnings);
     for (auto const& warning : warnings)
         warnln("\033[31;1mInstalled extensions:\033[0m {}", warning);
+    // NB: What mods apply is known before any window opens, so that the first one already shows it.
+    m_gx_appearance = m_extension_registry->active_gx_appearance();
 
     for (auto const& id : m_extension_ids_to_forget) {
         if (auto result = m_extension_registry->forget(id); result.is_error()) {
@@ -1090,6 +1094,20 @@ static void installed_extensions_did_change()
 {
     ExtensionsUI::installed_extensions_changed();
     GXStore::installed_extensions_did_change();
+    Application::the().gx_mods_did_change();
+}
+
+void Application::gx_mods_did_change()
+{
+    if (!m_extension_registry)
+        return;
+    auto appearance = m_extension_registry->active_gx_appearance();
+    if (appearance.equals(m_gx_appearance))
+        return;
+    m_gx_appearance = move(appearance);
+    GXModAppearance::forget_wallpaper_files();
+    WebUI::broadcast_mod_theme();
+    gx_appearance_did_change();
 }
 
 void Application::begin_extension_install(StringView path)

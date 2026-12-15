@@ -53,7 +53,9 @@ void ApplicationWebUI::register_interfaces()
 
 void ApplicationWebUI::received_message(String name, JsonValue data)
 {
-    if (has_client() && callbacks().on_message)
+    if (!has_client() || handle_shared_message(name))
+        return;
+    if (callbacks().on_message)
         callbacks().on_message(m_id, move(name), move(data));
 }
 

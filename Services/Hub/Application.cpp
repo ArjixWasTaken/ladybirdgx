@@ -155,6 +155,12 @@ void Application::extensions_did_change()
     send_extension_actions_to_ui();
 }
 
+void Application::gx_appearance_did_change()
+{
+    if (auto* ui = ConnectionFromUI::the())
+        ui->async_gx_appearance_changed(gx_appearance());
+}
+
 void Application::show_extension_install_prompt(WebView::ExtensionInstallPrompt const& prompt)
 {
     auto* ui = ConnectionFromUI::the();

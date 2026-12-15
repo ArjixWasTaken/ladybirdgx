@@ -4,9 +4,14 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/AnyOf.h>
+#include <AK/HashTable.h>
+#include <AK/JsonObject.h>
 #include <AK/NeverDestroyed.h>
 #include <LibIPC/Transport.h>
 #include <LibIPC/TransportHandle.h>
+#include <LibWebView/Application.h>
+#include <LibWebView/GXModAppearance.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
 #include <LibWebView/WebUI.h>
@@ -48,8 +53,11 @@ Vector<WebUI::Page> WebUI::pages()
 {
     Vector<Page> pages;
     pages.ensure_capacity(s_pages.size() + application_pages().size());
-    for (auto const& page : s_pages)
-        pages.unchecked_append(page);
+    for (auto const& page : s_pages) {
+        // NB: A static page that the application answers is listed as the application's.
+        if (!any_of(application_pages(), [&](auto const& application_page) { return application_page.host == page.host; }))
+            pages.unchecked_append(page);
+    }
     for (auto const& page : application_pages())
         pages.unchecked_append({ page.host, page.title, PageType::Application });
     return pages;
@@ -57,20 +65,23 @@ Vector<WebUI::Page> WebUI::pages()
 
 Optional<WebUI::Page> WebUI::page_for_host(StringView host)
 {
-    for (auto const& page : s_pages) {
-        if (page.host == host)
-            return page;
-    }
+    // NB: The application may answer a page that is otherwise static, such as the new tab page, which then shows what
+    //     only the application knows.
     for (auto const& page : application_pages()) {
         if (page.host == host)
             return Page { page.host, page.title, PageType::Application };
+    }
+    for (auto const& page : s_pages) {
+        if (page.host == host)
+            return page;
     }
     return {};
 }
 
 void WebUI::add_application_page(String host, String title)
 {
-    if (!page_for_host(host).has_value())
+    auto page = page_for_host(host);
+    if (!page.has_value() || page->type == PageType::Static)
         application_pages().append({ move(host), move(title) });
 }
 
@@ -117,15 +128,50 @@ ErrorOr<RefPtr<WebUI>> WebUI::create(WebContentClient& client, Web::PageId page_
     return web_ui;
 }
 
+static HashTable<WebUI*>& web_uis()
+{
+    static NeverDestroyed<HashTable<WebUI*>> s_web_uis;
+    return *s_web_uis;
+}
+
 WebUI::WebUI(WebContentClient& client, Web::PageId page_id, NonnullOwnPtr<IPC::Transport> transport, String host)
     : IPC::ConnectionToServer<WebUIClientEndpoint, WebUIServerEndpoint>(*this, move(transport))
     , m_client(client)
     , m_page_id(page_id)
     , m_host(move(host))
 {
+    web_uis().set(this);
 }
 
-WebUI::~WebUI() = default;
+WebUI::~WebUI()
+{
+    web_uis().remove(this);
+}
+
+static JsonValue mod_theme_message()
+{
+    auto const& appearance = Application::the().gx_appearance();
+    if (!appearance.is_object())
+        return JsonObject {};
+    return GXModAppearance::page_theme(appearance.as_object().get("theme"sv).value_or({}));
+}
+
+void WebUI::broadcast_mod_theme()
+{
+    auto message = mod_theme_message();
+    for (auto* web_ui : web_uis()) {
+        if (web_ui->has_client())
+            web_ui->async_send_message("modTheme"_string, message);
+    }
+}
+
+bool WebUI::handle_shared_message(StringView name)
+{
+    if (name != "loadModTheme"sv)
+        return false;
+    async_send_message("modTheme"_string, mod_theme_message());
+    return true;
+}
 
 void WebUI::die()
 {
@@ -142,7 +188,7 @@ void WebUI::register_interface(StringView name, Interface interface)
 
 void WebUI::received_message(String name, JsonValue data)
 {
-    if (!has_client())
+    if (!has_client() || handle_shared_message(name))
         return;
 
     auto interface = m_interfaces.get(name);

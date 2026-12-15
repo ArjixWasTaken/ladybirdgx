@@ -1709,6 +1709,133 @@ impl ExtensionRegistry {
             .collect()
     }
 
+    // The variant of the feature that is active, as the user's picks and the enabled mods make it, read by the function
+    // from the mod that provides it, with the mod's entry.
+    fn active_gx_mod_variant<T>(
+        &self,
+        feature: GxFeature,
+        read: impl FnOnce(&GxMod, &str) -> Option<T>,
+    ) -> Option<(&InstalledExtension, String, T)> {
+        let catalog = self.gx_mod_catalog();
+        let active = gx_mod_selection::resolve(self.gx_mod_selection.choices().get(&feature), feature, &catalog)?;
+        let entry = self.installed.find(&active.mod_id)?;
+        let value = self
+            .with_installed_package_info(entry, |info| read(info.gx_mod.as_ref()?, &active.variant_id))
+            .ok()??;
+        Some((entry, active.variant_id, value))
+    }
+
+    /// The colors of the active theme of GX mods, for the dark and the light appearance, or null while the theme is off:
+    /// {"mod","modName","variant","dark":{"accent":{"h","s","l"},"secondaryBase":{…}},"light":{…}}.
+    pub fn active_gx_theme(&self) -> Value {
+        let active = self.active_gx_mod_variant(GxFeature::Theme, |gx_mod, variant_id| {
+            let theme = gx_mod.theme.iter().find(|theme| theme.id == variant_id)?;
+            gx_mod::complete_theme_colors(theme)
+        });
+        let Some((entry, variant_id, (dark, light))) = active else {
+            return Value::Null;
+        };
+        let hsl =
+            |hsl: Option<gx_mod::Hsl>| hsl.map(|hsl| json!({ "h": hsl.hue, "s": hsl.saturation, "l": hsl.lightness }));
+        let colors = |colors: gx_mod::ThemeColors| json!({ "accent": hsl(colors.accent), "secondaryBase": hsl(colors.secondary_base) });
+        json!({
+            "mod": entry.id,
+            "modName": entry.name,
+            "variant": variant_id,
+            "dark": colors(dark),
+            "light": colors(light),
+        })
+    }
+
+    /// The active wallpaper of GX mods, for the dark and the light appearance, or null while the wallpaper is off. Its
+    /// files have URLs that only the new tab page can load, which name the file by its place in the wallpaper, never by
+    /// its path, and change as the wallpaper does: {"mod","modName","variant","version","dark":{"kind":"video"|"image",
+    /// "url","posterUrl","textColor","textShadow","speeddialPosition","ui":{…}}|null,"light":…}.
+    pub fn active_gx_wallpaper(&self) -> Value {
+        let active = self.active_gx_mod_variant(GxFeature::Wallpaper, |gx_mod, variant_id| {
+            let wallpaper = gx_mod.wallpaper.iter().find(|wallpaper| wallpaper.id == variant_id)?;
+            let (dark, light) = gx_mod::complete_wallpaper_modes(wallpaper)?;
+            Some((dark.clone(), light.clone()))
+        });
+        let Some((entry, variant_id, (dark, light))) = active else {
+            return Value::Null;
+        };
+        let version = gx_wallpaper_version(entry, &variant_id);
+        let url =
+            |mode: &str, slot: &str| format!("resource://{GX_MOD_RESOURCE_HOST}/wallpaper/{mode}/{slot}?v={version}");
+        let mode_json = |name: &str, mode: &gx_mod::WallpaperMode| {
+            let (kind, _) = gx_mod::wallpaper_media_type(&mode.image)?;
+            let poster = mode
+                .first_frame
+                .as_deref()
+                .and_then(gx_mod::wallpaper_media_type)
+                .filter(|(kind, _)| *kind == gx_mod::WallpaperMedia::Image);
+            let position = mode
+                .speeddial_position
+                .as_deref()
+                .filter(|position| matches!(*position, "top" | "center" | "bottom"))
+                .unwrap_or("top");
+            let ui = &mode.ui_settings;
+            Some(json!({
+                "kind": if kind == gx_mod::WallpaperMedia::Video { "video" } else { "image" },
+                "url": url(name, "image"),
+                "posterUrl": poster.map(|_| url(name, "first-frame")),
+                "textColor": mode.text_color.as_deref().and_then(gx_mod::sanitize_css_value),
+                "textShadow": mode.text_shadow.as_deref().and_then(gx_mod::sanitize_css_value),
+                "speeddialPosition": position,
+                "ui": {
+                    "backgroundOpacity": ui.background_opacity.map(|value| value.clamp(0.0, 100.0)),
+                    "backgroundBlur": ui.background_blur.map(|value| value.clamp(0.0, 100.0)),
+                    "islandsOpacity": ui.islands_opacity.map(|value| value.clamp(0.0, 100.0)),
+                    "vignetteStrength": ui.vignette_strength.map(|value| value.clamp(0.0, 100.0)),
+                    "focusMode": ui.focus_mode,
+                },
+            }))
+        };
+        json!({
+            "mod": entry.id,
+            "modName": entry.name,
+            "variant": variant_id,
+            "version": version,
+            "dark": mode_json("dark", &dark),
+            "light": mode_json("light", &light),
+        })
+    }
+
+    /// What the browser applies of GX mods: {"theme": active_gx_theme(), "wallpaper": active_gx_wallpaper()}.
+    pub fn active_gx_appearance(&self) -> Value {
+        json!({ "theme": self.active_gx_theme(), "wallpaper": self.active_gx_wallpaper() })
+    }
+
+    /// The file of the active wallpaper at a place of it, the mode "dark" or "light" and the slot "image" or
+    /// "first-frame", as its URL names it: the installed package, the file's path in it, its MIME type, and a key that
+    /// changes with the file. Nothing for any other place, or a file of a type that a wallpaper cannot have.
+    pub fn gx_wallpaper_file(&self, mode: &str, slot: &str) -> Option<GxWallpaperFile> {
+        if !matches!(mode, "dark" | "light") || !matches!(slot, "image" | "first-frame") {
+            return None;
+        }
+        let (entry, variant_id, path) = self.active_gx_mod_variant(GxFeature::Wallpaper, |gx_mod, variant_id| {
+            let wallpaper = gx_mod.wallpaper.iter().find(|wallpaper| wallpaper.id == variant_id)?;
+            let (dark, light) = gx_mod::complete_wallpaper_modes(wallpaper)?;
+            let chosen = if mode == "dark" { dark } else { light };
+            match slot {
+                "image" => Some(chosen.image.clone()),
+                _ => chosen.first_frame.clone(),
+            }
+        })?;
+        let (kind, mime) = gx_mod::wallpaper_media_type(&path)?;
+        if slot == "first-frame" && kind != gx_mod::WallpaperMedia::Image {
+            return None;
+        }
+        let key = format!("{}/{mode}/{slot}", gx_wallpaper_version(entry, &variant_id));
+        Some(GxWallpaperFile {
+            package: self.installed.package_path(entry)?,
+            path,
+            mime,
+            key,
+        })
+    }
+
     /// What the installed extension with the ID may do, in plain words, as its package in the profile tells.
     pub fn installed_permissions(&self, id: &str) -> Result<Vec<PermissionGroup>, String> {
         let installed = self
@@ -1904,6 +2031,38 @@ impl ExtensionRegistry {
             }
         })
     }
+}
+
+/// The host of the URLs at which the browser serves the files of the active wallpaper of GX mods to the new tab page.
+pub const GX_MOD_RESOURCE_HOST: &str = "gx-mod";
+
+/// A file of the active wallpaper of GX mods, to serve.
+#[derive(Debug, PartialEq)]
+pub struct GxWallpaperFile {
+    pub package: PathBuf,
+    pub path: String,
+    pub mime: &'static str,
+    /// Changes as the file does, to cache it by.
+    pub key: String,
+}
+
+// A tag that changes as the wallpaper does, for its URLs and to cache its files by: an FNV-1a hash of the mod, its
+// version and package, and the variant.
+fn gx_wallpaper_version(entry: &InstalledExtension, variant_id: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let update_time = entry.update_time.to_string();
+    for part in [
+        entry.id.as_str(),
+        entry.version.as_str(),
+        update_time.as_str(),
+        variant_id,
+    ] {
+        for byte in part.bytes().chain([0]) {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    format!("{hash:016x}")
 }
 
 #[cfg(test)]
@@ -2670,6 +2829,84 @@ mod tests {
         assert_eq!(prompt.installed_version.as_deref(), Some("1.8"));
         assert_eq!(prompt.text().title, "Update mod \u{201c}Anime\u{201d}?");
         assert_eq!(registry.installed().len(), 1);
+    }
+
+    #[test]
+    fn the_active_theme_and_wallpaper_of_gx_mods_follow_the_picks() {
+        let profile = TemporaryDirectory::new("profile");
+        let mut registry = profile_registry(&profile);
+        assert_eq!(
+            registry.active_gx_appearance(),
+            json!({ "theme": null, "wallpaper": null })
+        );
+        let (request, _) = registry
+            .begin_install_package(&gx_mod_package("1.8", &[]), None)
+            .unwrap();
+        let (id, _) = registry.answer_install(request, true, 10).unwrap().unwrap();
+
+        let theme = registry.active_gx_theme();
+        assert_eq!(theme["mod"], id.as_str());
+        assert_eq!(theme["dark"]["accent"], json!({ "h": 4.0, "s": 83.0, "l": 72.0 }));
+        assert_eq!(
+            theme["dark"]["secondaryBase"],
+            json!({ "h": 20.0, "s": 27.0, "l": 32.0 })
+        );
+        // NB: The light mode has no secondary color, so it takes the accent.
+        assert_eq!(theme["light"]["secondaryBase"], theme["light"]["accent"]);
+        assert_eq!(theme["light"]["accent"]["h"], 327.0);
+
+        let wallpaper = registry.active_gx_wallpaper();
+        let version = wallpaper["version"].as_str().unwrap().to_owned();
+        assert_eq!(wallpaper["dark"]["kind"], "video");
+        assert_eq!(
+            wallpaper["dark"]["url"],
+            format!("resource://gx-mod/wallpaper/dark/image?v={version}")
+        );
+        assert_eq!(
+            wallpaper["dark"]["posterUrl"],
+            format!("resource://gx-mod/wallpaper/dark/first-frame?v={version}")
+        );
+        assert_eq!(wallpaper["dark"]["textColor"], "#f0f0f0");
+        assert_eq!(wallpaper["dark"]["speeddialPosition"], "top");
+        assert_eq!(wallpaper["dark"]["ui"]["vignetteStrength"], 35.0);
+        // NB: The wallpaper has no light mode, so the light appearance shows the dark one, at its own URLs.
+        assert_eq!(wallpaper["light"]["kind"], "video");
+        assert_eq!(
+            wallpaper["light"]["url"],
+            format!("resource://gx-mod/wallpaper/light/image?v={version}")
+        );
+
+        let file = registry.gx_wallpaper_file("light", "image").unwrap();
+        assert_eq!(file.path, "wallpaper/animated_dark.webm");
+        assert_eq!(file.mime, "video/webm");
+        assert_eq!(file.key, format!("{version}/light/image"));
+        let poster = registry.gx_wallpaper_file("dark", "first-frame").unwrap();
+        assert_eq!(poster.path, "wallpaper/first_frame_dark.jpg");
+        assert_eq!(poster.mime, "image/jpeg");
+        assert_eq!(registry.gx_wallpaper_file("dark", "music"), None);
+        assert_eq!(registry.gx_wallpaper_file("dim", "image"), None);
+
+        // NB: A disabled mod applies nothing.
+        registry.set_installed_enabled(&id, false).unwrap();
+        assert_eq!(
+            registry.active_gx_appearance(),
+            json!({ "theme": null, "wallpaper": null })
+        );
+        assert_eq!(registry.gx_wallpaper_file("dark", "image"), None);
+        registry.set_installed_enabled(&id, true).unwrap();
+
+        registry
+            .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "theme", "enabled": false }))
+            .unwrap();
+        assert_eq!(registry.active_gx_theme(), Value::Null);
+        assert_ne!(registry.active_gx_wallpaper(), Value::Null);
+
+        // NB: The URLs change with the package, so that pages do not keep the files of an older one.
+        let (request, _) = registry
+            .begin_install_package(&gx_mod_package("1.9", &[]), None)
+            .unwrap();
+        registry.answer_install(request, true, 20).unwrap().unwrap();
+        assert_ne!(registry.active_gx_wallpaper()["version"], version.as_str());
     }
 
     #[test]

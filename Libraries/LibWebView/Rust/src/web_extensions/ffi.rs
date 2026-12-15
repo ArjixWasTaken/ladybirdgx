@@ -775,6 +775,48 @@ pub unsafe extern "C" fn web_extensions_registry_gx_mod_preview_files(
     });
 }
 
+/// Calls `on_json` with what the browser applies of GX mods. See ExtensionRegistry::active_gx_appearance().
+///
+/// # Safety
+/// `registry` must be live, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_active_gx_appearance(
+    registry: &ExtensionRegistry,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| report(ctx, on_json, &registry.active_gx_appearance().to_string()));
+}
+
+/// Calls `on_json` with {"package","path","mime","key"} for the file of the active wallpaper of GX mods at the mode and
+/// the slot, or not at all if there is none. See ExtensionRegistry::gx_wallpaper_file().
+///
+/// # Safety
+/// `registry` must be live, `mode` and `slot` must lend their bytes for the call, and `on_json` must be safe to call
+/// with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_gx_wallpaper_file(
+    registry: &ExtensionRegistry,
+    mode: FfiBytes,
+    slot: FfiBytes,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (mode, slot) = unsafe { (mode.to_string_lossy(), slot.to_string_lossy()) };
+        if let Some(file) = registry.gx_wallpaper_file(&mode, &slot) {
+            let json = serde_json::json!({
+                "package": file.package.to_string_lossy(),
+                "path": file.path,
+                "mime": file.mime,
+                "key": file.key,
+            });
+            report(ctx, on_json, &json.to_string());
+        }
+    });
+}
+
 type OnIndexedBytes = unsafe extern "C" fn(ctx: *mut c_void, index: usize, bytes: FfiBytes);
 
 /// Reads the files of the package at the path, by the JSON array of their paths, each if it is no longer than

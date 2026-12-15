@@ -54,6 +54,9 @@ public:
     String const& host() const { return m_host; }
     Web::PageId page_id() const { return m_page_id; }
 
+    // Sends the colors of the active theme of GX mods to every page, as they changed. See mod-theme.js.
+    static void broadcast_mod_theme();
+
 protected:
     WebUI(WebContentClient&, Web::PageId, NonnullOwnPtr<IPC::Transport>, String host);
 
@@ -66,6 +69,9 @@ protected:
 
     virtual void register_interfaces() { }
     void register_interface(StringView name, Interface);
+
+    // Answers a message that any page may send, rather than one of its own interfaces. Returns whether it did.
+    bool handle_shared_message(StringView name);
 
 private:
     virtual void die() override;

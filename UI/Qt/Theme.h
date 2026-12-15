@@ -81,7 +81,24 @@ Optional<bool> desktop_prefers_dark();
 void set_interface_theme(WebView::ThemePreference);
 
 // The chrome and panel colors, and the accent, are derived from the color theme's base colors.
-void set_color_theme(WebView::ColorTheme);
+// The colors of a theme of a GX mod for one appearance: the accent, and the base that the surfaces take the hue of.
+struct ModThemeColors {
+    QColor accent;
+    QColor secondary_base;
+
+    bool operator==(ModThemeColors const&) const = default;
+};
+
+struct ModTheme {
+    ModThemeColors light;
+    ModThemeColors dark;
+
+    bool operator==(ModTheme const&) const = default;
+};
+
+// The color theme gives the chrome its colors, unless a GX mod's theme is on, which wins over it.
+void set_color_theme(WebView::ColorTheme, Optional<ModTheme> const& = {});
+bool has_mod_theme();
 
 ChromeColors const& chrome();
 

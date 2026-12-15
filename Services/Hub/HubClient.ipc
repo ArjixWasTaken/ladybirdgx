@@ -262,6 +262,8 @@ struct Hub::InitialState {
     ByteString profile_identifier;
     ByteString profile_identity;
     bool profile_is_temporary;
+    // What the browser applies of GX mods. See WebView::Application::gx_appearance().
+    JsonValue gx_appearance;
 }
 
 [ExistingCpp]
@@ -374,6 +376,7 @@ endpoint HubClient
     pip_set_video_size(u64 view_id, Gfx::IntSize video_size) =|
     pip_close(u64 view_id) =|
     extension_actions_changed(Vector<Hub::ExtensionAction> actions, bool has_loaded_extensions) =|
+    gx_appearance_changed(JsonValue appearance) =|
     extension_popup_open(u64 view_id, u64 owner_view_id, String extension_id, Gfx::IntSize size) =|
     extension_popup_resize(u64 view_id, Gfx::IntSize size) =|
     extension_popup_close(u64 view_id) =|

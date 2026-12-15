@@ -55,6 +55,7 @@ set(SOURCES
     FontService.cpp
     FontServiceHost.cpp
     GXStore.cpp
+    GXModAppearance.cpp
     GXStoreFetch.cpp
     GamepadManager.cpp
     HeadlessWebView.cpp

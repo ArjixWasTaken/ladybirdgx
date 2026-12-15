@@ -185,6 +185,20 @@ public:
     // each that about:mods may not read.
     Vector<Optional<ByteString>> gx_mod_preview_files(Vector<Array<String, 2>> const& items) const;
 
+    // What the browser applies of GX mods: {"theme": …, "wallpaper": …}, each null while it is off.
+    JsonValue active_gx_appearance() const;
+
+    struct GxWallpaperFile {
+        ByteString package;
+        String path;
+        String mime;
+        // Changes as the file does.
+        String key;
+    };
+    // The file of the active wallpaper of GX mods at the mode ("dark" or "light") and the slot ("image" or
+    // "first-frame"), if there is one.
+    Optional<GxWallpaperFile> gx_wallpaper_file(StringView mode, StringView slot) const;
+
     // Reads the files of the package at the path, each if it is no longer than the length. Safe on any thread.
     static Vector<Optional<ByteBuffer>> read_package_files(StringView package_path, Vector<String> const& paths, u64 max_length);
     // The mods that a listing of the GX store suggests, at most so many, without those whose CRX IDs are given.

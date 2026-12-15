@@ -27,6 +27,7 @@
 #include <LibWebView/UpdateCheck.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/HubConnection.h>
+#include <UI/Qt/Theme.h>
 
 #include <QApplication>
 #include <QPointer>
@@ -107,6 +108,11 @@ public:
     Function<void(Vector<URL::URL> const&)> on_new_tab;
     Function<void(Vector<URL::URL> const&, WebView::IsPrivate)> on_new_window;
     static WebView::Settings& settings() { return *s_the->m_settings; }
+    // What the browser applies of GX mods, as the Hub tells. See WebView::Application::gx_appearance().
+    static JsonValue const& gx_appearance() { return s_the->m_gx_appearance; }
+    void set_gx_appearance(JsonValue);
+    // The colors of the active theme of GX mods, if it is on.
+    static Optional<Theme::ModTheme> gx_mod_theme();
     static Bookmarks& bookmarks() { return *s_the->m_bookmarks; }
     static BackgroundTabLoader& background_tab_loader();
     static BookmarkStore& bookmark_store() { return *s_the->m_bookmark_store; }
@@ -541,6 +547,7 @@ private:
     void set_update_offer(Optional<UpdateOffer>);
     Optional<UpdateOffer> m_update_offer;
     bool m_profile_is_temporary { false };
+    JsonValue m_gx_appearance;
     RestartCommand m_restart_command;
 
     struct OpenSSLMismatch {

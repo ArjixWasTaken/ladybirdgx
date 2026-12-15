@@ -137,6 +137,8 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
     if (auto const& browser_options = Ladybird::Application::browser_options(); !browser_options.headless_mode.has_value()) {
         Ladybird::SystemAppearance::the().apply_interface_theme(Ladybird::Application::settings().appearance().interface_theme);
+        // NB: A GX mod's theme is there before the color theme, so that the first window shows its colors at once.
+        Ladybird::SystemAppearance::the().apply_mod_theme(Ladybird::Application::gx_mod_theme());
         Ladybird::SystemAppearance::the().apply_color_theme(Ladybird::Application::settings().appearance().color_theme);
 
         app->on_open_file = [&](auto const& file_url) {

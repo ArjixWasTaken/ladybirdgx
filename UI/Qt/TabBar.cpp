@@ -1465,6 +1465,17 @@ void TabBar::paintEvent(QPaintEvent*)
                 painter.setBrush(ChromeStyle::chrome_active_tab_surface(Theme::chrome_palette(*this)));
                 painter.drawPath(tab_path);
             }
+            // NB: A GX mod's theme marks the selected tab with its accent, as GX does: a line along the top of a tab
+            //     in the strip, or a bar at the start of one in the sidebar.
+            if (Theme::has_mod_theme()) {
+                auto bounds = tab_path.boundingRect();
+                QRectF mark = is_vertical
+                    ? QRectF(bounds.left() + 1, bounds.top() + bounds.height() * 0.25, 3, bounds.height() * 0.5)
+                    : QRectF(bounds.left() + 8, bounds.top(), max(0.0, bounds.width() - 16), 2);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(ChromeStyle::chrome_accent());
+                painter.drawRoundedRect(mark, 1, 1);
+            }
             painter.restore();
         }
 

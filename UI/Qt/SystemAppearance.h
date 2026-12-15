@@ -6,9 +6,11 @@
 
 #pragma once
 
+#include <AK/Optional.h>
 #include <AK/Platform.h>
 #include <AK/StringView.h>
 #include <LibWebView/Settings.h>
+#include <UI/Qt/Theme.h>
 
 #include <QObject>
 
@@ -36,6 +38,8 @@ public:
 
     void apply_interface_theme(WebView::ThemePreference);
     void apply_color_theme(WebView::ColorTheme);
+    // A GX mod's theme wins over the color theme while it is on.
+    void apply_mod_theme(Optional<Theme::ModTheme>);
 
 #if defined(AK_OS_LINUX)
     // Takes in a setting that the desktop's settings portal reported.
@@ -65,6 +69,7 @@ private:
     bool m_prefers_dark { false };
     WebView::ThemePreference m_interface_theme { WebView::ThemePreference::System };
     WebView::ColorTheme m_color_theme { WebView::ColorTheme::Neutral };
+    Optional<Theme::ModTheme> m_mod_theme;
 };
 
 }

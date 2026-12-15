@@ -737,6 +737,7 @@ Messages::HubServer::InitializeResponse ConnectionFromUI::initialize()
     state.raw_urls = options.raw_urls;
     state.new_window = options.new_window;
     state.crash_report_directory = WebView::CrashReportStore::the().directory();
+    state.gx_appearance = Application::the().gx_appearance();
     state.devtools_port = options.devtools_port;
     auto const& profile = Application::profile();
     state.config_directory = profile.paths().config;

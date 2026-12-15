@@ -124,6 +124,12 @@ public:
     static FontService& font_service() { return *the().m_font_service; }
     static FontServiceHost& font_service_host() { return *the().m_font_service_host; }
     static ExtensionRegistry& extension_registry() { return *the().m_extension_registry; }
+    // What the browser applies of GX mods: {"theme": …, "wallpaper": …}, each null while it is off. See
+    // ExtensionRegistry::active_gx_appearance().
+    JsonValue const& gx_appearance() const { return m_gx_appearance; }
+    // Works out again what the browser applies of GX mods, as the picks or the installed mods changed, and tells the
+    // pages and the UI if that changed.
+    void gx_mods_did_change();
     // Loads the extension in the directory, which must be an absolute path, and starts its background page.
     ErrorOr<NonnullRefPtr<Extension>, String> load_extension(StringView directory);
     // Stops the extension with the ID: its popups and the tabs that show its pages close, without a prompt to unload,
@@ -241,6 +247,9 @@ public:
     virtual OwnPtr<ExtensionPopup> create_extension_popup(ViewImplementation& owner_view, String extension_id);
     // An extension was loaded.
     virtual void extensions_did_change() { }
+    // What the browser applies of GX mods changed: the colors of the active theme, or the active wallpaper. See
+    // gx_appearance().
+    virtual void gx_appearance_did_change() { }
     // Asks the user whether to install the extension, which the UI answers with answer_extension_install(). A browser
     // without a UI installs nothing.
     virtual void show_extension_install_prompt(ExtensionInstallPrompt const&);
@@ -777,6 +786,7 @@ private:
     bool m_content_blocker_list_update_had_success { false };
 
     OwnPtr<ExtensionRegistry> m_extension_registry;
+    JsonValue m_gx_appearance;
     // Uninstall URLs of extensions that stopped for a removal that is not done yet, by extension ID.
     HashMap<String, String> m_uninstall_urls_of_removed_extensions;
     // Whether the extensions that load now do so as the browser starts.

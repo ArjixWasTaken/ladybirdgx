@@ -777,6 +777,7 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
     m_hub_connection->did_initialize();
 
     m_settings = make<WebView::Settings>(WebView::Settings::create_from_json(TRY(JsonValue::from_string(state.settings_json))));
+    m_gx_appearance = move(state.gx_appearance);
     create_session_store(state.data_directory, state.persists_sessions);
     create_history_store(state.data_directory, state.uses_sql_database);
     m_bookmark_store = make<BookmarkStore>(BookmarkStore::create(LexicalPath::join(state.config_directory, "Bookmarks.json"sv).string(), *m_favicon_store));
@@ -1158,6 +1159,51 @@ void Application::show_process_manager()
     m_process_manager_window->activateWindow();
 }
 
+static Optional<QColor> color_of_hsl(JsonValue const& value)
+{
+    if (!value.is_object())
+        return {};
+    auto const& object = value.as_object();
+    auto hue = object.get_double_with_precision_loss("h"sv);
+    auto saturation = object.get_double_with_precision_loss("s"sv);
+    auto lightness = object.get_double_with_precision_loss("l"sv);
+    if (!hue.has_value() || !saturation.has_value() || !lightness.has_value())
+        return {};
+    auto unit = [](double value) { return clamp(value, 0.0, 1.0); };
+    return QColor::fromHslF(unit(fmod(fmod(*hue, 360.0) + 360.0, 360.0) / 360.0), unit(*saturation / 100.0), unit(*lightness / 100.0));
+}
+
+Optional<Theme::ModTheme> Application::gx_mod_theme()
+{
+    auto const& appearance = gx_appearance();
+    if (!appearance.is_object())
+        return {};
+    auto theme = appearance.as_object().get("theme"sv);
+    if (!theme.has_value() || !theme->is_object())
+        return {};
+    auto colors_of = [&](StringView mode) -> Optional<Theme::ModThemeColors> {
+        auto colors = theme->as_object().get(mode);
+        if (!colors.has_value() || !colors->is_object())
+            return {};
+        auto accent = color_of_hsl(colors->as_object().get("accent"sv).value_or({}));
+        auto secondary_base = color_of_hsl(colors->as_object().get("secondaryBase"sv).value_or({}));
+        if (!accent.has_value() || !secondary_base.has_value())
+            return {};
+        return Theme::ModThemeColors { *accent, *secondary_base };
+    };
+    auto light = colors_of("light"sv);
+    auto dark = colors_of("dark"sv);
+    if (!light.has_value() || !dark.has_value())
+        return {};
+    return Theme::ModTheme { *light, *dark };
+}
+
+void Application::set_gx_appearance(JsonValue appearance)
+{
+    m_gx_appearance = move(appearance);
+    SystemAppearance::the().apply_mod_theme(gx_mod_theme());
+}
+
 void Application::create_platform_actions()
 {
 #ifndef LADYBIRD_HUB_IN_OWN_PROCESS
@@ -1165,6 +1211,7 @@ void Application::create_platform_actions()
 
     m_settings = make<WebView::Settings>(WebView::Settings::create_from_json(WebView::Application::settings().serialize_json()));
     m_profile_is_temporary = WebView::Application::profile().is_temporary();
+    m_gx_appearance = hub.gx_appearance();
     create_session_store(WebView::Application::profile().paths().data, hub.persists_sessions());
     create_history_store(WebView::Application::profile().paths().data, WebView::Application::browser_options().disable_sql_database == WebView::DisableSQLDatabase::No);
     m_bookmark_store = make<BookmarkStore>(BookmarkStore::create(LexicalPath::join(WebView::Application::profile().paths().config, "Bookmarks.json"sv).string(), *m_favicon_store));

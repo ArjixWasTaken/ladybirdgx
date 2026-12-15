@@ -304,6 +304,30 @@ JsonValue ExtensionRegistry::gx_mod_hub() const
     return MUST(JsonValue::from_string(json));
 }
 
+JsonValue ExtensionRegistry::active_gx_appearance() const
+{
+    String json;
+    FFI::web_extensions_registry_active_gx_appearance(m_registry, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    // NB: The crate made the JSON.
+    return MUST(JsonValue::from_string(json));
+}
+
+Optional<ExtensionRegistry::GxWallpaperFile> ExtensionRegistry::gx_wallpaper_file(StringView mode, StringView slot) const
+{
+    String json;
+    FFI::web_extensions_registry_gx_wallpaper_file(m_registry, bytes_of(mode), bytes_of(slot), &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    if (json.is_empty())
+        return {};
+    // NB: The crate made the JSON.
+    auto object = MUST(JsonValue::from_string(json)).as_object();
+    return GxWallpaperFile {
+        .package = object.get_string("package"sv)->to_byte_string(),
+        .path = *object.get_string("path"sv),
+        .mime = *object.get_string("mime"sv),
+        .key = *object.get_string("key"sv),
+    };
+}
+
 ErrorOr<void, String> ExtensionRegistry::change_gx_mod_selection(StringView command_json)
 {
     String error;

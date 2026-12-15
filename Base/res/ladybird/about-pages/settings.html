@@ -4,6 +4,7 @@
         <title>Settings</title>
         <link rel="icon" type="image/svg+xml" href="resource://icons/16x16/page-settings.svg" />
         <link rel="stylesheet" type="text/css" href="resource://ladybird/ladybird.css" />
+        <script src="resource://ladybird/about-pages/mod-theme.js"></script>
         <link rel="stylesheet" type="text/css" href="resource://ladybird/about-pages/webui.css" />
         <style>
             body {
@@ -1006,6 +1007,10 @@
                             <span id="color-theme-title">
                                 Accent color
                                 <p class="description">The colors of tabs, toolbars, menus and highlights.</p>
+                                <p id="color-theme-mod-note" class="description" hidden>
+                                    The mod “<span id="color-theme-mod-name"></span>” colors Ladybird while its theme is
+                                    on in <a href="about:mods#interface">Mods</a>. Your choice here applies when it’s off.
+                                </p>
                             </span>
                             <div
                                 id="color-theme"
