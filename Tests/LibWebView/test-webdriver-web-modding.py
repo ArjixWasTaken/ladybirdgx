@@ -172,23 +172,24 @@ def run_test(webdriver_binary):
                 (function poll() { window.ladybird ? done() : setTimeout(poll, 50); })();
             """)
 
-            # NB: The drawer of web modding has a row for each site, with the site's own style first.
-            rows = run_async("""
+            # NB: The drawer of web modding has a card for each site, with the site's own style first.
+            cards = run_async("""
                 const done = arguments[0];
                 openDrawer("web_modding");
                 (function poll() {
-                    const groups = [...document.querySelectorAll("#drawer-variants .variant-group")];
-                    if (!groups.length) return setTimeout(poll, 50);
-                    done(groups.map(group => [
-                        group.querySelector("h3").textContent,
-                        [...group.querySelectorAll(".variant")].map(tile => [tile.textContent, tile.getAttribute("aria-pressed")]),
+                    const cards = [...document.querySelectorAll("#drawer-variants .site-card")];
+                    if (!cards.length) return setTimeout(poll, 50);
+                    done(cards.map(card => [
+                        card.querySelector("h3").textContent,
+                        card.querySelector(".site-current").textContent,
+                        [...card.querySelectorAll(".variant")].map(tile => [tile.textContent, tile.getAttribute("aria-pressed")]),
                     ]));
                 })();
             """)
-            assert rows == [
-                ["127.0.0.1", [["Default", "false"], ["Anime", "true"]]],
-                ["example.com", [["Default", "true"], ["Anime", "false"]]],
-            ], rows
+            assert cards == [
+                ["127.0.0.1", "Anime", [["Original", "false"], ["Anime", "true"]]],
+                ["example.com", "Original", [["Original", "true"], ["Anime", "false"]]],
+            ], cards
 
             def change(selection):
                 command("window", {"handle": mods_window})

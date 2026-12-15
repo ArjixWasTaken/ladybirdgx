@@ -1658,7 +1658,7 @@ impl ExtensionRegistry {
 
     /// The sites that the page styles of the mods restyle, for about:mods, each with the browser's own choice and that
     /// of each mod that restyles it, and the one that the user picked:
-    /// [{"site","options":[{"mod","modName","variant","builtIn"}],"active":{"mod","variant"}}].
+    /// [{"site","options":[{"mod","modName","variant","builtIn","preview"}],"active":{"mod","variant"}}].
     fn gx_mod_hub_sites(&self, catalog: &[CatalogMod]) -> Value {
         let site_styles = self.gx_mod_selection.site_styles();
         let sites: Vec<Value> = gx_mod_selection::sites_of_page_styles(catalog)
@@ -1671,11 +1671,16 @@ impl ExtensionRegistry {
                     "builtIn": true,
                 })];
                 choices.extend(options.iter().map(|(catalog_mod, variant)| {
+                    let preview = match &variant.preview {
+                        Preview::Image(path) => json!({ "kind": "image", "path": path }),
+                        _ => json!({ "kind": "none" }),
+                    };
                     json!({
                         "mod": catalog_mod.id,
                         "modName": variant.name.clone().unwrap_or_else(|| catalog_mod.name.clone()),
                         "variant": variant.id,
                         "builtIn": false,
+                        "preview": preview,
                     })
                 }));
                 let active = gx_mod_selection::site_style_pick(site, options, site_styles)

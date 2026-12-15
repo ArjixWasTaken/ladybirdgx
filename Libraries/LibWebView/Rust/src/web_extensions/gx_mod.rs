@@ -359,6 +359,21 @@ pub struct GxMod {
     pub stickers: Vec<Stickers>,
     /// The parts of the payload that the browser does not know, such as shaders or fonts, as the manifest has them.
     pub other: Map<String, Value>,
+    /// The largest of the icons of the manifest that is an image, which shows the mod where a variant has no preview
+    /// of its own, as a page style.
+    pub icon: Option<String>,
+}
+
+/// The largest icon of a manifest that is an image, by its path.
+fn largest_icon(manifest: &Map<String, Value>) -> Option<String> {
+    manifest
+        .get("icons")?
+        .as_object()?
+        .iter()
+        .filter_map(|(size, path)| Some((size.parse::<u32>().ok()?, path.as_str()?)))
+        .filter(|(_, path)| is_image_path(path))
+        .max_by_key(|(size, _)| *size)
+        .map(|(_, path)| path.trim_start_matches('/').to_owned())
 }
 
 // Reads the values of a JSON object of a mod, naming each key it finds fault with by its path from the manifest.
@@ -648,6 +663,7 @@ impl GxMod {
                 })
             })?
             .unwrap_or_default();
+        let icon = largest_icon(object);
         let payload = root
             .with_object("payload", |payload| {
                 let normalized = normalize_payload(payload.map);
@@ -715,6 +731,7 @@ impl GxMod {
                         })
                     })?,
                     other,
+                    icon: icon.clone(),
                 })
             })?
             .ok_or_else(|| ManifestError::new("mod.payload", "Required, but missing"))?;
@@ -1296,7 +1313,7 @@ impl GxMod {
                             variant(
                                 &site_variant_id(&style.id, &site),
                                 style.name.as_deref().unwrap_or(""),
-                                Preview::None,
+                                image_preview(self.icon.as_deref()),
                             )
                         })
                         .collect::<Vec<_>>()
@@ -2024,6 +2041,15 @@ pub(crate) mod tests {
             .map(|variant| variant.id)
             .collect();
         assert_eq!(ids, ["0|opera.com", "1|discord.com"]);
+        // NB: A page style shows the mod's largest icon.
+        let mut manifest = manifest.clone();
+        manifest["icons"] = json!({ "16": "icon_16.png", "512": "/icon_512.png", "1024": "icon.svg.txt" });
+        let with_icon = GxMod::from_manifest(manifest.as_object().unwrap()).unwrap().unwrap();
+        assert_eq!(
+            with_icon.variants(GxFeature::WebModding)[0].preview,
+            Preview::Image("icon_512.png".to_owned())
+        );
+        assert!(with_icon.preview_paths().contains(&"icon_512.png".to_owned()));
         assert_eq!(site_of_match_pattern("<all_urls>").as_deref(), Some(ALL_SITES));
         assert_eq!(site_of_match_pattern("*://*/*").as_deref(), Some(ALL_SITES));
         assert_eq!(

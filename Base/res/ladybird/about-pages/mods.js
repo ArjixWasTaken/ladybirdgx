@@ -22,6 +22,8 @@ const GLYPHS = {
     cursors: '<path d="m6 3 12 9-5 1 3 6-2 1-3-6-4 4z"/>',
     stickers: '<path d="M5 4h14v9l-6 7H5z"/><path d="M13 20v-7h6"/>',
     app_icon: '<rect x="5" y="5" width="14" height="14" rx="4"/>',
+    // NB: A page as its site styles it, for the site's own style in web modding.
+    original: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>',
     background_music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
     browser_sounds: '<path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>',
     keyboard_sounds: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h0M10 10h0M14 10h0M18 10h0M7 14h10"/>',
@@ -240,14 +242,7 @@ function renderDrawer() {
     drawerVariants.replaceChildren();
     // NB: Web modding is picked for each site that the mods restyle, from the site's own style and each mod's.
     if (feature.sites) {
-        for (const site of feature.sites) {
-            const options = site.options.map(option => ({
-                name: option.modName,
-                isActive: site.active?.mod === option.mod && site.active?.variant === option.variant,
-                change: { action: "setSiteStyle", site: site.site, mod: option.mod, variant: option.variant },
-            }));
-            drawerVariants.append(variantGroup(feature, site.site === "*" ? "All sites" : site.site, options));
-        }
+        renderSites(feature);
         return;
     }
 
@@ -265,6 +260,82 @@ function renderDrawer() {
             change: { action: "setFeature", feature: feature.key, enabled: true, mod: variant.mod, variant: variant.variant },
         }));
         drawerVariants.append(variantGroup(feature, variants[0].modName, options));
+    }
+}
+
+// The sites whose row shows all of its choices, until the drawer closes.
+const expandedSites = new Set();
+// How many tiles a row of a site shows while it is collapsed, the last of which may be the one that shows the rest.
+const SITE_ROW_TILES = 4;
+
+// A card for each site, with the site's own style and that of each mod that restyles it. A collapsed card shows the
+// site's own style and the picked one first, so that what applies always shows.
+function renderSites(feature) {
+    const anyRestyled = feature.sites.some(site => site.active && site.active.mod !== "ladybird");
+    if (feature.enabled && !anyRestyled) {
+        const hint = document.createElement("p");
+        hint.className = "drawer-hint";
+        hint.textContent = "Pick a style for a site to restyle it.";
+        drawerVariants.append(hint);
+    }
+    for (const site of feature.sites) {
+        const isPicked = option => site.active?.mod === option.mod && site.active?.variant === option.variant;
+        const original = site.options.find(option => option.builtIn);
+        const picked = site.options.find(option => !option.builtIn && isPicked(option));
+        const others = site.options.filter(option => option !== original && option !== picked);
+        let shown = [original, ...(picked ? [picked] : []), ...others];
+        const expanded = expandedSites.has(site.site);
+        const hidden = expanded ? 0 : Math.max(0, shown.length - SITE_ROW_TILES);
+        if (hidden) shown = shown.slice(0, SITE_ROW_TILES - 1);
+
+        const card = document.createElement("section");
+        card.className = "site-card";
+        const header = document.createElement("header");
+        const name = document.createElement("h3");
+        name.textContent = site.site === "*" ? "All sites" : site.site;
+        const current = document.createElement("span");
+        current.className = "site-current";
+        current.textContent = picked ? picked.modName : "Original";
+        header.append(name, current);
+
+        const grid = document.createElement("div");
+        grid.className = "site-grid";
+        for (const option of shown) {
+            const button = document.createElement("button");
+            button.className = option.builtIn ? "variant site-original" : "variant";
+            button.setAttribute("aria-pressed", String(isPicked(option)));
+            const box = document.createElement("div");
+            box.className = "variant-preview";
+            box.append(option.builtIn ? glyph("original") : preview(feature, option));
+            const label = document.createElement("span");
+            label.textContent = option.builtIn ? "Original" : option.modName;
+            button.append(box, label);
+            button.addEventListener("click", () =>
+                changeSelection({ action: "setSiteStyle", site: site.site, mod: option.mod, variant: option.variant })
+            );
+            grid.append(button);
+        }
+        if (hidden || expanded) {
+            const toggle = document.createElement("button");
+            toggle.className = "variant site-more";
+            toggle.setAttribute("aria-expanded", String(expanded));
+            const box = document.createElement("div");
+            box.className = "variant-preview";
+            box.textContent = expanded ? "Less" : `+${hidden}`;
+            const label = document.createElement("span");
+            label.textContent = expanded ? "" : "more";
+            toggle.append(box, label);
+            toggle.addEventListener("click", () => {
+                if (expanded) expandedSites.delete(site.site);
+                else expandedSites.add(site.site);
+                renderDrawer();
+                requestPreviews();
+            });
+            // NB: Less only shows when there are more choices than a collapsed row holds.
+            if (hidden || site.options.length > SITE_ROW_TILES) grid.append(toggle);
+        }
+        card.append(header, grid);
+        drawerVariants.append(card);
     }
 }
 
@@ -341,6 +412,7 @@ document.querySelector("#drawer-close").addEventListener("click", () => drawer.c
 drawer.addEventListener("close", () => {
     const key = openFeatureKey;
     openFeatureKey = null;
+    expandedSites.clear();
     for (const tile of document.querySelectorAll(".tile")) if (tile.dataset.feature === key) tile.focus();
 });
 

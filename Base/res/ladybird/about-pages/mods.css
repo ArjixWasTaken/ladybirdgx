@@ -585,6 +585,83 @@ body {
     opacity: 0.5;
 }
 
+/* Web modding: a card for each site, with the site's own style and each mod's. */
+.drawer-hint {
+    margin: 12px 0 0;
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.site-card {
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid var(--edge);
+    background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+
+.site-card header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+
+.site-card h3 {
+    margin: 0;
+    overflow: hidden;
+    font-size: 15px;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.site-current {
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.site-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.site-grid .variant span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.site-grid .variant .variant-preview {
+    aspect-ratio: 1;
+}
+
+/* NB: An icon shows whole, rather than cut to fill the tile as a picture of a variant is. */
+.site-grid .variant-preview img {
+    width: 60%;
+    height: 60%;
+    object-fit: contain;
+}
+
+/* NB: The site's own style is no mod's, so its tile is plain. */
+.site-original .variant-preview {
+    border-style: dashed;
+    background: transparent;
+}
+
+.site-more .variant-preview {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--muted);
+}
+
+.site-more:hover .variant-preview,
+.site-grid .variant:hover .variant-preview {
+    border-color: var(--hub-accent);
+}
+
 /* Manage Mods. */
 .mod {
     display: flex;
