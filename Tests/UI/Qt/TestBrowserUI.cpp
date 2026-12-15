@@ -172,7 +172,22 @@ TEST_CASE(gx_features_popover_has_a_switch_for_each_feature)
 
     // NB: The music's button follows its feature, and is the music's switch while a mod has music.
     EXPECT(sidebar->music_meter().isEnabled());
-    // NB: Its bars rise with the levels of the music, the loudest band of each pair, and fall back once they stop.
+    // NB: Pictures of the button, off and playing, to look at, where a directory is given.
+    if (auto directory = qgetenv("LADYBIRD_GX_SIDEBAR_SCREENSHOT_DIRECTORY"); !directory.isEmpty()) {
+        auto& meter = sidebar->music_meter();
+        meter.grab().scaled(meter.size() * 8).save(QString::fromUtf8(directory) + "/music-off.png");
+        GXModState::the().set_features(MUST(JsonValue::from_string(R"([{"key":"background_music","name":"Background music","category":"sounds","enabled":true,"available":true,"active":true}])"sv)));
+        Vector<u8> ramp;
+        for (u8 band = 0; band < 16; ++band)
+            ramp.append(255 - band * 14);
+        GXModState::the().set_music_levels(ramp);
+        (void)QTest::qWaitFor([&] { return meter.shown_levels().first() > 0.98f; });
+        meter.grab().scaled(meter.size() * 8).save(QString::fromUtf8(directory) + "/music-on.png");
+        GXModState::the().set_music_levels({});
+        GXModState::the().set_features(features);
+    }
+
+    // NB: Its bars rise with the levels of the music, and fall back once they stop.
     Vector<u8> levels;
     levels.resize(16);
     levels[0] = 255;

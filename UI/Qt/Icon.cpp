@@ -409,6 +409,8 @@ static constexpr auto SHADERS_ICON_PATH = "M2.5 2.5h10v10h-10zM2.5 7.5l5-5M2.5 1
 static constexpr auto HISTORY_ICON_PATH = "M2.1 9.5a5.6 5.6 0 1 0 .9-5M2.5 1.5v3h3M7.5 4.5v3l2 1.5"sv;
 // A gear: its hub, and eight teeth around it.
 static constexpr auto SETTINGS_ICON_PATH = "M10 7.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M7.5 1.5v2M7.5 11.5v2M1.5 7.5h2M11.5 7.5h2M3.25 3.25l1.4 1.4M10.35 10.35l1.4 1.4M3.25 11.75l1.4-1.4M10.35 4.65l1.4-1.4"sv;
+// A note of music, its head at the bottom and its flag at the top, struck through, for music that is off.
+static constexpr auto MUSIC_OFF_ICON_PATH = "M7.5 11.5a2 2 0 1 1-4 0a2 2 0 1 1 4 0M7.5 11.5v-9l4 2M2.5 3.5l10 10"sv;
 static constexpr auto EXTERNAL_LINK_ICON_PATH = "M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3M9.5 1.5h4v4M13.5 1.5l-6 6"sv;
 
 // The window controls of Windows and Linux are drawn on a 10 px box in the middle of the icon.
@@ -518,6 +520,8 @@ static StringView chrome_icon_path(ChromeIcon icon)
         return HISTORY_ICON_PATH;
     case ChromeIcon::Settings:
         return SETTINGS_ICON_PATH;
+    case ChromeIcon::MusicOff:
+        return MUSIC_OFF_ICON_PATH;
     case ChromeIcon::ZoomOut:
         return ZOOM_OUT_ICON_PATH;
     case ChromeIcon::Sidebar:

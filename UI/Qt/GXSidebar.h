@@ -34,7 +34,7 @@ public:
     // The height of each bar as drawn, from 0 to 1.
     Vector<float> const& shown_levels() const { return m_shown_levels; }
 
-    static constexpr size_t bar_count = 8;
+    static constexpr size_t bar_count = 16;
 
 private:
     virtual void paintEvent(QPaintEvent*) override;

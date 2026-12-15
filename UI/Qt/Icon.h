@@ -72,6 +72,7 @@ enum class ChromeIcon {
     Shaders,
     History,
     Settings,
+    MusicOff,
     ZoomOut,
     Sidebar,
     SidebarRight,

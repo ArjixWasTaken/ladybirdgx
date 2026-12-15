@@ -85,7 +85,7 @@ void MusicMeterButton::update_state()
     update();
 }
 
-// NB: The Hub measures 16 bands, from low to high, which the button shows as pairs.
+// NB: The Hub measures 16 bands, from low to high, which the button shows as they are, or spread over its bars.
 void MusicMeterButton::levels_changed()
 {
     auto const& levels = GXModState::the().music_levels();
@@ -120,25 +120,37 @@ void MusicMeterButton::step()
     update();
 }
 
+// The size of the waveform, which stands in the middle of the button as a solid block, as GX's does.
+static constexpr int WAVEFORM_WIDTH = 16;
+static constexpr int WAVEFORM_HEIGHT = 10;
+static constexpr int MUSIC_OFF_ICON_SIZE = 16;
+
 void MusicMeterButton::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing);
     auto feature = GXModState::the().feature(MUSIC_FEATURE);
     auto playing = isEnabled() && feature.has_value() && feature->enabled;
-    auto color = playing ? Theme::accent() : Theme::chrome(*this).disabled;
+    auto color = isEnabled() ? Theme::accent() : Theme::chrome(*this).disabled;
     if (underMouse() && isEnabled())
         color = color.lighter(120);
 
-    // NB: The bars rise from a line at the bottom, which stays as the music is quiet or off.
-    auto const bar_width = 2.0;
-    auto const gap = (width() - 4.0 - bar_count * bar_width) / (bar_count - 1);
-    auto const floor = height() - 3.0;
-    auto const tallest = height() - 6.0;
+    // NB: Music that is off, or that no mod has, shows as a note struck through.
+    if (!playing) {
+        auto icon = create_chrome_icon(ChromeIcon::MusicOff, color);
+        QRect icon_rect(0, 0, MUSIC_OFF_ICON_SIZE, MUSIC_OFF_ICON_SIZE);
+        icon_rect.moveCenter(rect().center());
+        icon.paint(&painter, icon_rect);
+        return;
+    }
+
+    // NB: The bars stand side by side with no gap, each a pixel wide, rising from a line that stays as the music is
+    //     quiet.
+    QRect waveform(0, 0, WAVEFORM_WIDTH, WAVEFORM_HEIGHT);
+    waveform.moveCenter(rect().center());
+    auto const bar_width = static_cast<qreal>(WAVEFORM_WIDTH) / bar_count;
     for (size_t bar = 0; bar < bar_count; ++bar) {
-        auto level = playing ? m_shown_levels[bar] : 0.0f;
-        auto bar_height = max(2.0, static_cast<double>(level) * tallest);
-        QRectF rect(2.0 + bar * (bar_width + gap), floor - bar_height, bar_width, bar_height);
+        auto bar_height = max(1.0, static_cast<qreal>(m_shown_levels[bar]) * WAVEFORM_HEIGHT);
+        QRectF rect(waveform.left() + (bar * bar_width), waveform.bottom() + 1 - bar_height, bar_width, bar_height);
         painter.fillRect(rect, color);
     }
 }
