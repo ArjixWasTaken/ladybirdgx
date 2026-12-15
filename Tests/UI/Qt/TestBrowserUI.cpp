@@ -284,9 +284,13 @@ TEST_CASE(new_tabs_of_a_window_show_one_new_tab_page)
     EXPECT(window.definitely_close_tab(window.tab_count() - 1));
 
     // A tab that leaves the new tab page shows its own page, and one that goes back to it shows the shared page again.
+    // The page that the user opens it from keeps the focus, as the tab's own page takes its place.
     auto page = URL::Parser::basic_parse("data:text/html,<title>Away</title>"sv).release_value();
+    shared_view->setFocus(Qt::MouseFocusReason);
+    EXPECT_EQ(window.focusWidget(), shared_view);
     window.shared_new_tab().open(page, false);
     EXPECT(QTest::qWaitFor([&] { return shows_own_page(window, second) && second.view().url() == page; }));
+    EXPECT_EQ(window.focusWidget(), &second.view());
     EXPECT(SharedNewTab::is_shared_page_for(shared_view->url()));
 
     EXPECT(QTest::qWaitFor([&] { return second.view().can_navigate_back(); }));

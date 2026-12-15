@@ -119,8 +119,13 @@ void SharedNewTab::show_in(Tab& tab)
         auto* layout = static_cast<QBoxLayout*>(tab.layout());
         view.setParent(&tab);
         layout->insertWidget(layout->indexOf(&own_view) + 1, &view);
-        own_view.hide();
         view.show();
+        // NB: The page that takes the other's place takes its focus too. Qt would otherwise move the focus of a page
+        //     that it hides on to the next widget that takes it, which is the address field, as the user goes back to
+        //     the new tab page.
+        if (m_window.focusWidget() == &own_view)
+            view.setFocus(Qt::OtherFocusReason);
+        own_view.hide();
         view.set_suggestions_over_page(tab.suggestions_are_over_page());
         m_shown_in = &tab;
     }
@@ -139,6 +144,16 @@ void SharedNewTab::withdraw(bool restore_own_view)
     auto* tab = m_shown_in.data();
     m_shown_in = nullptr;
 
+    // NB: The tab's own page is shown before the shared one goes, and takes its focus, as when the user opens a site
+    //     from the new tab page (see show_in()).
+    // NB: A window that isn't active keeps the widget it would focus as it becomes active.
+    auto had_focus = m_view && m_window.focusWidget() == m_view;
+    if (restore_own_view && tab->is_loaded()) {
+        tab->view().show();
+        if (had_focus)
+            tab->view().setFocus(Qt::OtherFocusReason);
+    }
+
     if (m_view) {
         if (auto* layout = tab->layout())
             layout->removeWidget(m_view);
@@ -147,8 +162,6 @@ void SharedNewTab::withdraw(bool restore_own_view)
         m_view->hide();
         m_view->set_suggestions_over_page(false);
     }
-    if (restore_own_view && tab->is_loaded())
-        tab->view().show();
 }
 
 void SharedNewTab::open(URL::URL const& url, bool in_new_tab)
