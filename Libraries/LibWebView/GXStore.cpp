@@ -26,6 +26,7 @@
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/ExtensionRegistry.h>
 #include <LibWebView/GXStore.h>
+#include <LibWebView/GXStoreFetch.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
 #include <RustFFI.h>
@@ -89,121 +90,6 @@ static JsonObject extension_info(InstalledExtension const& extension)
     info.set("mayDisable"sv, true);
     return info;
 }
-
-// Gets a URL whose response is at most the size, and gives its body, or an error.
-class GXStoreFetch final
-    : public RefCounted<GXStoreFetch>
-    , public Weakable<GXStoreFetch> {
-public:
-    using OnDone = Function<void(ErrorOr<ByteBuffer, String>)>;
-
-    static NonnullRefPtr<GXStoreFetch> start(URL::URL const& url, size_t maximum_size, AK::Duration timeout, OnDone on_done)
-    {
-        auto fetch = adopt_ref(*new GXStoreFetch(maximum_size, move(on_done)));
-        fetch->begin(url, timeout);
-        return fetch;
-    }
-
-    void cancel()
-    {
-        m_on_done = nullptr;
-        if (auto request = move(m_request))
-            request->stop();
-        if (m_timeout)
-            m_timeout->stop();
-    }
-
-private:
-    GXStoreFetch(size_t maximum_size, OnDone on_done)
-        : m_maximum_size(maximum_size)
-        , m_on_done(move(on_done))
-    {
-    }
-
-    void begin(URL::URL const& url, AK::Duration timeout)
-    {
-        auto client = Application::request_server_client(IsPrivate::No);
-        if (client.is_error()) {
-            finish("The network is not available"_string);
-            return;
-        }
-        auto headers = HTTP::HeaderList::create();
-        headers->set({ "User-Agent"sv, Web::default_user_agent });
-        // NB: The store learns nothing of the user from the browser's requests for mods.
-        m_request = client.value()->start_request("GET"sv, url, {}, *headers, {}, HTTP::CacheMode::NoStore, HTTP::Cookie::IncludeCredentials::No);
-        if (!m_request) {
-            finish("The download could not start"_string);
-            return;
-        }
-
-        m_timeout = Core::Timer::create_single_shot(timeout, [weak_this = make_weak_ptr()] {
-            if (weak_this && weak_this->m_request)
-                weak_this->stop("The download timed out"_string);
-        });
-        m_timeout->start();
-
-        m_request->set_unbuffered_request_callbacks(
-            [weak_this = make_weak_ptr()](NonnullRefPtr<HTTP::HeaderList>, Optional<u32> response_code, Optional<String> const&, Requests::CacheState) {
-                if (!weak_this || !weak_this->m_request)
-                    return;
-                if (!response_code.has_value() || *response_code < 200 || *response_code >= 300)
-                    weak_this->stop(MUST(String::formatted("The store answered with HTTP status {}", response_code.value_or(0))));
-            },
-            [weak_this = make_weak_ptr()](Requests::ResponseData data) {
-                if (weak_this)
-                    weak_this->receive(data.bytes());
-            },
-            [weak_this = make_weak_ptr()](Core::ImmutableBytes data) {
-                if (weak_this)
-                    weak_this->receive(data.bytes());
-            },
-            [weak_this = make_weak_ptr()](u64, Requests::RequestTimingInfo const&, Optional<Requests::NetworkError> network_error) {
-                if (!weak_this || !weak_this->m_request)
-                    return;
-                // NB: A request cannot be destroyed from inside its own callback.
-                Core::deferred_invoke([request = move(weak_this->m_request)] { });
-                if (network_error.has_value()) {
-                    weak_this->finish(MUST(String::formatted("The download failed: {}", Requests::network_error_to_string(*network_error))));
-                    return;
-                }
-                weak_this->finish(move(weak_this->m_payload));
-            });
-    }
-
-    void receive(ReadonlyBytes data)
-    {
-        if (!m_request)
-            return;
-        if (data.size() > m_maximum_size - m_payload.size()) {
-            stop("The download is too large"_string);
-            return;
-        }
-        if (m_payload.try_append(data).is_error())
-            stop("The download is too large"_string);
-    }
-
-    void stop(String error)
-    {
-        if (auto request = move(m_request))
-            request->stop();
-        finish(move(error));
-    }
-
-    void finish(ErrorOr<ByteBuffer, String> result)
-    {
-        if (m_timeout)
-            m_timeout->stop();
-        // NB: The callback may start another fetch, or drop this one, so it runs once this one is done.
-        if (auto on_done = move(m_on_done))
-            Core::deferred_invoke([on_done = move(on_done), result = move(result), protect = NonnullRefPtr { *this }]() mutable { on_done(move(result)); });
-    }
-
-    size_t m_maximum_size { 0 };
-    OnDone m_on_done;
-    RefPtr<Requests::Request> m_request;
-    RefPtr<Core::Timer> m_timeout;
-    ByteBuffer m_payload;
-};
 
 // The install that a store page asked for, of which there is at most one at a time, so that a page cannot ask the user
 // one question after another.

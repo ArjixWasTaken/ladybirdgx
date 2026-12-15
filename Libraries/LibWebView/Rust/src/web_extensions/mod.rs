@@ -20,6 +20,7 @@ pub mod ffi;
 #[cfg(test)]
 mod ffi_test_stubs;
 pub mod gx_mod;
+pub mod gx_mod_selection;
 pub mod installed;
 pub mod management;
 pub mod manifest;

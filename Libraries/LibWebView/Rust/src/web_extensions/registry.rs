@@ -12,12 +12,13 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use liburl_rust::url::{ExtensionFlavor, is_double_dot_path_segment, is_single_dot_path_segment};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::browser_settings;
 use super::extension_files::{ExtensionFiles, FileReader, OpenError, ResolvedFile};
 use super::extension_uuids::{ExtensionUuids, UuidError, generate_uuid, is_valid_uuid};
-use super::gx_mod::{self, GxMod};
+use super::gx_mod::{self, GxCategory, GxFeature, GxMod, Preview};
+use super::gx_mod_selection::{self, CatalogMod, GxModSelection, VariantRef};
 use super::installed::{self, InstallPrompt, InstalledExtension, InstalledExtensions};
 use super::manifest::{self, Background, ContentScriptEntry, Manifest, ManifestError};
 use super::messages::{LocalizedMessages, MessageCatalog, locale_fallback_chain};
@@ -831,6 +832,8 @@ pub struct ExtensionRegistry {
     ownership: ProfileOwnership,
     /// Which extensions the user took off the toolbar, which are listed next to the file of UUIDs.
     toolbar_pins: ToolbarPins,
+    /// Which variant of each feature of GX mods the user picked, which is kept next to the file of UUIDs.
+    gx_mod_selection: GxModSelection,
     /// What each installed extension was granted, by ID, with the package that it was read from, so that its package
     /// is not read again each time that it is shown. An entry goes as this registry installs or removes its ID.
     installed_grants: RefCell<HashMap<String, InstalledGrants>>,
@@ -848,6 +851,7 @@ struct InstalledGrants {
     grants: Grants,
     // What the package holds, if it is a GX mod. See GxMod::contents().
     gx_mod_contents: Option<Vec<String>>,
+    gx_mod: Option<GxMod>,
 }
 
 #[derive(Debug)]
@@ -860,7 +864,12 @@ struct PendingInstall {
     state: InstallState,
     /// Whether the copy loaded from a folder that the install replaces was unloaded for it already.
     unloaded_folder_copy: bool,
+    /// The first variant of each feature that the package provides, if it is a GX mod, which a new install picks.
+    gx_mod_picks: GxModPicks,
 }
+
+/// The first variant of each feature that a GX mod provides, by the variant's ID.
+type GxModPicks = Vec<(GxFeature, String)>;
 
 /// What an install changes: the installed version of the extension, the binding of its ID, and whether a copy of it
 /// loaded from a folder runs.
@@ -997,6 +1006,11 @@ impl ExtensionRegistry {
                     .map(|parent| parent.join("toolbar.json"))
                     .as_deref(),
             ),
+            gx_mod_selection: GxModSelection::load(
+                extensions_directory
+                    .map(|parent| parent.join("gx_mods.json"))
+                    .as_deref(),
+            ),
             installed_grants: RefCell::new(HashMap::new()),
             install_generations: HashMap::new(),
             forgotten_origins: Vec::new(),
@@ -1115,6 +1129,7 @@ impl ExtensionRegistry {
         // NB: The extension that loads with the ID next starts in the toolbar, as any new one does. That is changed first,
         //     so that a failure leaves the ID to be forgotten again.
         self.toolbar_pins.set_pinned(id, true)?;
+        self.gx_mod_selection.forget_mod(id)?;
         forget_with(
             &mut self.uuids,
             self.storage_root.as_ref(),
@@ -1340,7 +1355,7 @@ impl ExtensionRegistry {
         installed::judge_package(package)?;
         let staged_package = self.installed.stage_package(package)?;
         match self.check_staged_package(&staged_package, expected) {
-            Ok((prompt, uuid)) => {
+            Ok((prompt, uuid, gx_mod_picks)) => {
                 let request = self.next_install_request;
                 self.next_install_request += 1;
                 let state = self.install_state(&prompt.id);
@@ -1352,6 +1367,7 @@ impl ExtensionRegistry {
                         uuid,
                         state,
                         unloaded_folder_copy: false,
+                        gx_mod_picks,
                     },
                 );
                 Ok((request, prompt))
@@ -1371,7 +1387,7 @@ impl ExtensionRegistry {
         &self,
         staged_package: &Path,
         expected: Option<&ExpectedPackage>,
-    ) -> Result<(InstallPrompt, String), InstallError> {
+    ) -> Result<(InstallPrompt, String, GxModPicks), InstallError> {
         let given_id = new_undeclared_id();
         let load_staged = |uuid: Option<(&str, &str)>| -> Result<Extension, InstallError> {
             let mut uuids_in_memory = ExtensionUuids::load(None)?;
@@ -1440,7 +1456,17 @@ impl ExtensionRegistry {
         .map_err(InstallError::TooMuchToShow)?;
         prompt.replaces_folder_copy = replaces_folder_copy;
         prompt.gx_mod_contents = extension.gx_mod.as_ref().map(GxMod::contents);
-        Ok((prompt, uuid))
+        let gx_mod_picks = extension
+            .gx_mod
+            .as_ref()
+            .map(|gx_mod| {
+                GxFeature::ALL
+                    .into_iter()
+                    .filter_map(|feature| Some((feature, gx_mod.variants(feature).into_iter().next()?.id)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok((prompt, uuid, gx_mod_picks))
     }
 
     fn install_state(&self, id: &str) -> InstallState {
@@ -1496,6 +1522,7 @@ impl ExtensionRegistry {
         )
         .map_err(|error| error.to_string())?;
         let gx_mod_contents = extension.gx_mod.as_ref().map(GxMod::contents);
+        let gx_mod = extension.gx_mod;
         let mut manifest = extension.manifest;
         manifest.keep_approved_hosts(installed.approved_hosts.as_deref());
         let info = InstalledGrants {
@@ -1504,6 +1531,7 @@ impl ExtensionRegistry {
             update_time: installed.update_time,
             grants: Grants::of_manifest(&manifest),
             gx_mod_contents,
+            gx_mod,
         };
         let result = read(&info);
         self.installed_grants.borrow_mut().insert(installed.id.clone(), info);
@@ -1518,6 +1546,167 @@ impl ExtensionRegistry {
             .find(id)
             .ok_or_else(|| format!("No extension with the ID {id} is installed"))?;
         self.with_installed_package_info(installed, |info| info.gx_mod_contents.clone().unwrap_or_default())
+    }
+
+    /// The installed GX mods that are enabled, with the variants of each feature that they provide, in the order of the
+    /// list of installed extensions. A mod whose package cannot be read is left out.
+    pub fn gx_mod_catalog(&self) -> Vec<CatalogMod> {
+        self.installed
+            .entries()
+            .iter()
+            .filter(|entry| entry.kind == installed::PackageKind::GxMod && entry.enabled && !entry.removed)
+            .filter_map(|entry| {
+                let variants = self
+                    .with_installed_package_info(entry, |info| {
+                        let gx_mod = info.gx_mod.as_ref()?;
+                        Some(
+                            GxFeature::ALL
+                                .into_iter()
+                                .map(|feature| (feature, gx_mod.variants(feature)))
+                                .filter(|(_, variants)| !variants.is_empty())
+                                .collect(),
+                        )
+                    })
+                    .ok()??;
+                Some(CatalogMod {
+                    id: entry.id.clone(),
+                    name: entry.name.clone(),
+                    variants,
+                })
+            })
+            .collect()
+    }
+
+    /// What about:mods shows: each feature by category, whether it is on, which variant is active, and the variants
+    /// that the enabled mods provide, with the share of the features of each category that are active, and the presets.
+    pub fn gx_mod_hub(&self) -> Value {
+        let catalog = self.gx_mod_catalog();
+        let choices = self.gx_mod_selection.choices();
+        let (overall, percentages) = gx_mod_selection::percentages(choices, &catalog);
+        let preview_json = |preview: &Preview| match preview {
+            Preview::None => json!({ "kind": "none" }),
+            Preview::Image(path) => json!({ "kind": "image", "path": path }),
+            Preview::Colors { dark, light } => json!({ "kind": "colors", "dark": dark, "light": light }),
+        };
+        let categories: Vec<Value> = GxCategory::ALL
+            .into_iter()
+            .map(|category| {
+                let features: Vec<Value> = GxFeature::ALL
+                    .into_iter()
+                    .filter(|feature| feature.category() == category)
+                    .map(|feature| {
+                        let choice = choices.get(&feature);
+                        let active = gx_mod_selection::resolve(choice, feature, &catalog);
+                        let variants: Vec<Value> = catalog
+                            .iter()
+                            .flat_map(|catalog_mod| {
+                                catalog_mod.variants.get(&feature).into_iter().flatten().map(|variant| {
+                                    json!({
+                                        "mod": catalog_mod.id,
+                                        "modName": catalog_mod.name,
+                                        "variant": variant.id,
+                                        "name": variant.name.clone().unwrap_or_else(|| catalog_mod.name.clone()),
+                                        "preview": preview_json(&variant.preview),
+                                    })
+                                })
+                            })
+                            .collect();
+                        json!({
+                            "key": feature.key(),
+                            "name": feature.display_name(),
+                            "enabled": choice.is_some_and(|choice| choice.enabled),
+                            "available": !variants.is_empty(),
+                            "active": active.map(|active| json!({ "mod": active.mod_id, "variant": active.variant_id })),
+                            "variants": variants,
+                        })
+                    })
+                    .collect();
+                json!({
+                    "key": category.key(),
+                    "name": category.display_name(),
+                    "percent": percentages[&category],
+                    "features": features,
+                })
+            })
+            .collect();
+        let mut presets =
+            vec![json!({ "id": gx_mod_selection::DEFAULT_PRESET_ID, "name": "Default", "builtIn": true })];
+        presets.extend(
+            self.gx_mod_selection
+                .presets()
+                .iter()
+                .map(|preset| json!({ "id": preset.id, "name": preset.name, "builtIn": false })),
+        );
+        json!({ "overall": overall, "categories": categories, "presets": presets })
+    }
+
+    /// Changes the picks as about:mods asks, with a command of one of these forms:
+    /// {"action":"setFeature","feature":"wallpaper","enabled":true,"mod":"<ID>","variant":"<ID>"} (mod and variant
+    /// optional), {"action":"savePreset","name":"…"}, {"action":"applyPreset","id":"…"} or
+    /// {"action":"removePreset","id":"…"}.
+    pub fn change_gx_mod_selection(&mut self, command: &Value) -> Result<(), String> {
+        let text = |key: &str| command.get(key).and_then(Value::as_str);
+        match text("action") {
+            Some("setFeature") => {
+                let feature = text("feature").and_then(GxFeature::from_key).ok_or("Unknown feature")?;
+                let enabled = command
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .ok_or("enabled must be a boolean")?;
+                let source = match (text("mod"), text("variant")) {
+                    (Some(mod_id), Some(variant_id)) => {
+                        // NB: Only a variant that an enabled mod provides can be picked.
+                        let catalog = self.gx_mod_catalog();
+                        let provides = catalog.iter().any(|catalog_mod| {
+                            catalog_mod.id == mod_id
+                                && catalog_mod
+                                    .variants
+                                    .get(&feature)
+                                    .is_some_and(|variants| variants.iter().any(|variant| variant.id == variant_id))
+                        });
+                        if !provides {
+                            return Err("No enabled mod provides that variant".to_owned());
+                        }
+                        Some(VariantRef {
+                            mod_id: mod_id.to_owned(),
+                            variant_id: variant_id.to_owned(),
+                        })
+                    }
+                    _ => None,
+                };
+                self.gx_mod_selection.set_feature(feature, enabled, source)
+            }
+            Some("savePreset") => self
+                .gx_mod_selection
+                .save_preset(text("name").unwrap_or_default())
+                .map(|_| ()),
+            Some("applyPreset") => self.gx_mod_selection.apply_preset(text("id").ok_or("No preset")?),
+            Some("removePreset") => self.gx_mod_selection.remove_preset(text("id").ok_or("No preset")?),
+            _ => Err("Unknown change".to_owned()),
+        }
+    }
+
+    /// The packages to read the preview images from, for each pair of a mod's ID and the path of an image: the path of
+    /// the installed package, if the mod is enabled and one of its previews shows the image, which is all that
+    /// about:mods may read of it.
+    pub fn gx_mod_preview_files(&self, items: &[(String, String)]) -> Vec<Option<PathBuf>> {
+        items
+            .iter()
+            .map(|(mod_id, path)| {
+                let entry = self.installed.find(mod_id)?;
+                if entry.kind != installed::PackageKind::GxMod || !entry.enabled || entry.removed {
+                    return None;
+                }
+                let shows = self
+                    .with_installed_package_info(entry, |info| {
+                        info.gx_mod
+                            .as_ref()
+                            .is_some_and(|gx_mod| gx_mod.preview_paths().iter().any(|preview| preview == path))
+                    })
+                    .ok()?;
+                shows.then(|| self.installed.package_path(entry)).flatten()
+            })
+            .collect()
     }
 
     /// What the installed extension with the ID may do, in plain words, as its package in the profile tells.
@@ -1620,6 +1809,14 @@ impl ExtensionRegistry {
             }
         };
         let id = pending.prompt.id;
+        // NB: A new mod is picked for each feature that it provides, as GX applies a mod that is installed. That the
+        //     picks cannot be kept does not undo the install.
+        if pending.state.installed_version.is_none()
+            && let Err(error) = self.gx_mod_selection.pick_new_mod(&id, &pending.gx_mod_picks)
+        {
+            self.installed_warnings
+                .push(format!("The mod {id} was installed, but not picked: {error}"));
+        }
         // NB: The UUID that the prompt was made with is the one the extension loads with. If it cannot be kept now,
         //     the extension gets one as it loads, as any other does.
         if let (Ok(uuids), Ok(path)) = (self.uuids.as_mut(), canonical_path_of_file(&path)) {
@@ -1682,6 +1879,7 @@ impl ExtensionRegistry {
         let uuids = &mut self.uuids;
         let storage_root = self.storage_root.as_ref();
         let toolbar_pins = &mut self.toolbar_pins;
+        let gx_mod_selection = &mut self.gx_mod_selection;
         let forgotten_origins = &mut self.forgotten_origins;
         let is_loaded = self.loaded_versions.contains_key(id);
         // NB: A path that cannot be told fails the removal, which is tried again at the next start, rather than keep
@@ -1692,6 +1890,7 @@ impl ExtensionRegistry {
                 return Ok(());
             }
             toolbar_pins.set_pinned(id, true).ok();
+            gx_mod_selection.forget_mod(id).ok();
             match package {
                 Some(package) => forget_with(
                     uuids,
@@ -2471,6 +2670,82 @@ mod tests {
         assert_eq!(prompt.installed_version.as_deref(), Some("1.8"));
         assert_eq!(prompt.text().title, "Update mod \u{201c}Anime\u{201d}?");
         assert_eq!(registry.installed().len(), 1);
+    }
+
+    #[test]
+    fn a_new_gx_mod_is_picked_and_the_hub_follows_its_state() {
+        let profile = TemporaryDirectory::new("profile");
+        let mut registry = profile_registry(&profile);
+        let (request, _) = registry
+            .begin_install_package(&gx_mod_package("1.8", &[]), None)
+            .unwrap();
+        let (id, _) = registry.answer_install(request, true, 10).unwrap().unwrap();
+
+        let feature = |hub: &Value, key: &str| {
+            hub["categories"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|category| category["features"].as_array().unwrap().clone())
+                .find(|feature| feature["key"] == key)
+                .unwrap()
+        };
+        // NB: The mod provides 8 of the 13 features, which are all picked.
+        let hub = registry.gx_mod_hub();
+        assert_eq!(hub["overall"], 62);
+        let wallpaper = feature(&hub, "wallpaper");
+        assert_eq!(wallpaper["enabled"], true);
+        assert_eq!(wallpaper["active"]["mod"], id.as_str());
+        assert_eq!(
+            wallpaper["variants"][0]["preview"]["path"],
+            "wallpaper/first_frame_dark.jpg"
+        );
+        assert_eq!(feature(&hub, "fonts")["available"], false);
+        assert_eq!(hub["presets"][0]["id"], "default");
+
+        // NB: A disabled mod provides nothing, but its picks come back with it.
+        registry.set_installed_enabled(&id, false).unwrap();
+        assert_eq!(registry.gx_mod_hub()["overall"], 0);
+        registry.set_installed_enabled(&id, true).unwrap();
+        assert_eq!(registry.gx_mod_hub()["overall"], 62);
+
+        registry
+            .change_gx_mod_selection(
+                &serde_json::json!({ "action": "setFeature", "feature": "wallpaper", "enabled": false }),
+            )
+            .unwrap();
+        assert_eq!(feature(&registry.gx_mod_hub(), "wallpaper")["active"], Value::Null);
+        assert!(
+            registry
+                .change_gx_mod_selection(&serde_json::json!({
+                    "action": "setFeature", "feature": "wallpaper", "enabled": true, "mod": id, "variant": "nope"
+                }))
+                .is_err()
+        );
+        registry
+            .change_gx_mod_selection(&serde_json::json!({ "action": "savePreset", "name": "Mine" }))
+            .unwrap();
+        assert_eq!(registry.gx_mod_hub()["presets"][1]["name"], "Mine");
+
+        let files = registry.gx_mod_preview_files(&[
+            (id.clone(), "wallpaper/first_frame_dark.jpg".to_owned()),
+            (id.clone(), "manifest.json".to_owned()),
+            ("other@crx".to_owned(), "wallpaper/first_frame_dark.jpg".to_owned()),
+        ]);
+        assert!(files[0].is_some());
+        assert_eq!(files[1..], [None, None]);
+        let read = super::super::extension_files::read_files(
+            files[0].as_ref().unwrap(),
+            &["wallpaper/first_frame_dark.jpg".to_owned(), "nope.png".to_owned()],
+            1024,
+        );
+        assert_eq!(read, [Some(b"data".to_vec()), None]);
+
+        // NB: The picks of a removed mod are forgotten, but presets keep theirs.
+        registry.remove_installed(&id).unwrap();
+        let selection = GxModSelection::load(Some(&profile.path.join("Extensions/gx_mods.json")));
+        assert!(selection.choices().is_empty());
+        assert_eq!(selection.presets().len(), 1);
     }
 
     #[test]

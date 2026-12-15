@@ -6,8 +6,11 @@
 
 #pragma once
 
+#include <AK/Array.h>
+#include <AK/ByteBuffer.h>
 #include <AK/ByteString.h>
 #include <AK/Error.h>
+#include <AK/JsonValue.h>
 #include <AK/NonnullRefPtr.h>
 #include <AK/Optional.h>
 #include <AK/RefPtr.h>
@@ -172,6 +175,20 @@ public:
     ErrorOr<Vector<ExtensionPermissionGroup>, String> installed_permissions(StringView id) const;
     // What the installed GX mod with the ID holds, one line for each part, as its package tells.
     ErrorOr<Vector<String>, String> installed_gx_mod_contents(StringView id) const;
+
+    // What about:mods shows of the features of GX mods, and the picks of the user. See gx_mod.rs and
+    // gx_mod_selection.rs.
+    JsonValue gx_mod_hub() const;
+    // Changes the picks of the user, by a JSON command that about:mods sends. See registry.rs.
+    ErrorOr<void, String> change_gx_mod_selection(StringView command_json);
+    // The packages to read the preview images of mods from, for pairs of a mod's ID and an image's path, or none for
+    // each that about:mods may not read.
+    Vector<Optional<ByteString>> gx_mod_preview_files(Vector<Array<String, 2>> const& items) const;
+
+    // Reads the files of the package at the path, each if it is no longer than the length. Safe on any thread.
+    static Vector<Optional<ByteBuffer>> read_package_files(StringView package_path, Vector<String> const& paths, u64 max_length);
+    // The mods that a listing of the GX store suggests, at most so many, without those whose CRX IDs are given.
+    static ErrorOr<JsonValue, String> parse_gx_store_listing(ReadonlyBytes listing, Vector<String> const& installed_crx_ids, size_t max);
     ErrorOr<InstalledExtensionChange, String> set_installed_enabled(StringView id, bool enabled);
     ErrorOr<InstalledExtensionChange, String> remove_installed(StringView id);
 

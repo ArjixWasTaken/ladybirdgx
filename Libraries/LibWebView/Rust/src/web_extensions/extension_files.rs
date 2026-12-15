@@ -78,6 +78,21 @@ pub struct ResolvedFile {
     pub relative_path: String,
 }
 
+/// Reads the files of the package or directory at the path, by their paths relative to its root, each if it is no longer
+/// than the length. It touches nothing but the package, so it may run on any thread.
+pub fn read_files(root: &Path, paths: &[String], max_length: u64) -> Vec<Option<Vec<u8>>> {
+    let Ok(files) = ExtensionFiles::open(root) else {
+        return vec![None; paths.len()];
+    };
+    paths
+        .iter()
+        .map(|path| {
+            let resolved = files.resolve(&format!("/{}", path.trim_start_matches('/'))).ok()?;
+            resolved.reader.read_at_most(max_length).ok()
+        })
+        .collect()
+}
+
 impl ExtensionFiles {
     /// Opens the files of the extension at the canonical path, which is a directory or a packed extension.
     pub fn open(root: &Path) -> Result<Self, OpenError> {

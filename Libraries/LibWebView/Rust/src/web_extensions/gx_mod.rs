@@ -820,6 +820,429 @@ impl GxMod {
     }
 }
 
+/// A group of the features of mods, as the browser shows them.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum GxCategory {
+    Effects,
+    Interface,
+    Sounds,
+}
+
+impl GxCategory {
+    pub const ALL: [Self; 3] = [Self::Effects, Self::Interface, Self::Sounds];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Effects => "effects",
+            Self::Interface => "interface",
+            Self::Sounds => "sounds",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Effects => "Effects",
+            Self::Interface => "Interface",
+            Self::Sounds => "Sounds",
+        }
+    }
+}
+
+/// A feature that mods provide, of which the user picks one variant, from any installed mod, or none. The keys are
+/// stable, as the profile keeps the user's choices by them.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum GxFeature {
+    Shaders,
+    WebModding,
+    Wallpaper,
+    Theme,
+    Fonts,
+    Icons,
+    SplashScreen,
+    Cursors,
+    Stickers,
+    AppIcon,
+    BackgroundMusic,
+    BrowserSounds,
+    KeyboardSounds,
+}
+
+/// A variant of a feature that a mod provides.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VariantInfo {
+    pub id: String,
+    /// The name of the variant, or none if the mod gives it none.
+    pub name: Option<String>,
+    pub preview: Preview,
+}
+
+/// What shows a variant before it is picked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Preview {
+    /// Nothing but the kind of the feature.
+    None,
+    /// An image in the mod's package, by its path.
+    Image(String),
+    /// Colors, as CSS colors, for the dark and the light theme.
+    Colors { dark: Vec<String>, light: Vec<String> },
+}
+
+// Whether the path names an image that a page can show.
+fn is_image_path(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
+}
+
+fn image_preview(path: Option<&str>) -> Preview {
+    match path {
+        Some(path) if is_image_path(path) => Preview::Image(path.to_owned()),
+        _ => Preview::None,
+    }
+}
+
+fn css_color(hsl: &Hsl) -> String {
+    format!("hsl({} {}% {}%)", hsl.hue, hsl.saturation, hsl.lightness)
+}
+
+impl GxFeature {
+    pub const ALL: [Self; 13] = [
+        Self::Shaders,
+        Self::WebModding,
+        Self::Wallpaper,
+        Self::Theme,
+        Self::Fonts,
+        Self::Icons,
+        Self::SplashScreen,
+        Self::Cursors,
+        Self::Stickers,
+        Self::AppIcon,
+        Self::BackgroundMusic,
+        Self::BrowserSounds,
+        Self::KeyboardSounds,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Shaders => "shaders",
+            Self::WebModding => "web_modding",
+            Self::Wallpaper => "wallpaper",
+            Self::Theme => "theme",
+            Self::Fonts => "fonts",
+            Self::Icons => "icons",
+            Self::SplashScreen => "splash_screen",
+            Self::Cursors => "cursors",
+            Self::Stickers => "stickers",
+            Self::AppIcon => "app_icon",
+            Self::BackgroundMusic => "background_music",
+            Self::BrowserSounds => "browser_sounds",
+            Self::KeyboardSounds => "keyboard_sounds",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|feature| feature.key() == key)
+    }
+
+    pub fn category(self) -> GxCategory {
+        match self {
+            Self::Shaders | Self::WebModding => GxCategory::Effects,
+            Self::BackgroundMusic | Self::BrowserSounds | Self::KeyboardSounds => GxCategory::Sounds,
+            _ => GxCategory::Interface,
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Shaders => "Shaders",
+            Self::WebModding => "Web modding",
+            Self::Wallpaper => "Wallpaper",
+            Self::Theme => "Theme",
+            Self::Fonts => "Fonts",
+            Self::Icons => "Icons",
+            Self::SplashScreen => "Splash screen",
+            Self::Cursors => "Cursors",
+            Self::Stickers => "Stickers",
+            Self::AppIcon => "App icon",
+            Self::BackgroundMusic => "Background music",
+            Self::BrowserSounds => "Browser sounds",
+            Self::KeyboardSounds => "Keyboard sounds",
+        }
+    }
+
+    // The keys of the payload that hold the feature, for the features that GxMod keeps in GxMod::other.
+    // NB: The names of some of these are not known for certain, so each that GX mods are seen to use is listed.
+    fn other_keys(self) -> &'static [&'static str] {
+        match self {
+            Self::Shaders => &["shaders"],
+            Self::WebModding => &["web_modding", "page_styles", "web_mods"],
+            Self::Fonts => &["fonts"],
+            _ => &[],
+        }
+    }
+}
+
+impl GxMod {
+    /// The variants of the feature that the mod provides, in the order that its manifest gives them.
+    pub fn variants(&self, feature: GxFeature) -> Vec<VariantInfo> {
+        fn named(name: &str) -> Option<String> {
+            (!name.is_empty()).then(|| name.to_owned())
+        }
+        let variant = |id: &str, name: &str, preview: Preview| VariantInfo {
+            id: id.to_owned(),
+            name: named(name),
+            preview,
+        };
+        match feature {
+            GxFeature::Wallpaper => self
+                .wallpaper
+                .iter()
+                .map(|wallpaper| {
+                    let modes = [&wallpaper.dark, &wallpaper.light];
+                    let preview = modes
+                        .iter()
+                        .flat_map(|mode| mode.iter())
+                        .find_map(|mode| match image_preview(mode.first_frame.as_deref()) {
+                            Preview::None => match image_preview(Some(&mode.image)) {
+                                Preview::None => None,
+                                preview => Some(preview),
+                            },
+                            preview => Some(preview),
+                        })
+                        .unwrap_or(Preview::None);
+                    variant(&wallpaper.id, &wallpaper.name, preview)
+                })
+                .collect(),
+            GxFeature::Theme => self
+                .theme
+                .iter()
+                .map(|theme| {
+                    let colors = |colors: &Option<ThemeColors>| {
+                        colors
+                            .iter()
+                            .flat_map(|colors| [&colors.accent, &colors.secondary_base])
+                            .flatten()
+                            .map(css_color)
+                            .collect::<Vec<_>>()
+                    };
+                    let preview = Preview::Colors {
+                        dark: colors(&theme.dark),
+                        light: colors(&theme.light),
+                    };
+                    variant(&theme.id, &theme.name, preview)
+                })
+                .collect(),
+            GxFeature::Icons => self
+                .image_overrides
+                .iter()
+                .map(|icons| {
+                    let path = icons
+                        .images
+                        .iter()
+                        .map(|(_, path)| path.as_str())
+                        .find(|path| is_image_path(path));
+                    variant(&icons.id, &icons.name, image_preview(path))
+                })
+                .collect(),
+            GxFeature::SplashScreen | GxFeature::AppIcon => {
+                let variants = if feature == GxFeature::SplashScreen {
+                    &self.splash_screen
+                } else {
+                    &self.app_icon
+                };
+                variants
+                    .iter()
+                    .map(|path| variant(&path.id, &path.name, image_preview(Some(&path.path))))
+                    .collect()
+            }
+            GxFeature::Cursors => self
+                .cursors
+                .iter()
+                .map(|cursors| variant(&cursors.id, &cursors.name, image_preview(cursors.preview.as_deref())))
+                .collect(),
+            GxFeature::Stickers => self
+                .stickers
+                .iter()
+                .map(|stickers| {
+                    let path = stickers
+                        .preview
+                        .as_deref()
+                        .or(stickers.images.first().map(String::as_str));
+                    variant(&stickers.id, &stickers.name, image_preview(path))
+                })
+                .collect(),
+            GxFeature::BackgroundMusic => self
+                .background_music
+                .iter()
+                .map(|music| variant(&music.id, &music.name, Preview::None))
+                .collect(),
+            GxFeature::BrowserSounds | GxFeature::KeyboardSounds => {
+                let variants = if feature == GxFeature::BrowserSounds {
+                    &self.browser_sounds
+                } else {
+                    &self.keyboard_sounds
+                };
+                variants
+                    .iter()
+                    .map(|sounds| variant(&sounds.id, &sounds.name, Preview::None))
+                    .collect()
+            }
+            GxFeature::Shaders | GxFeature::WebModding | GxFeature::Fonts => {
+                let Some(value) = feature.other_keys().iter().find_map(|key| self.other.get(*key)) else {
+                    return Vec::new();
+                };
+                let Value::Array(values) = value else {
+                    return vec![variant("0", "", Preview::None)];
+                };
+                values
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| {
+                        let object = value.as_object();
+                        let field = |key: &str| match object.and_then(|object| object.get(key)) {
+                            Some(Value::String(text)) => Some(text.clone()),
+                            Some(Value::Number(number)) => Some(number.to_string()),
+                            _ => None,
+                        };
+                        let id = field("id").unwrap_or_else(|| index.to_string());
+                        let name = field("name").unwrap_or_default();
+                        variant(&id, &name, image_preview(field("preview").as_deref()))
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// The images that the previews of the mod's variants show.
+    pub fn preview_paths(&self) -> Vec<String> {
+        let mut paths = Vec::new();
+        for feature in GxFeature::ALL {
+            for variant in self.variants(feature) {
+                if let Preview::Image(path) = variant.preview
+                    && !paths.contains(&path)
+                {
+                    paths.push(path);
+                }
+            }
+        }
+        paths
+    }
+}
+
+/// A mod of the GX store that the browser suggests.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoreSuggestion {
+    pub crx_id: String,
+    pub title: String,
+    pub store_url: String,
+    pub cover_url: Option<String>,
+}
+
+/// The longest listing of the GX store that is read, in bytes.
+pub const MAX_STORE_LISTING_LENGTH: usize = 2 * 1024 * 1024;
+
+fn is_slug(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 200
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+fn https_url(value: Option<&Value>) -> Option<String> {
+    let url = value?.as_str()?;
+    (url.starts_with("https://") && url.len() <= 2048 && !url.contains(['"', '<', '>', ' ', '\\']))
+        .then(|| url.to_owned())
+}
+
+// The URL of an image of a mod of the listing: its first cover, or else the smallest of its images that is wide enough.
+fn cover_url(store_mod: &Map<String, Value>) -> Option<String> {
+    if let Some(cover) = store_mod
+        .get("covers")
+        .and_then(Value::as_array)
+        .and_then(|covers| covers.first())
+    {
+        let url = https_url(Some(cover))
+            .or_else(|| https_url(cover.get("url")))
+            .or_else(|| {
+                cover
+                    .get("variants")
+                    .and_then(Value::as_array)
+                    .and_then(|variants| variants.iter().find_map(|variant| https_url(variant.get("url"))))
+            });
+        if url.is_some() {
+            return url;
+        }
+    }
+    let files = store_mod.get("contentFiles").and_then(Value::as_array)?;
+    let mut best: Option<(u64, String)> = None;
+    for variant in files
+        .iter()
+        .filter(|file| file.get("mediaType").and_then(Value::as_str) == Some("IMAGE"))
+        .filter_map(|file| file.get("variants").and_then(Value::as_array))
+        .flatten()
+    {
+        let is_image = variant
+            .get("mimeType")
+            .and_then(Value::as_str)
+            .is_some_and(|mime| mime.starts_with("image/"));
+        let width = variant.get("width").and_then(Value::as_u64).unwrap_or(0);
+        let Some(url) = https_url(variant.get("url")).filter(|_| is_image && width >= 320) else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(best_width, _)| width < *best_width) {
+            best = Some((width, url));
+        }
+    }
+    best.map(|(_, url)| url)
+}
+
+/// Reads the mods that a listing of the GX store's API gives, at most so many, without those that are installed.
+/// https://api.gx.me/store/v3/mods
+pub fn parse_store_listing(
+    json: &str,
+    installed_crx_ids: &[String],
+    max: usize,
+) -> std::result::Result<Vec<StoreSuggestion>, String> {
+    if json.len() > MAX_STORE_LISTING_LENGTH {
+        return Err("The listing is too long".to_owned());
+    }
+    let value: Value = serde_json::from_str(json).map_err(|_| "The listing is not JSON".to_owned())?;
+    let mods = value
+        .get("data")
+        .and_then(|data| data.get("mods"))
+        .and_then(Value::as_array)
+        .ok_or("The listing has no mods")?;
+    let mut suggestions = Vec::new();
+    for store_mod in mods.iter().filter_map(Value::as_object) {
+        if suggestions.len() >= max {
+            break;
+        }
+        let text = |key: &str| store_mod.get(key).and_then(Value::as_str);
+        let Some(crx_id) = text("crxId").filter(|id| is_valid_crx_id(id)) else {
+            continue;
+        };
+        if installed_crx_ids.iter().any(|installed| installed == crx_id) {
+            continue;
+        }
+        let (Some(short_id), Some(slug)) = (text("modShortId"), text("mangledTitle")) else {
+            continue;
+        };
+        if !is_slug(short_id) || !is_slug(slug) {
+            continue;
+        }
+        let title: String = text("title").unwrap_or_default().chars().take(100).collect();
+        suggestions.push(StoreSuggestion {
+            crx_id: crx_id.to_owned(),
+            title,
+            store_url: format!("https://store.gx.me/mods/{short_id}/{slug}/"),
+            cover_url: cover_url(store_mod),
+        });
+    }
+    Ok(suggestions)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1037,6 +1460,94 @@ pub(crate) mod tests {
                 .contains("no package")
         );
         assert!(error_of(&"x".repeat(MAX_UPDATE_CHECK_LENGTH + 1)).contains("too long"));
+    }
+
+    #[test]
+    fn the_features_of_a_mod_have_its_variants() {
+        let gx_mod = GxMod::from_manifest(&object_of(anime_manifest())).unwrap().unwrap();
+        let wallpaper = gx_mod.variants(GxFeature::Wallpaper);
+        assert_eq!(wallpaper.len(), 1);
+        assert_eq!(wallpaper[0].id, "0");
+        assert_eq!(wallpaper[0].name.as_deref(), Some("Anime"));
+        assert_eq!(
+            wallpaper[0].preview,
+            Preview::Image("wallpaper/first_frame_dark.jpg".to_owned())
+        );
+        let Preview::Colors { dark, light } = &gx_mod.variants(GxFeature::Theme)[0].preview else {
+            panic!("a theme shows its colors");
+        };
+        assert_eq!(dark, &["hsl(4 83% 72%)", "hsl(20 27% 32%)"]);
+        assert_eq!(light, &["hsl(327 80% 57%)"]);
+        assert_eq!(
+            gx_mod.variants(GxFeature::Cursors)[0].preview,
+            Preview::Image("cursors/dark/preview.png".to_owned())
+        );
+        // NB: Neither a Lottie animation nor a video is an image that a page shows.
+        assert_eq!(gx_mod.variants(GxFeature::Icons)[0].preview, Preview::None);
+        assert_eq!(gx_mod.variants(GxFeature::SplashScreen)[0].preview, Preview::None);
+        assert_eq!(gx_mod.variants(GxFeature::Shaders)[0].id, "0");
+        assert_eq!(gx_mod.variants(GxFeature::Shaders)[0].name.as_deref(), Some("Glow"));
+        assert!(gx_mod.variants(GxFeature::Fonts).is_empty());
+        assert!(gx_mod.variants(GxFeature::KeyboardSounds).is_empty());
+        assert_eq!(
+            gx_mod.preview_paths(),
+            ["wallpaper/first_frame_dark.jpg", "cursors/dark/preview.png"]
+        );
+    }
+
+    #[test]
+    fn features_have_stable_keys_and_categories() {
+        for feature in GxFeature::ALL {
+            assert_eq!(GxFeature::from_key(feature.key()), Some(feature));
+        }
+        assert_eq!(GxFeature::from_key("game_strips"), None);
+        let count = |category| {
+            GxFeature::ALL
+                .iter()
+                .filter(|feature| feature.category() == category)
+                .count()
+        };
+        assert_eq!(
+            [
+                count(GxCategory::Effects),
+                count(GxCategory::Interface),
+                count(GxCategory::Sounds)
+            ],
+            [2, 8, 3]
+        );
+    }
+
+    #[test]
+    fn the_store_listing_gives_mods_that_are_not_installed() {
+        let listing = json!({ "data": { "mods": [
+            { "crxId": ANIME_ID, "modShortId": "8x5hvv", "mangledTitle": "anime", "title": "Anime" },
+            { "crxId": "abcdefghijklmnopabcdefghijklmnop", "modShortId": "6yc9zd", "mangledTitle": "-", "title": "???",
+              "covers": [{ "url": "https://mods.store.gx.me/cover.webp" }] },
+            { "crxId": "bbcdefghijklmnopabcdefghijklmnop", "modShortId": "../x", "mangledTitle": "a", "title": "Bad" },
+            { "crxId": "not an id", "modShortId": "a", "mangledTitle": "a", "title": "Bad" },
+            { "crxId": "cbcdefghijklmnopabcdefghijklmnop", "modShortId": "c", "mangledTitle": "c", "title": "C",
+              "covers": [{ "url": "http://insecure/cover.png" }],
+              "contentFiles": [{ "mediaType": "IMAGE", "variants": [
+                  { "mimeType": "image/webp", "width": 1920, "url": "https://mods.store.gx.me/big.webp" },
+                  { "mimeType": "image/webp", "width": 640, "url": "https://mods.store.gx.me/small.webp" },
+                  { "mimeType": "image/webp", "width": 100, "url": "https://mods.store.gx.me/tiny.webp" }] }] },
+            { "crxId": "dbcdefghijklmnopabcdefghijklmnop", "modShortId": "d", "mangledTitle": "d", "title": "D" }
+        ] } })
+        .to_string();
+        let suggestions = parse_store_listing(&listing, &[ANIME_ID.to_owned()], 2).unwrap();
+        assert_eq!(suggestions.len(), 2);
+        assert_eq!(suggestions[0].store_url, "https://store.gx.me/mods/6yc9zd/-/");
+        assert_eq!(
+            suggestions[0].cover_url.as_deref(),
+            Some("https://mods.store.gx.me/cover.webp")
+        );
+        assert_eq!(suggestions[1].title, "C");
+        assert_eq!(
+            suggestions[1].cover_url.as_deref(),
+            Some("https://mods.store.gx.me/small.webp")
+        );
+        assert!(parse_store_listing("{}", &[], 4).is_err());
+        assert!(parse_store_listing("nope", &[], 4).is_err());
     }
 
     #[test]
