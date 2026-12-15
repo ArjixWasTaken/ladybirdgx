@@ -74,6 +74,7 @@
 #include <LibWebView/FontService.h>
 #include <LibWebView/FontServiceHost.h>
 #include <LibWebView/GXModAppearance.h>
+#include <LibWebView/GXModSounds.h>
 #include <LibWebView/GXStore.h>
 #include <LibWebView/HSTSStore.h>
 #include <LibWebView/HeadlessWebView.h>
@@ -293,6 +294,9 @@ Application::~Application()
         m_cpu_profiler_process.clear();
         m_cpu_profiler_control_socket.clear();
     }
+
+    // NB: The page that plays the sounds of GX mods is a view that no window owns too.
+    GXModSounds::update(JsonValue {});
 
     // NB: Unloading the extensions closes their background pages, views that no window owns, while what those views
     //     use is still here.
@@ -881,6 +885,8 @@ void Application::initialize_extensions(ProfileOwnership ownership)
         warnln("\033[31;1mInstalled extensions:\033[0m {}", warning);
     // NB: What mods apply is known before any window opens, so that the first one already shows it.
     m_gx_appearance = m_extension_registry->active_gx_appearance();
+    if (plays_gx_mod_sounds())
+        GXModSounds::update(m_extension_registry->active_gx_sounds());
 
     for (auto const& id : m_extension_ids_to_forget) {
         if (auto result = m_extension_registry->forget(id); result.is_error()) {
@@ -1101,6 +1107,9 @@ void Application::gx_mods_did_change()
 {
     if (!m_extension_registry)
         return;
+    // NB: A volume changes the sounds alone, and not what the UI shows.
+    if (plays_gx_mod_sounds())
+        GXModSounds::update(m_extension_registry->active_gx_sounds());
     auto appearance = m_extension_registry->active_gx_appearance();
     if (appearance.equals(m_gx_appearance))
         return;

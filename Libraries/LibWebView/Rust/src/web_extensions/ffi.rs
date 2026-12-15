@@ -817,6 +817,49 @@ pub unsafe extern "C" fn web_extensions_registry_gx_wallpaper_file(
     });
 }
 
+/// Calls `on_json` with the sounds of GX mods that the browser plays. See ExtensionRegistry::active_gx_sounds().
+///
+/// # Safety
+/// `registry` must be live, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_active_gx_sounds(
+    registry: &ExtensionRegistry,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| report(ctx, on_json, &registry.active_gx_sounds().to_string()));
+}
+
+/// Calls `on_json` with {"package","path","mime","key"} for the active sound of GX mods of the feature, the event and
+/// the place, or not at all if there is none. See ExtensionRegistry::gx_sound_file().
+///
+/// # Safety
+/// `registry` must be live, `feature` and `event` must lend their bytes for the call, and `on_json` must be safe to
+/// call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_gx_sound_file(
+    registry: &ExtensionRegistry,
+    feature: FfiBytes,
+    event: FfiBytes,
+    index: usize,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (feature, event) = unsafe { (feature.to_string_lossy(), event.to_string_lossy()) };
+        if let Some(file) = registry.gx_sound_file(&feature, &event, index) {
+            let json = serde_json::json!({
+                "package": file.package.to_string_lossy(),
+                "path": file.path,
+                "mime": file.mime,
+                "key": file.key,
+            });
+            report(ctx, on_json, &json.to_string());
+        }
+    });
+}
+
 type OnIndexedBytes = unsafe extern "C" fn(ctx: *mut c_void, index: usize, bytes: FfiBytes);
 
 /// Reads the files of the package at the path, by the JSON array of their paths, each if it is no longer than

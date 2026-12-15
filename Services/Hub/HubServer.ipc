@@ -148,6 +148,11 @@ endpoint HubServer
     view_description(u64 view_id) => (Hub::ViewState state)
     ui_did_start() =|
     add_web_ui_page(String host, String title) =|
+    // What the sounds of GX mods follow: a control or a key of the kind that the event names, how active the user is,
+    // and whether a window of Ladybird, and a private one, has the focus. Never which key, or where.
+    gx_mod_sound(String event) =|
+    gx_mod_activity(float amount) =|
+    gx_mod_sound_context(bool focused, bool private_focused) =|
     send_web_ui_message(u64 web_ui_id, String name, JsonValue data) =|
     web_ui_consume_user_activation(u64 web_ui_id) => (bool consumed)
     fetch_search_suggestions(u64 request_id, String engine_name, String query, WebView::IsPrivate is_private) =|

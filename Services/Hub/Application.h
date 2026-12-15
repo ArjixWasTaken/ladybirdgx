@@ -134,6 +134,7 @@ private:
     virtual OwnPtr<WebView::ExtensionPopup> create_extension_popup(WebView::ViewImplementation& owner_view, String extension_id) override;
     virtual void extensions_did_change() override;
     virtual void gx_appearance_did_change() override;
+    virtual bool plays_gx_mod_sounds() const override { return true; }
     virtual void show_extension_install_prompt(WebView::ExtensionInstallPrompt const&) override;
     virtual void show_extension_notice(String const& title, String const& text) override;
     virtual void choose_extension_to_install() override;

@@ -66,6 +66,9 @@ private:
     virtual Messages::HubServer::ViewDescriptionResponse view_description(u64 view_id) override;
     virtual void ui_did_start() override;
     virtual void add_web_ui_page(String host, String title) override;
+    virtual void gx_mod_sound(String event) override;
+    virtual void gx_mod_activity(float amount) override;
+    virtual void gx_mod_sound_context(bool focused, bool private_focused) override;
     virtual void send_web_ui_message(u64 web_ui_id, String name, JsonValue data) override;
     virtual Messages::HubServer::WebUiConsumeUserActivationResponse web_ui_consume_user_activation(u64 web_ui_id) override;
     virtual void fetch_search_suggestions(u64 request_id, String engine_name, String query, WebView::IsPrivate is_private) override;

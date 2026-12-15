@@ -188,7 +188,7 @@ public:
     // What the browser applies of GX mods: {"theme": …, "wallpaper": …}, each null while it is off.
     JsonValue active_gx_appearance() const;
 
-    struct GxWallpaperFile {
+    struct GxModFile {
         ByteString package;
         String path;
         String mime;
@@ -197,7 +197,11 @@ public:
     };
     // The file of the active wallpaper of GX mods at the mode ("dark" or "light") and the slot ("image" or
     // "first-frame"), if there is one.
-    Optional<GxWallpaperFile> gx_wallpaper_file(StringView mode, StringView slot) const;
+    Optional<GxModFile> gx_wallpaper_file(StringView mode, StringView slot) const;
+    // The sounds of GX mods that the browser plays, with their URLs and volumes. See registry.rs.
+    JsonValue active_gx_sounds() const;
+    // The file of an active sound of GX mods, by its feature's key, its event and its place, if there is one.
+    Optional<GxModFile> gx_sound_file(StringView feature, StringView event, size_t index) const;
 
     // Reads the files of the package at the path, each if it is no longer than the length. Safe on any thread.
     static Vector<Optional<ByteBuffer>> read_package_files(StringView package_path, Vector<String> const& paths, u64 max_length);

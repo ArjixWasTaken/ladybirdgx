@@ -54,6 +54,8 @@ pub struct Preset {
 struct Stored {
     choices: Choices,
     presets: Vec<Preset>,
+    // How loud each sound feature plays, in percent. Presets do not change it.
+    volumes: BTreeMap<GxFeature, u8>,
 }
 
 fn choices_to_json(choices: &Choices) -> Value {
@@ -123,9 +125,25 @@ impl Stored {
                     .collect()
             })
             .unwrap_or_default();
+        let volumes = value
+            .get("volumes")
+            .and_then(Value::as_object)
+            .map(|volumes| {
+                volumes
+                    .iter()
+                    .filter_map(|(key, volume)| {
+                        let feature =
+                            GxFeature::from_key(key).filter(|feature| feature.category() == GxCategory::Sounds)?;
+                        let volume = volume.as_u64()?.min(100);
+                        Some((feature, volume as u8))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             choices: choices_from_json(value.get("features")),
             presets,
+            volumes,
         }
     }
 
@@ -135,7 +153,12 @@ impl Stored {
             .iter()
             .map(|preset| json!({ "id": preset.id, "name": preset.name, "features": choices_to_json(&preset.choices) }))
             .collect();
-        json!({ "version": 1, "features": choices_to_json(&self.choices), "presets": presets })
+        let volumes: Map<String, Value> = self
+            .volumes
+            .iter()
+            .map(|(feature, volume)| (feature.key().to_owned(), json!(volume)))
+            .collect();
+        json!({ "version": 1, "features": choices_to_json(&self.choices), "presets": presets, "volumes": volumes })
     }
 }
 
@@ -184,6 +207,30 @@ impl GxModSelection {
         // NB: The change is kept only once it is written, so that what shows is what the next start reads.
         self.stored = stored;
         Ok(result)
+    }
+
+    /// How loud the sound feature plays, from 0 to 1: as the user set it, or fully.
+    pub fn volume(&self, feature: GxFeature) -> f64 {
+        self.stored
+            .volumes
+            .get(&feature)
+            .map_or(1.0, |volume| f64::from(*volume) / 100.0)
+    }
+
+    /// Sets how loud the sound feature plays, from 0 to 1, kept in whole percent.
+    pub fn set_volume(&mut self, feature: GxFeature, volume: f64) -> Result<(), String> {
+        if feature.category() != GxCategory::Sounds {
+            return Err("Only sounds have a volume".to_owned());
+        }
+        if !volume.is_finite() {
+            return Err("The volume must be a number".to_owned());
+        }
+        let percent = (volume.clamp(0.0, 1.0) * 100.0).round() as u8;
+        self.change(|stored| {
+            let changed = stored.volumes.get(&feature) != Some(&percent);
+            stored.volumes.insert(feature, percent);
+            Ok(((), changed))
+        })
     }
 
     /// Turns the feature on or off, with the variant, if one is given, as its pick.
@@ -469,6 +516,27 @@ mod tests {
             selection.choices()[&GxFeature::Wallpaper],
             choice(false, source("a@crx", "0"))
         );
+    }
+
+    #[test]
+    fn volumes_of_sounds_are_kept_apart_from_presets() {
+        let directory = TemporaryDirectory::new("gx-mod-selection");
+        let path = directory.path.join("gx_mods.json");
+        let mut selection = GxModSelection::load(Some(&path));
+        assert_eq!(selection.volume(GxFeature::BackgroundMusic), 1.0);
+        selection.set_volume(GxFeature::BackgroundMusic, 0.254).unwrap();
+        selection.set_volume(GxFeature::KeyboardSounds, 7.0).unwrap();
+        assert!(selection.set_volume(GxFeature::Wallpaper, 0.5).is_err());
+        assert!(selection.set_volume(GxFeature::BrowserSounds, f64::NAN).is_err());
+        selection.save_preset("Quiet").unwrap();
+        selection.set_volume(GxFeature::BackgroundMusic, 0.5).unwrap();
+        let id = selection.presets()[0].id.clone();
+        selection.apply_preset(&id).unwrap();
+
+        let selection = GxModSelection::load(Some(&path));
+        assert_eq!(selection.volume(GxFeature::BackgroundMusic), 0.5);
+        assert_eq!(selection.volume(GxFeature::KeyboardSounds), 1.0);
+        assert_eq!(selection.volume(GxFeature::BrowserSounds), 1.0);
     }
 
     #[test]

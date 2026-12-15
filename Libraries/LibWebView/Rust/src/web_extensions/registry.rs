@@ -1611,14 +1611,18 @@ impl ExtensionRegistry {
                                 })
                             })
                             .collect();
-                        json!({
+                        let mut entry = json!({
                             "key": feature.key(),
                             "name": feature.display_name(),
                             "enabled": choice.is_some_and(|choice| choice.enabled),
                             "available": !variants.is_empty(),
                             "active": active.map(|active| json!({ "mod": active.mod_id, "variant": active.variant_id })),
                             "variants": variants,
-                        })
+                        });
+                        if feature.category() == GxCategory::Sounds {
+                            entry["volume"] = json!(self.gx_mod_selection.volume(feature));
+                        }
+                        entry
                     })
                     .collect();
                 json!({
@@ -1675,6 +1679,14 @@ impl ExtensionRegistry {
                     _ => None,
                 };
                 self.gx_mod_selection.set_feature(feature, enabled, source)
+            }
+            Some("setVolume") => {
+                let feature = text("feature").and_then(GxFeature::from_key).ok_or("Unknown feature")?;
+                let volume = command
+                    .get("volume")
+                    .and_then(Value::as_f64)
+                    .ok_or("volume must be a number")?;
+                self.gx_mod_selection.set_volume(feature, volume)
             }
             Some("savePreset") => self
                 .gx_mod_selection
@@ -1760,7 +1772,7 @@ impl ExtensionRegistry {
         let Some((entry, variant_id, (dark, light))) = active else {
             return Value::Null;
         };
-        let version = gx_wallpaper_version(entry, &variant_id);
+        let version = gx_variant_version(entry, &variant_id);
         let url =
             |mode: &str, slot: &str| format!("resource://{GX_MOD_RESOURCE_HOST}/wallpaper/{mode}/{slot}?v={version}");
         let mode_json = |name: &str, mode: &gx_mod::WallpaperMode| {
@@ -1802,15 +1814,130 @@ impl ExtensionRegistry {
         })
     }
 
-    /// What the browser applies of GX mods: {"theme": active_gx_theme(), "wallpaper": active_gx_wallpaper()}.
+    /// What the browser applies of GX mods: {"theme": active_gx_theme(), "wallpaper": active_gx_wallpaper(), "sounds":
+    /// {"music","browser","keyboard"}}, the last telling which sound features are on.
     pub fn active_gx_appearance(&self) -> Value {
-        json!({ "theme": self.active_gx_theme(), "wallpaper": self.active_gx_wallpaper() })
+        let is_on = |feature| self.active_gx_sound_events(feature).is_some();
+        json!({
+            "theme": self.active_gx_theme(),
+            "wallpaper": self.active_gx_wallpaper(),
+            "sounds": {
+                "music": is_on(GxFeature::BackgroundMusic),
+                "browser": is_on(GxFeature::BrowserSounds),
+                "keyboard": is_on(GxFeature::KeyboardSounds),
+            },
+        })
+    }
+
+    // The sounds of the active variant of the sound feature, by event, with the version of the variant: for music, the
+    // layers as the event LAYER. Only events with names that the browser can put in a URL, at most so many of them, and
+    // as many sounds for each.
+    fn active_gx_sound_events(&self, feature: GxFeature) -> Option<(String, GxSoundEvents)> {
+        let (entry, variant_id, events) = self.active_gx_mod_variant(feature, |gx_mod, variant_id| match feature {
+            GxFeature::BackgroundMusic => {
+                let music = gx_mod.background_music.iter().find(|music| music.id == variant_id)?;
+                let layers: Vec<String> = music.tracks.iter().take(MAX_GX_MUSIC_LAYERS).cloned().collect();
+                Some(vec![(GX_MUSIC_LAYER_EVENT.to_owned(), layers)])
+            }
+            GxFeature::BrowserSounds | GxFeature::KeyboardSounds => {
+                let variants = if feature == GxFeature::BrowserSounds {
+                    &gx_mod.browser_sounds
+                } else {
+                    &gx_mod.keyboard_sounds
+                };
+                let sounds = variants.iter().find(|sounds| sounds.id == variant_id)?;
+                Some(
+                    sounds
+                        .sounds
+                        .iter()
+                        .filter(|(event, _)| gx_mod::is_valid_sound_event(event))
+                        .take(MAX_GX_SOUND_EVENTS)
+                        .map(|(event, paths)| {
+                            (
+                                event.clone(),
+                                paths.iter().take(MAX_GX_SOUND_ALTERNATIVES).cloned().collect(),
+                            )
+                        })
+                        .collect(),
+                )
+            }
+            _ => None,
+        })?;
+        Some((gx_variant_version(entry, &variant_id), events))
+    }
+
+    /// The sounds of GX mods that the browser plays, for the page that plays them: {"background_music": {"version",
+    /// "layers": [url…]} | null, "browser_sounds": {"version", "events": {"CLICK": [url…], …}} | null,
+    /// "keyboard_sounds": … | null, "volumes": {"background_music": 0..1, …}}. A sound's URL names it by its feature,
+    /// event and place, never by its path, and only sounds of a type that the browser plays have one.
+    pub fn active_gx_sounds(&self) -> Value {
+        let url = |feature: GxFeature, event: &str, index: usize, version: &str| {
+            format!(
+                "resource://{GX_MOD_RESOURCE_HOST}/sound/{}/{event}/{index}?v={version}",
+                feature.key()
+            )
+        };
+        let urls = |feature: GxFeature, event: &str, paths: &[String], version: &str| -> Vec<String> {
+            paths
+                .iter()
+                .enumerate()
+                .filter(|(_, path)| gx_mod::sound_media_type(path).is_some())
+                .map(|(index, _)| url(feature, event, index, version))
+                .collect()
+        };
+        let mut sounds = Map::new();
+        let mut volumes = Map::new();
+        for feature in [
+            GxFeature::BackgroundMusic,
+            GxFeature::BrowserSounds,
+            GxFeature::KeyboardSounds,
+        ] {
+            volumes.insert(feature.key().to_owned(), json!(self.gx_mod_selection.volume(feature)));
+            let value = self.active_gx_sound_events(feature).map(|(version, events)| {
+                if feature == GxFeature::BackgroundMusic {
+                    let layers = events
+                        .first()
+                        .map(|(event, paths)| urls(feature, event, paths, &version))
+                        .unwrap_or_default();
+                    json!({ "version": version, "layers": layers })
+                } else {
+                    let events: Map<String, Value> = events
+                        .iter()
+                        .map(|(event, paths)| (event.clone(), json!(urls(feature, event, paths, &version))))
+                        .filter(|(_, urls)| urls.as_array().is_some_and(|urls| !urls.is_empty()))
+                        .collect();
+                    json!({ "version": version, "events": events })
+                }
+            });
+            sounds.insert(feature.key().to_owned(), value.unwrap_or(Value::Null));
+        }
+        sounds.insert("volumes".to_owned(), Value::Object(volumes));
+        Value::Object(sounds)
+    }
+
+    /// The file of an active sound of GX mods, by the feature's key, the event and the sound's place, as its URL names
+    /// it. Nothing for a sound that is not active, or of a type that the browser does not play.
+    pub fn gx_sound_file(&self, feature_key: &str, event: &str, index: usize) -> Option<GxModFile> {
+        let feature = GxFeature::from_key(feature_key).filter(|feature| feature.category() == GxCategory::Sounds)?;
+        let (version, events) = self.active_gx_sound_events(feature)?;
+        let (_, paths) = events.iter().find(|(name, _)| name == event)?;
+        let path = paths.get(index)?;
+        let mime = gx_mod::sound_media_type(path)?;
+        let catalog = self.gx_mod_catalog();
+        let active = gx_mod_selection::resolve(self.gx_mod_selection.choices().get(&feature), feature, &catalog)?;
+        let entry = self.installed.find(&active.mod_id)?;
+        Some(GxModFile {
+            package: self.installed.package_path(entry)?,
+            path: path.clone(),
+            mime,
+            key: format!("{version}/{feature_key}/{event}/{index}"),
+        })
     }
 
     /// The file of the active wallpaper at a place of it, the mode "dark" or "light" and the slot "image" or
     /// "first-frame", as its URL names it: the installed package, the file's path in it, its MIME type, and a key that
     /// changes with the file. Nothing for any other place, or a file of a type that a wallpaper cannot have.
-    pub fn gx_wallpaper_file(&self, mode: &str, slot: &str) -> Option<GxWallpaperFile> {
+    pub fn gx_wallpaper_file(&self, mode: &str, slot: &str) -> Option<GxModFile> {
         if !matches!(mode, "dark" | "light") || !matches!(slot, "image" | "first-frame") {
             return None;
         }
@@ -1827,8 +1954,8 @@ impl ExtensionRegistry {
         if slot == "first-frame" && kind != gx_mod::WallpaperMedia::Image {
             return None;
         }
-        let key = format!("{}/{mode}/{slot}", gx_wallpaper_version(entry, &variant_id));
-        Some(GxWallpaperFile {
+        let key = format!("{}/{mode}/{slot}", gx_variant_version(entry, &variant_id));
+        Some(GxModFile {
             package: self.installed.package_path(entry)?,
             path,
             mime,
@@ -2033,12 +2160,22 @@ impl ExtensionRegistry {
     }
 }
 
-/// The host of the URLs at which the browser serves the files of the active wallpaper of GX mods to the new tab page.
+/// The host of the URLs at which the browser serves the files of the active wallpaper of GX mods to the new tab page,
+/// and those of the active sounds to the page that plays them.
 pub const GX_MOD_RESOURCE_HOST: &str = "gx-mod";
+
+// The sounds of a sound feature, by event: each event's name and the paths of its sounds.
+type GxSoundEvents = Vec<(String, Vec<String>)>;
+
+/// The event by which the URLs of background music name its layers.
+pub const GX_MUSIC_LAYER_EVENT: &str = "LAYER";
+const MAX_GX_MUSIC_LAYERS: usize = 8;
+const MAX_GX_SOUND_EVENTS: usize = 64;
+const MAX_GX_SOUND_ALTERNATIVES: usize = 8;
 
 /// A file of the active wallpaper of GX mods, to serve.
 #[derive(Debug, PartialEq)]
-pub struct GxWallpaperFile {
+pub struct GxModFile {
     pub package: PathBuf,
     pub path: String,
     pub mime: &'static str,
@@ -2048,7 +2185,7 @@ pub struct GxWallpaperFile {
 
 // A tag that changes as the wallpaper does, for its URLs and to cache its files by: an FNV-1a hash of the mod, its
 // version and package, and the variant.
-fn gx_wallpaper_version(entry: &InstalledExtension, variant_id: &str) -> String {
+fn gx_variant_version(entry: &InstalledExtension, variant_id: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let update_time = entry.update_time.to_string();
     for part in [
@@ -2836,8 +2973,8 @@ mod tests {
         let profile = TemporaryDirectory::new("profile");
         let mut registry = profile_registry(&profile);
         assert_eq!(
-            registry.active_gx_appearance(),
-            json!({ "theme": null, "wallpaper": null })
+            (registry.active_gx_theme(), registry.active_gx_wallpaper()),
+            (Value::Null, Value::Null)
         );
         let (request, _) = registry
             .begin_install_package(&gx_mod_package("1.8", &[]), None)
@@ -2889,8 +3026,8 @@ mod tests {
         // NB: A disabled mod applies nothing.
         registry.set_installed_enabled(&id, false).unwrap();
         assert_eq!(
-            registry.active_gx_appearance(),
-            json!({ "theme": null, "wallpaper": null })
+            (registry.active_gx_theme(), registry.active_gx_wallpaper()),
+            (Value::Null, Value::Null)
         );
         assert_eq!(registry.gx_wallpaper_file("dark", "image"), None);
         registry.set_installed_enabled(&id, true).unwrap();
@@ -2907,6 +3044,80 @@ mod tests {
             .unwrap();
         registry.answer_install(request, true, 20).unwrap().unwrap();
         assert_ne!(registry.active_gx_wallpaper()["version"], version.as_str());
+    }
+
+    #[test]
+    fn the_active_sounds_of_gx_mods_are_served_by_their_place() {
+        let profile = TemporaryDirectory::new("profile");
+        let mut registry = profile_registry(&profile);
+        let (request, _) = registry
+            .begin_install_package(&gx_mod_package("1.8", &[]), None)
+            .unwrap();
+        registry.answer_install(request, true, 10).unwrap().unwrap();
+
+        let sounds = registry.active_gx_sounds();
+        let layers = sounds["background_music"]["layers"].as_array().unwrap();
+        let version = sounds["background_music"]["version"].as_str().unwrap();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(
+            layers[1],
+            format!("resource://gx-mod/sound/background_music/LAYER/1?v={version}")
+        );
+        assert_eq!(sounds["browser_sounds"]["events"]["CLICK"].as_array().unwrap().len(), 1);
+        assert_eq!(sounds["keyboard_sounds"], Value::Null);
+        assert_eq!(sounds["volumes"]["background_music"], 1.0);
+        assert_eq!(
+            registry.active_gx_appearance()["sounds"],
+            json!({ "music": true, "browser": true, "keyboard": false })
+        );
+
+        let click = registry.gx_sound_file("browser_sounds", "CLICK", 0).unwrap();
+        assert_eq!(click.path, "sound/click.mp3");
+        assert_eq!(click.mime, "audio/mpeg");
+        assert_eq!(
+            registry.gx_sound_file("background_music", "LAYER", 1).unwrap().path,
+            "music/layer2.mp3"
+        );
+        for (feature, event, index) in [
+            ("browser_sounds", "CLICK", 1),
+            ("browser_sounds", "NOPE", 0),
+            ("keyboard_sounds", "CLICK", 0),
+            ("wallpaper", "LAYER", 0),
+            ("background_music", "CLICK", 0),
+        ] {
+            assert_eq!(
+                registry.gx_sound_file(feature, event, index),
+                None,
+                "{feature} {event} {index}"
+            );
+        }
+
+        registry
+            .change_gx_mod_selection(&json!({ "action": "setVolume", "feature": "background_music", "volume": 0.25 }))
+            .unwrap();
+        assert_eq!(registry.active_gx_sounds()["volumes"]["background_music"], 0.25);
+        let hub = registry.gx_mod_hub();
+        let music = hub["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|category| category["features"].as_array().unwrap().clone())
+            .find(|feature| feature["key"] == "background_music")
+            .unwrap();
+        assert_eq!(music["volume"], 0.25);
+        assert!(
+            registry
+                .change_gx_mod_selection(&json!({ "action": "setVolume", "feature": "theme", "volume": 0.5 }))
+                .is_err()
+        );
+
+        registry
+            .change_gx_mod_selection(
+                &json!({ "action": "setFeature", "feature": "background_music", "enabled": false }),
+            )
+            .unwrap();
+        assert_eq!(registry.active_gx_sounds()["background_music"], Value::Null);
+        assert_eq!(registry.gx_sound_file("background_music", "LAYER", 0), None);
     }
 
     #[test]

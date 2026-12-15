@@ -312,20 +312,40 @@ JsonValue ExtensionRegistry::active_gx_appearance() const
     return MUST(JsonValue::from_string(json));
 }
 
-Optional<ExtensionRegistry::GxWallpaperFile> ExtensionRegistry::gx_wallpaper_file(StringView mode, StringView slot) const
+static Optional<ExtensionRegistry::GxModFile> gx_mod_file_of_json(String const& json)
 {
-    String json;
-    FFI::web_extensions_registry_gx_wallpaper_file(m_registry, bytes_of(mode), bytes_of(slot), &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
     if (json.is_empty())
         return {};
     // NB: The crate made the JSON.
     auto object = MUST(JsonValue::from_string(json)).as_object();
-    return GxWallpaperFile {
+    return ExtensionRegistry::GxModFile {
         .package = object.get_string("package"sv)->to_byte_string(),
         .path = *object.get_string("path"sv),
         .mime = *object.get_string("mime"sv),
         .key = *object.get_string("key"sv),
     };
+}
+
+Optional<ExtensionRegistry::GxModFile> ExtensionRegistry::gx_wallpaper_file(StringView mode, StringView slot) const
+{
+    String json;
+    FFI::web_extensions_registry_gx_wallpaper_file(m_registry, bytes_of(mode), bytes_of(slot), &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    return gx_mod_file_of_json(json);
+}
+
+JsonValue ExtensionRegistry::active_gx_sounds() const
+{
+    String json;
+    FFI::web_extensions_registry_active_gx_sounds(m_registry, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    // NB: The crate made the JSON.
+    return MUST(JsonValue::from_string(json));
+}
+
+Optional<ExtensionRegistry::GxModFile> ExtensionRegistry::gx_sound_file(StringView feature, StringView event, size_t index) const
+{
+    String json;
+    FFI::web_extensions_registry_gx_sound_file(m_registry, bytes_of(feature), bytes_of(event), index, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    return gx_mod_file_of_json(json);
 }
 
 ErrorOr<void, String> ExtensionRegistry::change_gx_mod_selection(StringView command_json)

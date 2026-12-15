@@ -215,8 +215,10 @@ public:
     bool is_extension_background_page() const { return m_is_extension_background_page; }
     // Whether the view is the popup of a WebExtension's toolbar button, which is sized to fit its content.
     bool is_extension_popup() const { return m_is_extension_popup; }
-    // Whether WebDriver sees the view as a window: a view that another view owns, or a background page, it does not.
-    bool is_exposed_to_webdriver() const { return !m_owner_view_id.has_value() && !m_is_extension_background_page; }
+    // Whether the view is the hidden page that plays the sounds of GX mods, which is no window.
+    bool is_gx_mod_sounds_page() const { return m_is_gx_mod_sounds_page; }
+    // Whether WebDriver sees the view as a window: a view that another view owns, or a hidden page, it does not.
+    bool is_exposed_to_webdriver() const { return !m_owner_view_id.has_value() && !m_is_extension_background_page && !m_is_gx_mod_sounds_page; }
     // The view whose tab this view is part of, which is none for a view whose owner is gone or that has left its tab.
     Optional<ViewImplementation&> tab_view();
     // The owner's document that this view acts for, which limits what the view is allowed, until it leaves the tab.
@@ -1507,6 +1509,7 @@ protected:
     u64 m_view_id { 0 };
     Optional<u64> m_owner_view_id;
     bool m_is_extension_background_page { false };
+    bool m_is_gx_mod_sounds_page { false };
     bool m_is_extension_popup { false };
     bool m_accepts_input { true };
     // NB: Counted so that whether this view owns another is known without looking at every view.

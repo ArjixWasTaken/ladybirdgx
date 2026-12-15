@@ -8,6 +8,7 @@
 #include <AK/JsonObject.h>
 #include <AK/NeverDestroyed.h>
 #include <LibCore/EventLoop.h>
+#include <LibCore/Timer.h>
 #include <LibThreading/ThreadPool.h>
 #include <LibWebView/GXModAppearance.h>
 
@@ -143,7 +144,7 @@ JsonValue page_theme(JsonValue const& theme)
     return message;
 }
 
-void read_wallpaper_file(ExtensionRegistry::GxWallpaperFile const& file, OnWallpaperFile on_file)
+void read_wallpaper_file(ExtensionRegistry::GxModFile const& file, OnWallpaperFile on_file)
 {
     auto& files = wallpaper_files();
     if (auto kept = files.files.get(file.key); kept.has_value()) {
@@ -188,6 +189,80 @@ void read_wallpaper_file(ExtensionRegistry::GxWallpaperFile const& file, OnWallp
             }
         });
     });
+}
+
+// NB: Reading a file of a package reads the whole package, which for a mod can be tens of megabytes. The files that
+//     are asked for together, as the sounds of a mod are, are read in one go, and one go at a time for a package, so
+//     that the package is in memory once rather than once for each of its files.
+namespace {
+
+struct FileRead {
+    String path;
+    u64 maximum_size { 0 };
+    OnWallpaperFile on_file;
+};
+
+struct PackageReads {
+    Vector<FileRead> queued;
+    bool is_reading { false };
+    RefPtr<Core::Timer> timer;
+};
+
+HashMap<ByteString, PackageReads>& package_reads()
+{
+    static NeverDestroyed<HashMap<ByteString, PackageReads>> reads;
+    return *reads;
+}
+
+// NB: How long the reads that are asked for together are waited for, as each comes in a message of its own.
+constexpr auto read_gathering_delay = AK::Duration::from_milliseconds(20);
+
+void read_queued_files(ByteString const& package)
+{
+    auto it = package_reads().find(package);
+    if (it == package_reads().end())
+        return;
+    auto& reads = it->value;
+    // NB: The entry of a package stays, with its timer, as a profile has few packages.
+    if (reads.is_reading || reads.queued.is_empty())
+        return;
+    reads.is_reading = true;
+    auto batch = exchange(reads.queued, {});
+    Vector<String> paths;
+    u64 maximum_size = 0;
+    for (auto const& read : batch) {
+        paths.append(read.path);
+        maximum_size = max(maximum_size, read.maximum_size);
+    }
+    Threading::ThreadPool::the().submit([package, paths = move(paths), maximum_size, batch = move(batch), event_loop = Core::EventLoop::current_weak()] mutable {
+        auto files = ExtensionRegistry::read_package_files(package, paths, maximum_size);
+        event_loop->deferred_invoke([package = move(package), batch = move(batch), files = move(files)] mutable {
+            for (size_t index = 0; index < batch.size(); ++index) {
+                auto& bytes = files[index];
+                if (bytes.has_value() && bytes->size() > batch[index].maximum_size)
+                    bytes.clear();
+                batch[index].on_file(move(bytes));
+            }
+            if (auto reads = package_reads().find(package); reads != package_reads().end())
+                reads->value.is_reading = false;
+            read_queued_files(package);
+        });
+    });
+}
+
+}
+
+void read_file(ExtensionRegistry::GxModFile const& file, u64 maximum_size, OnWallpaperFile on_file)
+{
+    auto& reads = package_reads().ensure(file.package);
+    reads.queued.append({ file.path, maximum_size, move(on_file) });
+    if (reads.is_reading)
+        return;
+    if (!reads.timer) {
+        reads.timer = Core::Timer::create_single_shot(read_gathering_delay, [package = file.package] { read_queued_files(package); });
+    }
+    if (!reads.timer->is_active())
+        reads.timer->start();
 }
 
 void forget_wallpaper_files()

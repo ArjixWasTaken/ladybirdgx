@@ -30,7 +30,14 @@ WEBVIEW_API JsonValue page_theme(JsonValue const& theme);
 // Reads a file of the active wallpaper, from memory if it was read already, and calls back on this thread with its
 // bytes, or nothing if it could not be read.
 using OnWallpaperFile = Function<void(Optional<ByteBuffer>)>;
-WEBVIEW_API void read_wallpaper_file(ExtensionRegistry::GxWallpaperFile const&, OnWallpaperFile);
+WEBVIEW_API void read_wallpaper_file(ExtensionRegistry::GxModFile const&, OnWallpaperFile);
+
+// Reads a file of a mod in the background, without keeping it, and calls back on this thread with its bytes, or nothing
+// if it could not be read or is longer than the size.
+WEBVIEW_API void read_file(ExtensionRegistry::GxModFile const&, u64 maximum_size, OnWallpaperFile);
+
+// The longest sound of a mod that the browser serves.
+constexpr u64 maximum_sound_file_size = 16 * MiB;
 
 // Forgets the files of wallpapers that were read, as the wallpaper changed.
 WEBVIEW_API void forget_wallpaper_files();

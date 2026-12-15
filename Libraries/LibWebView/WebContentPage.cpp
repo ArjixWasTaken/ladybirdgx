@@ -1893,7 +1893,13 @@ void WebContentPage::serve_gx_mod_wallpaper(URL::URL const& url, StringView meth
     if (!file.has_value())
         return refuse();
 
-    GXModAppearance::read_wallpaper_file(*file, [page = NonnullRefPtr { *this }, mime = file->mime.to_byte_string(), request_id](Optional<ByteBuffer> bytes) {
+    GXModAppearance::read_wallpaper_file(*file, gx_mod_file_responder(file->mime, request_id));
+}
+
+// Answers a request for a file of a mod with its bytes, once they are read.
+Function<void(Optional<ByteBuffer>)> WebContentPage::gx_mod_file_responder(String const& mime, i32 request_id)
+{
+    return [page = NonnullRefPtr { *this }, mime = mime.to_byte_string(), request_id](Optional<ByteBuffer> bytes) {
         if (!page->is_open())
             return;
         if (!bytes.has_value()) {
@@ -1906,13 +1912,38 @@ void WebContentPage::serve_gx_mod_wallpaper(URL::URL const& url, StringView meth
         headers.append({ "X-Content-Type-Options"sv, "nosniff"sv });
         headers.append({ "Cache-Control"sv, "no-cache"sv });
         page->async_handle_extension_resource_return(request_id, bytes.release_value(), move(headers));
-    });
+    };
+}
+
+// The page that plays the sounds of GX mods, in the browser's own view of it and no other, may load the active sounds,
+// which it names by their feature, event and place: resource://gx-mod/sound/<feature>/<event>/<index>.
+void WebContentPage::serve_gx_mod_sound(URL::URL const& url, StringView method, Optional<Web::HTML::CrossProcessId> client_document_id, i32 request_id)
+{
+    auto refuse = [&] { async_handle_extension_resource_return(request_id, {}, {}); };
+    if (method != "GET"sv || client().hosted_web_ui() != "mod-sounds"sv || !client_document_id.has_value() || !view().is_gx_mod_sounds_page())
+        return refuse();
+    auto document = hosted_document_with_id(*client_document_id);
+    if (!document || document->web_ui_host() != "mod-sounds"sv)
+        return refuse();
+    if (url.path_segment_count() != 4)
+        return refuse();
+    auto index = url.path_segment_at_index(3).to_number<size_t>();
+    if (!index.has_value())
+        return refuse();
+    auto file = Application::extension_registry().gx_sound_file(url.path_segment_at_index(1), url.path_segment_at_index(2), *index);
+    if (!file.has_value())
+        return refuse();
+
+    GXModAppearance::read_file(*file, GXModAppearance::maximum_sound_file_size, gx_mod_file_responder(file->mime, request_id));
 }
 
 void WebContentPage::did_request_extension_resource(URL::URL url, ByteString method, Optional<Web::HTML::CrossProcessId> client_document_id, Optional<URL::URL> document_url, Optional<URL::URL> url_that_redirected, ByteString web_request_type, i32 request_id)
 {
     if (url.scheme() == "resource"sv && url.serialized_host() == "gx-mod"sv) {
-        serve_gx_mod_wallpaper(url, method, client_document_id, request_id);
+        if (url.path_segment_count() > 0 && url.path_segment_at_index(0) == "sound"sv)
+            serve_gx_mod_sound(url, method, client_document_id, request_id);
+        else
+            serve_gx_mod_wallpaper(url, method, client_document_id, request_id);
         return;
     }
     auto extension = Application::extension_registry().extension_for_url(url);
@@ -5292,7 +5323,7 @@ Messages::WebContentClient::DidRequestNewWebViewResponse WebContentPage::did_req
 
     // AD-HOC: The background page of a WebExtension has no window, and nothing would show one that it opens.
     // FIXME: Open a tab through the browser UI instead, as tabs.create() does.
-    if (view().is_extension_background_page())
+    if (view().is_extension_background_page() || view().is_gx_mod_sounds_page())
         return { {}, {}, {}, {}, {}, {}, {}, Web::HTML::VisibilityState::Hidden, {} };
 
     Optional<CanonicalNavigable&> picture_in_picture_navigable;

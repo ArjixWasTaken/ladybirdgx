@@ -17,6 +17,7 @@
 #include <LibWebView/Extension.h>
 #include <LibWebView/ExtensionRegistry.h>
 #include <LibWebView/ExtensionTabs.h>
+#include <LibWebView/GXModSounds.h>
 #include <LibWebView/GXStoreFetch.h>
 #include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebContentClient.h>
@@ -167,6 +168,14 @@ void ExtensionsUI::register_mods_hub_interfaces()
                 page->load_mods_hub();
         }
         Application::the().gx_mods_did_change();
+    });
+    // NB: What the page that plays the sounds of mods reports, for tests.
+    register_interface("loadModSoundsStatus"sv, [this](auto const&) {
+        JsonObject status;
+        auto* sounds = GXModSounds::the();
+        status.set("running"sv, sounds && sounds->is_running());
+        status.set("status"sv, sounds ? sounds->status() : JsonValue {});
+        async_send_message("modSoundsStatus"_string, move(status));
     });
     register_interface("loadPreviews"sv, [this](auto const& data) {
         load_mod_previews(data);

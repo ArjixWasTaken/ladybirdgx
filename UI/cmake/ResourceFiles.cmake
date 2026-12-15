@@ -48,6 +48,8 @@ set(ABOUT_PAGES
     licenses.html
     logomark-bright.svg
     logomark-dark.svg
+    mod-sounds.html
+    mod-sounds.js
     mod-theme.js
     mods.css
     mods.html

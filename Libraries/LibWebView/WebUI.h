@@ -40,6 +40,8 @@ public:
         StringView host;
         StringView title;
         PageType type;
+        // Whether about:about and the address bar offer the page, which a page that only the browser opens is not.
+        bool listed { true };
     };
 
     static Vector<Page> pages();

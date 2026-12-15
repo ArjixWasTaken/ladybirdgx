@@ -250,6 +250,8 @@ public:
     // What the browser applies of GX mods changed: the colors of the active theme, or the active wallpaper. See
     // gx_appearance().
     virtual void gx_appearance_did_change() { }
+    // Whether this process plays the sounds of GX mods, which only the browser process that has the UI's windows does.
+    virtual bool plays_gx_mod_sounds() const { return false; }
     // Asks the user whether to install the extension, which the UI answers with answer_extension_install(). A browser
     // without a UI installs nothing.
     virtual void show_extension_install_prompt(ExtensionInstallPrompt const&);

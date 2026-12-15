@@ -917,6 +917,25 @@ pub fn wallpaper_media_type(path: &str) -> Option<(WallpaperMedia, &'static str)
     })
 }
 
+/// The MIME type of a sound of a mod, by its extension. A file of another type is not played.
+pub fn sound_media_type(path: &str) -> Option<&'static str> {
+    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        _ => return None,
+    })
+}
+
+/// Whether a mod's name of a sound's event, such as "TAB_INSERT", is one that the browser can put in a URL.
+pub fn is_valid_sound_event(event: &str) -> bool {
+    let mut characters = event.chars();
+    characters.next().is_some_and(|first| first.is_ascii_uppercase())
+        && event.len() <= 32
+        && characters.all(|character| character.is_ascii_uppercase() || character.is_ascii_digit() || character == '_')
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WallpaperMedia {
     Video,
@@ -1736,5 +1755,17 @@ pub(crate) mod tests {
             ..theme
         };
         assert_eq!(complete_theme_colors(&empty), None);
+    }
+
+    #[test]
+    fn sounds_are_only_audio_and_events_are_plain_names() {
+        assert_eq!(sound_media_type("sound/a.MP3"), Some("audio/mpeg"));
+        assert_eq!(sound_media_type("a.wav"), Some("audio/wav"));
+        assert_eq!(sound_media_type("a.html"), None);
+        assert!(is_valid_sound_event("TAB_INSERT"));
+        assert!(is_valid_sound_event("A1"));
+        for event in ["", "tab", "_X", "A/B", "A B", &"A".repeat(33)] {
+            assert!(!is_valid_sound_event(event), "{event}");
+        }
     }
 }

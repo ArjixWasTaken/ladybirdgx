@@ -22,6 +22,7 @@
 #include <LibWebView/ExtensionMenus.h>
 #include <LibWebView/ExtensionPopup.h>
 #include <LibWebView/ExtensionTabs.h>
+#include <LibWebView/GXModSounds.h>
 #include <LibWebView/GamepadManager.h>
 #include <LibWebView/PageHost.h>
 #include <LibWebView/PageTranslation.h>
@@ -700,6 +701,24 @@ void ConnectionFromUI::finish_prepared_close(u64 close_id)
 {
     if (auto close = m_prepared_closes.take(close_id); close.has_value())
         (*close)();
+}
+
+void ConnectionFromUI::gx_mod_sound(String event)
+{
+    if (auto* sounds = WebView::GXModSounds::the())
+        sounds->play(event);
+}
+
+void ConnectionFromUI::gx_mod_activity(float amount)
+{
+    if (auto* sounds = WebView::GXModSounds::the())
+        sounds->add_activity(amount);
+}
+
+void ConnectionFromUI::gx_mod_sound_context(bool focused, bool private_focused)
+{
+    if (auto* sounds = WebView::GXModSounds::the())
+        sounds->set_context(focused, private_focused);
 }
 
 void ConnectionFromUI::add_web_ui_page(String host, String title)

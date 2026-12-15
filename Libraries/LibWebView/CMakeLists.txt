@@ -56,6 +56,7 @@ set(SOURCES
     FontServiceHost.cpp
     GXStore.cpp
     GXModAppearance.cpp
+    GXModSounds.cpp
     GXStoreFetch.cpp
     GamepadManager.cpp
     HeadlessWebView.cpp
@@ -145,6 +146,7 @@ set(SOURCES
     WebUI/CertificateUI.cpp
     WebUI/CrashReportsUI.cpp
     WebUI/ExtensionsUI.cpp
+    WebUI/ModSoundsUI.cpp
     WebUI/SupportUI.cpp
     WebUI/SettingsUI.cpp
     WebWorkerClient.cpp
