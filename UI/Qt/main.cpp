@@ -139,6 +139,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
         Ladybird::SystemAppearance::the().apply_interface_theme(Ladybird::Application::settings().appearance().interface_theme);
         // NB: A GX mod's theme is there before the color theme, so that the first window shows its colors at once.
         Ladybird::SystemAppearance::the().apply_mod_theme(Ladybird::Application::gx_mod_theme());
+        Ladybird::Application::apply_gx_mod_sounds();
         Ladybird::SystemAppearance::the().apply_color_theme(Ladybird::Application::settings().appearance().color_theme);
 
         app->on_open_file = [&](auto const& file_url) {

@@ -30,6 +30,7 @@
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
 #include <UI/Qt/Menu.h>
+#include <UI/Qt/ModSounds.h>
 #include <UI/Qt/Motion.h>
 #include <UI/Qt/Popover.h>
 #include <UI/Qt/RemoteDownloads.h>
@@ -943,6 +944,7 @@ Tab& BrowserWindow::create_new_tab(Web::HTML::ActivateTab activate_tab, Optional
     cancel_window_close_preflight();
     if (!hub_view_id.has_value())
         return create_new_tab(activate_tab, TabLocation::end());
+    ModSounds::the().tab_opened();
 
     auto* tab = new Tab(this, hub_view_id);
 
@@ -1011,6 +1013,7 @@ bool BrowserWindow::has_chrome_in_titlebar()
 Tab& BrowserWindow::create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocation location, Optional<SessionStore::ReopenedTab> reopened)
 {
     cancel_window_close_preflight();
+    ModSounds::the().tab_opened();
     return insert_new_tab(*new Tab(this), activate_tab, location, AK::move(reopened));
 }
 
@@ -1429,6 +1432,7 @@ bool BrowserWindow::close_tab(int index, SessionStore::KeepForReopening keep_for
         auto batch = batch_reports_to_hub();
         m_tabs_container->remove_tab(index);
     }
+    ModSounds::the().tab_closed();
     if (auto session_tab_id = tab->session_tab_id(); session_tab_id.has_value()) {
         SessionStore::TabClosed closed {
             .tab_id = *session_tab_id,

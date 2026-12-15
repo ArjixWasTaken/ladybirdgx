@@ -232,6 +232,7 @@ function renderDrawer() {
         return;
     }
     document.querySelector("#drawer-title").textContent = feature.name;
+    renderVolume(feature);
     drawerSwitch.checked = feature.enabled && feature.available;
     drawerSwitch.disabled = !feature.available;
     document.querySelector("#drawer-empty").hidden = feature.available;
@@ -276,6 +277,40 @@ function renderDrawer() {
         drawerVariants.append(group);
     }
 }
+
+// The volume of a sound feature. A drag is not interrupted by the hub that each change sends back.
+const volumeRow = document.querySelector("#drawer-volume-row");
+const volumeInput = document.querySelector("#drawer-volume");
+const volumeValue = document.querySelector("#drawer-volume-value");
+let volumeIsDragged = false;
+let volumeSentAt = 0;
+let volumeTimer = null;
+
+function renderVolume(feature) {
+    volumeRow.hidden = feature.volume === undefined;
+    if (feature.volume === undefined || volumeIsDragged) return;
+    volumeInput.value = String(Math.round(feature.volume * 100));
+    volumeValue.textContent = `${volumeInput.value}%`;
+}
+
+function sendVolume() {
+    clearTimeout(volumeTimer);
+    volumeSentAt = performance.now();
+    changeSelection({ action: "setVolume", feature: openFeatureKey, volume: Number(volumeInput.value) / 100 });
+}
+
+volumeInput.addEventListener("input", () => {
+    volumeIsDragged = true;
+    volumeValue.textContent = `${volumeInput.value}%`;
+    const wait = 120 - (performance.now() - volumeSentAt);
+    clearTimeout(volumeTimer);
+    if (wait <= 0) sendVolume();
+    else volumeTimer = setTimeout(sendVolume, wait);
+});
+volumeInput.addEventListener("change", () => {
+    volumeIsDragged = false;
+    sendVolume();
+});
 
 function openDrawer(key) {
     openFeatureKey = key;

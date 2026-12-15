@@ -116,6 +116,11 @@
                 <input id="drawer-switch" type="checkbox" switch aria-label="On" />
                 <button id="drawer-close" class="close" aria-label="Close">×</button>
             </header>
+            <label id="drawer-volume-row" class="drawer-volume" hidden>
+                <span>Volume</span>
+                <input id="drawer-volume" type="range" min="0" max="100" step="1" />
+                <output id="drawer-volume-value" for="drawer-volume"></output>
+            </label>
             <div id="drawer-variants" class="drawer-variants"></div>
             <p id="drawer-empty" class="panel-note" hidden>None of your mods have this. Get one from the store.</p>
             <a class="action-button primary" href="https://store.gx.me/" target="_blank" rel="noopener noreferrer">Get more ↗</a>

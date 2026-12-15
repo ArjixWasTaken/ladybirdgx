@@ -37,6 +37,7 @@
 #include <LibWebView/ReportSubmission.h>
 #include <UI/Qt/BackgroundTabLoader.h>
 #include <UI/Qt/BookmarksPage.h>
+#include <UI/Qt/ModSounds.h>
 #include <UI/Qt/SystemAppearance.h>
 #if defined(AK_OS_MACOS)
 #    include <AK/AtomicRefCounted.h>
@@ -1199,10 +1200,23 @@ Optional<Theme::ModTheme> Application::gx_mod_theme()
     return Theme::ModTheme { *light, *dark };
 }
 
+void Application::apply_gx_mod_sounds()
+{
+    auto is_on = [](StringView key) {
+        auto const& appearance = gx_appearance();
+        if (!appearance.is_object())
+            return false;
+        auto sounds = appearance.as_object().get("sounds"sv);
+        return sounds.has_value() && sounds->is_object() && sounds->as_object().get_bool(key).value_or(false);
+    };
+    ModSounds::the().set_active(is_on("music"sv), is_on("browser"sv), is_on("keyboard"sv));
+}
+
 void Application::set_gx_appearance(JsonValue appearance)
 {
     m_gx_appearance = move(appearance);
     SystemAppearance::the().apply_mod_theme(gx_mod_theme());
+    apply_gx_mod_sounds();
     NewTabPage::wallpaper_changed();
 }
 

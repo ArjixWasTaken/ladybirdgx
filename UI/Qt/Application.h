@@ -111,6 +111,8 @@ public:
     // What the browser applies of GX mods, as the Hub tells. See WebView::Application::gx_appearance().
     static JsonValue const& gx_appearance() { return s_the->m_gx_appearance; }
     void set_gx_appearance(JsonValue);
+    // Starts or stops following what the user does for the sounds of GX mods, as the active mods have them.
+    static void apply_gx_mod_sounds();
     // The colors of the active theme of GX mods, if it is on.
     static Optional<Theme::ModTheme> gx_mod_theme();
     static Bookmarks& bookmarks() { return *s_the->m_bookmarks; }

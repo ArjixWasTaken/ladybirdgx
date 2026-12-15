@@ -48,6 +48,7 @@ add_library(ladybird_impl STATIC
     LadybirdButton.cpp
     LocationEdit.cpp
     Menu.cpp
+    ModSounds.cpp
     NativeTextEditingLineEdit.cpp
     NativeWindowContainer.cpp
     NewTabPage.cpp

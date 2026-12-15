@@ -42,6 +42,7 @@
 #include <UI/Qt/ContextMenus.h>
 #include <UI/Qt/CrashReportReviewWidget.h>
 #include <UI/Qt/Icon.h>
+#include <UI/Qt/ModSounds.h>
 #include <UI/Qt/ReportReview.h>
 #include <UI/Qt/ScreenshotViewer.h>
 #include <UI/Qt/WebCompatReportReview.h>
@@ -830,6 +831,7 @@ static bool is_browser_reserved_shortcut(QKeyEvent const& event, QWidget const& 
 
 void WebContentView::keyPressEvent(QKeyEvent* event)
 {
+    ModSounds::the().key_pressed(*event);
     // NB: Escape is the default unlock gesture of a locked pointer, which the view takes ahead of the shortcuts below.
     if (pointer_is_locked() && event->key() == Qt::Key_Escape) {
         enqueue_native_event(Web::KeyEvent::Type::KeyDown, *event);

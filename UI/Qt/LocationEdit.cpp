@@ -15,6 +15,7 @@
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LocationEdit.h>
 #include <UI/Qt/Menu.h>
+#include <UI/Qt/ModSounds.h>
 #include <UI/Qt/Motion.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SystemAppearance.h>
@@ -1064,6 +1065,7 @@ void LocationEdit::native_text_editing_command_will_execute(Web::TextEditingComm
 
 void LocationEdit::keyPressEvent(QKeyEvent* event)
 {
+    ModSounds::the().key_pressed(*event);
     if (handle_native_text_editing_key(*event))
         return;
     if (event->key() == Qt::Key_Escape) {

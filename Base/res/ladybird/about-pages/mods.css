@@ -506,6 +506,30 @@ body {
     margin-bottom: 20px;
 }
 
+.drawer-volume {
+    display: grid;
+    grid-template-columns: auto 1fr 3.5em;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 20px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.drawer-volume[hidden] {
+    display: none;
+}
+
+.drawer-volume input {
+    width: 100%;
+    accent-color: var(--hub-accent);
+}
+
+.drawer-volume output {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
 .drawer-header h2 {
     flex: 1;
     margin: 0;
