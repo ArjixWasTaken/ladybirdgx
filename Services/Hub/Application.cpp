@@ -14,8 +14,10 @@
 #include <LibCore/EventLoop.h>
 #include <LibIPC/Decoder.h>
 #include <LibURL/URL.h>
+#include <LibWebView/CrashReportStore.h>
 #include <LibWebView/Extension.h>
 #include <LibWebView/ExtensionRegistry.h>
+#include <LibWebView/ReportSubmission.h>
 #include <LibWebView/UpdateCheck.h>
 #include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebContentClient.h>
@@ -26,6 +28,12 @@ namespace Hub {
 Application::Application(ApplicationHost* host)
     : m_host(host)
 {
+    // A report sent from about:crashes opens as an issue on the fork's repository, beside the folder that holds its
+    // files.
+    WebView::ReportSubmission::set_export_handler([this](URL::URL const& issue, ByteString const& directory) {
+        open_url_in_new_tab(issue, Web::HTML::ActivateTab::Yes);
+        (void)WebView::CrashReportStore::show_path(directory);
+    });
 }
 
 void Application::create_platform_arguments(Core::ArgsParser& args_parser)

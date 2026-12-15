@@ -261,7 +261,7 @@ WebCompatReportReview::WebCompatReportReview(WebView::WebCompatReport::Page page
         widget->setFont(font);
     }
 
-    auto* send_button = new QPushButton(tr("Send report"), m_review_page);
+    auto* send_button = new QPushButton(tr("Report on GitHub"), m_review_page);
     send_button->setObjectName("WebCompatReportSendButton");
     send_button->setDefault(true);
     auto* review_close_button = new QPushButton(tr("Cancel"), m_review_page);
@@ -495,7 +495,8 @@ void WebCompatReportReview::show_retry(String const& reason, u32 retry_number, u
 void WebCompatReportReview::show_sent()
 {
     m_progress->setValue(100);
-    show_status(tr("Report sent"), tr("Thanks for helping make the web work in " BROWSER_NAME "."), { m_back_to_site_button, m_close_button }, nullptr);
+    show_status(WebView::ReportSubmission::sends_to_server() ? tr("Report sent") : tr("Report saved"),
+        WebView::ReportSubmission::sends_to_server() ? tr("Thanks for helping make the web work in " BROWSER_NAME ".") : tr("An issue on GitHub opened in a new tab. Attach the files from the folder that opened beside it."), { m_back_to_site_button, m_close_button }, nullptr);
     m_progress->hide();
     auto sent_color = Theme::is_dark() ? QColor(0x30b14f) : QColor(0x208a3a);
     m_status_icon->setPixmap(create_chrome_icon(ChromeIcon::CheckCircle, sent_color).pixmap(QSize(40, 40), devicePixelRatioF()));

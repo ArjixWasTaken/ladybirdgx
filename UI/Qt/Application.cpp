@@ -818,6 +818,12 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
         .devtools_enabled = state.devtools_enabled,
     });
 
+    // A report that the user sends opens as an issue on the fork's repository, beside the folder that holds its files.
+    WebView::ReportSubmission::set_export_handler([this](URL::URL const& issue, ByteString const& directory) {
+        open_url_in_new_tab(issue, Web::HTML::ActivateTab::Yes, {}, WebView::IsPrivate::No);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromUtf8(directory.characters(), static_cast<qsizetype>(directory.length()))));
+    });
+
     WebView::ReportSubmission::set_post_function([](auto const& url, auto headers, auto body, auto on_response) -> Function<void()> {
         auto request_id = HubConnection::the().post_report(url, move(headers), move(body), [on_response = move(on_response)](auto response) {
             on_response({ .had_network_error = response.had_network_error, .response_code = response.response_code, .headers = move(response.headers), .body = move(response.body) });

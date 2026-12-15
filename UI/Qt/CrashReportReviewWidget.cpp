@@ -99,7 +99,7 @@ CrashReportReviewWidget::CrashReportReviewWidget(QString exit_text, QWidget* par
     m_validation->hide();
     review_layout->addWidget(m_validation);
 
-    auto* send_button = new QPushButton(tr("Send report"), m_review_page);
+    auto* send_button = new QPushButton(tr("Report on GitHub"), m_review_page);
     send_button->setObjectName("CrashReportSendButton");
     send_button->setDefault(true);
     auto* decline_button = new QPushButton(tr("Don’t send"), m_review_page);
@@ -337,7 +337,10 @@ void CrashReportReviewWidget::show_retry(String const& reason, u32 retry_number,
 void CrashReportReviewWidget::show_sent()
 {
     m_progress->setValue(100);
-    show_outcome(tr("Report sent"), tr("Thank you for helping " BROWSER_NAME "."));
+    if (WebView::ReportSubmission::sends_to_server())
+        show_outcome(tr("Report sent"), tr("Thank you for helping " BROWSER_NAME "."));
+    else
+        show_outcome(tr("Report saved"), tr("An issue on GitHub opened in a new tab. Attach the files from the folder that opened beside it."));
 }
 
 void CrashReportReviewWidget::show_declined()

@@ -14,6 +14,7 @@
 #include <LibFileSystem/FileSystem.h>
 #include <LibURL/Parser.h>
 #include <LibWebView/FaviconStore.h>
+#include <LibWebView/Repository.h>
 #include <LibWebView/URL.h>
 #include <LibWebView/Utilities.h>
 #include <UI/Qt/BookmarkStore.h>
@@ -167,8 +168,8 @@ static Vector<BookmarkItem> create_default_bookmarks()
             .date_added = now,
             .last_modified = now,
             .data = BookmarkItem::Bookmark {
-                .url = URL::Parser::basic_parse("https://github.com/LadybirdBrowser/ladybird"sv).release_value(),
-                .title = "Ladybird GitHub"_string,
+                .url = URL::Parser::basic_parse(WebView::REPOSITORY_URL).release_value(),
+                .title = "Ladybird GX GitHub"_string,
                 .favicon_hash = {},
             },
         },

@@ -21,6 +21,7 @@
 #include <LibURL/Parser.h>
 #include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebView/Application.h>
+#include <LibWebView/Repository.h>
 #include <LibWebView/Settings.h>
 #include <LibWebView/UpdateCheck.h>
 #include <LibWebView/Utilities.h>
@@ -211,9 +212,74 @@ bool is_valid_release_notes_url(URL::URL const& url)
     return url.serialize().starts_with_bytes(release_page_url({}));
 }
 
+// A release on GitHub installs where one of its files does, which its name tells. Only an AppImage or an app for macOS can
+// be downloaded from it, and any release builds from its source. There are no package repositories for the fork.
+static bool github_release_installs_on(JsonObject const& release, SystemDescription const& system)
+{
+    auto architecture = architecture_name(install_method_traits(system.install_method), system.architecture);
+    auto has_asset = [&](StringView extension) {
+        auto assets = release.get_array("assets"sv);
+        return architecture.has_value() && assets.has_value() && any_of(assets->values(), [&](JsonValue const& value) {
+            if (!value.is_object())
+                return false;
+            auto name = value.as_object().get_string("name"sv);
+            return name.has_value() && name->bytes_as_string_view().ends_with(extension) && name->bytes_as_string_view().contains(*architecture);
+        });
+    };
+
+    switch (system.install_method) {
+    case InstallMethod::AppImage:
+        return has_asset(".AppImage"sv);
+    case InstallMethod::MacOSApp:
+        return has_asset(".dmg"sv);
+    case InstallMethod::Source:
+        return true;
+    case InstallMethod::DEB:
+    case InstallMethod::Pacman:
+    case InstallMethod::RPM:
+    case InstallMethod::Flatpak:
+        return false;
+    }
+    VERIFY_NOT_REACHED();
+}
+
+// The releases of the repository on GitHub, newest first, as its REST API lists them. A release's version is its tag,
+// which may begin with a "v". Drafts and prereleases are not offered.
+static ErrorOr<Optional<AvailableUpdate>> newest_github_release_for_system(JsonArray const& releases, SystemDescription const& system)
+{
+    Optional<AvailableUpdate> newest;
+    Vector<u64> newest_version;
+    for (auto const& value : releases.values()) {
+        if (!value.is_object())
+            continue;
+        auto const& release = value.as_object();
+        if (release.get_bool("draft"sv).value_or(false) || release.get_bool("prerelease"sv).value_or(false))
+            continue;
+        auto tag = release.get_string("tag_name"sv);
+        if (!tag.has_value())
+            continue;
+        auto version = tag->bytes_as_string_view();
+        if (version.starts_with('v') || version.starts_with('V'))
+            version = version.substring_view(1);
+        auto parsed_version = parse_version(version);
+        if (!parsed_version.has_value() || !github_release_installs_on(release, system))
+            continue;
+        if (!newest.has_value() || compare_versions(*parsed_version, newest_version) > 0) {
+            auto release_notes = URL::Parser::basic_parse(release.get_string("html_url"sv).value_or({}));
+            if (release_notes.has_value() && !is_valid_release_notes_url(*release_notes))
+                release_notes.clear();
+            newest = AvailableUpdate { MUST(String::from_utf8(version)), move(release_notes), system.install_method };
+            newest_version = parsed_version.release_value();
+        }
+    }
+    return newest;
+}
+
 ErrorOr<Optional<AvailableUpdate>> newest_release_for_system(StringView releases_json, SystemDescription const& system)
 {
     auto json = TRY(JsonValue::from_string(releases_json));
+    if (json.is_array())
+        return newest_github_release_for_system(json.as_array(), system);
     if (!json.is_object())
         return Error::from_string_literal("releases.json is not a JSON object");
     auto releases = json.as_object().get_array("releases"sv);
@@ -251,93 +317,9 @@ AK::Duration time_until_next_update_check(UnixDateTime last_check, UnixDateTime 
     return interval - elapsed;
 }
 
-struct CountedPeriods {
-    bool _new { false };
-    bool day { false };
-    bool week { false };
-    bool month { false };
-};
-
-// Days, weeks and months begin at midnight UTC. Weeks start on Monday, like those of ISO 8601, and the Unix epoch fell
-// on a Thursday.
-static CountedPeriods periods_begun_since(UnixDateTime earlier, UnixDateTime now)
-{
-    auto days = [](UnixDateTime time) { return time.seconds_since_epoch() / (24 * 60 * 60); };
-    auto weeks = [&](UnixDateTime time) { return (days(time) + 3) / 7; };
-    auto month = [](UnixDateTime time) { return time.to_byte_string("%Y-%m"sv, UnixDateTime::LocalTime::No); };
-    return { .day = days(now) > days(earlier), .week = weeks(now) > weeks(earlier), .month = month(now) > month(earlier) };
-}
-
-static void append_member(StringBuilder& builder, StringView key, StringView value)
-{
-    if (!builder.is_empty())
-        builder.append(", "sv);
-    builder.append(key);
-    if (!value.is_empty())
-        builder.appendff("={}", value);
-}
-
-static void append_string_member(StringBuilder& builder, StringView key, StringView value)
-{
-    if (value.is_empty() || !all_of(value, [](char c) { return c >= 0x20 && c <= 0x7e; }))
-        return;
-
-    StringBuilder string;
-    string.append('"');
-    for (auto c : value) {
-        if (c == '"' || c == '\\')
-            string.append('\\');
-        string.append(c);
-    }
-    string.append('"');
-    append_member(builder, key, string.string_view());
-}
-
-// The header is a dictionary of structured field values (RFC 9651), which the server parses like any other. It tells
-// which kind of installation checks, and nothing that tells one installation apart from another of the same kind.
-static ByteString update_check_header(SystemDescription const& system, StringView browser_version, CountedPeriods counted)
-{
-    StringBuilder builder;
-    append_string_member(builder, "version"sv, browser_version);
-
-#    if defined(AK_OS_MACOS)
-    append_member(builder, "os"sv, "macos"sv);
-    if (system.macos_version.has_value())
-        append_string_member(builder, "os-version"sv, system.macos_version->bytes_as_string_view().find_first_split_view('.'));
-#    elif defined(AK_OS_LINUX)
-    append_member(builder, "os"sv, "linux"sv);
-    if (system.os_release.version_id.has_value()) {
-        if (auto version = version_number_from(*system.os_release.version_id); !version.is_empty())
-            append_string_member(builder, "os-version"sv, version);
-    }
-    if (system.os_release.id.has_value())
-        append_string_member(builder, "distro"sv, *system.os_release.id);
-#    elif defined(AK_OS_WINDOWS)
-    append_member(builder, "os"sv, "windows"sv);
-    if (auto windows_version = current_windows_version(); windows_version.has_value())
-        append_string_member(builder, "os-version"sv, *windows_version);
-#    endif
-
-    if (system.architecture == Architecture::X86_64)
-        append_member(builder, "arch"sv, "x86_64"sv);
-    else if (system.architecture == Architecture::AArch64)
-        append_member(builder, "arch"sv, "aarch64"sv);
-
-    append_member(builder, "pkg"sv, install_method_traits(system.install_method).name);
-    if (counted._new)
-        append_member(builder, "new"sv, {});
-    if (counted.day)
-        append_member(builder, "daily"sv, {});
-    if (counted.week)
-        append_member(builder, "weekly"sv, {});
-    if (counted.month)
-        append_member(builder, "monthly"sv, {});
-    return builder.to_byte_string();
-}
-
 String release_page_url(StringView version)
 {
-    return MUST(String::formatted("https://github.com/LadybirdBrowser/ladybird/releases/tag/{}", version));
+    return MUST(String::formatted("{}/releases/tag/{}", REPOSITORY_URL, version));
 }
 
 static AK::Duration update_check_interval()
@@ -489,19 +471,10 @@ void UpdateChecker::check(UpdateCheckTrigger trigger)
         return;
     }
 
-    // The first check of each day, week and month counts this installation once for it, and the very first check counts
-    // it for all three and marks the installation as new.
-    CountedPeriods counted;
-    if (BROWSER_IS_RELEASE_BUILD) {
-        if (auto previous_check = last_check(); previous_check.has_value())
-            counted = periods_begun_since(*previous_check, m_check_started);
-        else
-            counted = { ._new = true, .day = true, .week = true, .month = true };
-    }
-
     auto headers = HTTP::HeaderList::create();
     headers->set({ "User-Agent"sv, Web::default_user_agent });
-    headers->set({ "Ladybird-Update-Check"sv, update_check_header(describe_current_system(), BROWSER_VERSION ""sv, counted) });
+    // NB: The fork's releases are those of its repository on GitHub, which tells nothing about this installation.
+    headers->set({ "Accept"sv, "application/vnd.github+json"sv });
     m_request = client.value()->start_request("GET"sv, URL::Parser::basic_parse(RELEASES_FEED_URL).release_value(), {}, *headers, {},
         HTTP::CacheMode::NoStore, HTTP::Cookie::IncludeCredentials::No);
     if (!m_request) {

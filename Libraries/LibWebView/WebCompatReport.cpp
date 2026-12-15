@@ -15,6 +15,7 @@
 #include <LibWebCommon/WebView/PageInfo.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BuildInformation.h>
+#include <LibWebView/Repository.h>
 #include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebCompatReport.h>
 
@@ -243,7 +244,7 @@ void WebCompatReport::start_submission()
 URL::URL new_bug_report_url(BugReportDetails const& details)
 {
     StringBuilder url;
-    url.append("https://github.com/LadybirdBrowser/ladybird/issues/new?template=bug_report.yml"sv);
+    url.appendff("{}/issues/new?template=bug_report.yml", REPOSITORY_URL);
     auto append_field = [&](StringView id, StringView value) {
         url.appendff("&{}={}", id, URL::percent_encode(value, URL::PercentEncodeSet::Component));
     };

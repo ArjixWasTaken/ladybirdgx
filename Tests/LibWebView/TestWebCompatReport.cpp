@@ -12,9 +12,12 @@
 #include <AK/JsonValue.h>
 #include <AK/LexicalPath.h>
 #include <LibCore/BrowserVersion.h>
+#include <LibCore/Directory.h>
 #include <LibCore/Environment.h>
 #include <LibCore/EventLoop.h>
+#include <LibCore/File.h>
 #include <LibCore/Timer.h>
+#include <LibFileSystem/FileSystem.h>
 #include <LibTest/TestCase.h>
 #include <LibURL/Parser.h>
 #include <LibWebView/WebCompatReport.h>
@@ -232,13 +235,50 @@ TEST_CASE(web_compat_report)
     VERIFY(server.requests.size() == 1);
 
     outln("PASS: Web compatibility reports reach the report server in the format it expects");
+
+    // Without a report server, nothing is sent: the report is saved in the downloads directory, and an issue on the fork's
+    // repository is opened for it.
+    canceled_report.cancel_sending();
+    MUST(Core::Environment::unset("LADYBIRD_REPORTS_ENDPOINT"sv));
+    auto downloads = LexicalPath::join(test_directory, "downloads"sv).string();
+    MUST(Core::Directory::create(downloads, Core::Directory::CreateDirectories::Yes));
+    MUST(Core::Environment::set("XDG_DOWNLOAD_DIR"sv, downloads, Core::Environment::Overwrite::Yes));
+    VERIFY(!ReportSubmission::sends_to_server());
+
+    Optional<URL::URL> issue;
+    ByteString exported_directory;
+    ReportSubmission::set_export_handler([&](URL::URL const& url, ByteString const& directory) {
+        issue = url;
+        exported_directory = directory;
+    });
+
+    WebCompatReport exported_report { test_page() };
+    track(exported_report, outcome);
+    VERIFY(!exported_report.send("The menu does not open"_string, MUST(ByteBuffer::copy(screenshot_png.bytes())), WebCompatReport::IncludePageDumps::No).has_value());
+    Core::EventLoop::current().spin_until([&] { return outcome.is_finished(); });
+    VERIFY(outcome.sent);
+    VERIFY(server.requests.size() == 1);
+
+    VERIFY(issue.has_value());
+    auto issue_url = issue->serialize();
+    VERIFY(issue_url.starts_with_bytes("https://github.com/ArjixWasTaken/ladybirdgx/issues/new?title=Website%20issue%3A%20example.com&body="sv));
+    VERIFY(issue_url.bytes_as_string_view().contains("The%20menu%20does%20not%20open"sv));
+    VERIFY(issue_url.bytes().size() <= 8000);
+    VERIFY(LexicalPath { exported_directory }.dirname() == downloads);
+    auto saved_screenshot = MUST(MUST(Core::File::open(LexicalPath::join(exported_directory, "screenshot.png"sv).string(), Core::File::OpenMode::Read))->read_until_eof());
+    VERIFY(saved_screenshot.bytes() == screenshot_png.bytes());
+    VERIFY(FileSystem::exists(LexicalPath::join(exported_directory, "webcompat-diagnostics.txt"sv).string()));
+    VERIFY(FileSystem::exists(LexicalPath::join(exported_directory, "manifest.json"sv).string()));
+    ReportSubmission::set_export_handler({});
+
+    outln("PASS: Without a report server, a report opens as an issue on the fork, beside its saved files");
 }
 
 TEST_CASE(new_bug_report_url)
 {
     auto plain_url = WebView::new_bug_report_url({}).serialize();
     auto plain = plain_url.bytes_as_string_view();
-    EXPECT(plain.starts_with("https://github.com/LadybirdBrowser/ladybird/issues/new?template=bug_report.yml&"sv));
+    EXPECT(plain.starts_with("https://github.com/ArjixWasTaken/ladybirdgx/issues/new?template=bug_report.yml&"sv));
     EXPECT(plain.contains("&build-flags=Ladybird%20"sv));
     EXPECT(!plain.contains("sandbox"sv));
     EXPECT(!plain.contains("painting"sv));

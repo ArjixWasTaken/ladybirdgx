@@ -281,8 +281,8 @@ TEST_CASE(sending_shows_its_progress_and_outcome)
     EXPECT(child<QPushButton>(widget, "CrashReportExitButton").isVisible());
 
     widget.show_sent();
-    EXPECT_EQ(status_title(widget), "Report sent");
-    EXPECT_EQ(message.text(), "Thank you for helping " BROWSER_NAME ".");
+    EXPECT_EQ(status_title(widget), "Report saved");
+    EXPECT_EQ(message.text(), "An issue on GitHub opened in a new tab. Attach the files from the folder that opened beside it.");
 }
 
 TEST_CASE(the_full_report_is_shown_in_place_of_the_review)
