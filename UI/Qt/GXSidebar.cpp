@@ -28,6 +28,8 @@ static constexpr float METER_EASING = 0.35f;
 static constexpr int METER_FRAME_MS = 33;
 
 static constexpr auto MUSIC_FEATURE = "background_music"sv;
+// NB: Less than the room below the GX button, so that the popover ends inside the window.
+static constexpr int BOTTOM_SHADOW_MARGIN = 6;
 
 // The buttons are rounded squares with no outline, which fill in under the pointer, as those of the tab strip are.
 class SidebarButton final : public QToolButton {
@@ -307,6 +309,12 @@ GXFeaturesPopover::GXFeaturesPopover(QWidget* parent)
     : Popover(parent)
 {
     setObjectName("LadybirdGXFeaturesPopover");
+    // NB: The popover stands level with the GX button at the bottom of the window, so the room for its shadow below its
+    //     card is small: a Wayland compositor slides a popup that reaches past the screen's edge, shadow and all, and
+    //     the card would no longer meet the button.
+    auto margins = layout()->contentsMargins();
+    margins.setBottom(BOTTOM_SHADOW_MARGIN);
+    layout()->setContentsMargins(margins);
     card().setObjectName("LadybirdMessagePopover");
     setStyleSheet(ChromeStyle::message_popover_style_sheet(palette()));
 

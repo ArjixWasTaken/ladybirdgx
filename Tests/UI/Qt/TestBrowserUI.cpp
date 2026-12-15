@@ -162,6 +162,16 @@ TEST_CASE(gx_features_popover_has_a_switch_for_each_feature)
     sidebar->show_features();
     auto* popover = sidebar->features_popover();
     VERIFY(popover);
+    // NB: The card ends level with the bottom of the GX button, the size it is once shown.
+    auto* gx_button = sidebar->findChild<QWidget*>("LadybirdGXSidebarGXButton");
+    VERIFY(gx_button);
+    EXPECT(QTest::qWaitFor([&] { return popover->isVisible(); }));
+    auto card_bottom = popover->card().mapToGlobal(popover->card().rect().bottomLeft()).y();
+    auto button_bottom = gx_button->mapToGlobal(gx_button->rect().bottomLeft()).y();
+    EXPECT(abs(card_bottom - button_bottom) <= 1);
+    // NB: Nor does the popover reach far below its card, which a compositor would slide up at the screen's edge.
+    EXPECT(popover->geometry().bottom() - card_bottom <= 6);
+    EXPECT(popover->geometry().bottom() <= window.mapToGlobal(window.rect().bottomLeft()).y());
     auto switches = popover->findChildren<QCheckBox*>();
     EXPECT_EQ(switches.size(), 3);
     auto* wallpaper = popover->findChild<QCheckBox*>("LadybirdGXFeatureSwitch_wallpaper");
