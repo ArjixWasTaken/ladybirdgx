@@ -220,6 +220,8 @@ static constexpr QSize ALL_TABS_BUTTON_SIZE { 28, 26 };
 // The all-tabs button keeps 24 px clear to the first tab's straight side after it. That tab's foot reaches into the
 // gap.
 static constexpr int LADYBIRD_BUTTONS_TRAILING_GAP = 24;
+// Between the button that searches the tabs and the window controls after it.
+static constexpr int ALL_TABS_BUTTON_TRAILING_GAP = 6;
 // The open sidebar's toggle sits at the edge of its top row toward the page, a little further from the page than the
 // tabs below it. At the sidebar's narrowest, it keeps this much clear of the all-tabs button.
 // NB: The gap matches the toolbar's spacing, so the buttons keep their distance as they move between the sidebar's
@@ -3530,7 +3532,7 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     m_new_tab_button->setFocusPolicy(Qt::NoFocus);
     m_new_tab_button->installEventFilter(this);
 
-    // The all-tabs button follows the sidebar's side, and sits beside the Ladybird button with horizontal tabs.
+    // The all-tabs button, which searches the tabs, follows the sidebar's side, and ends the strip with horizontal tabs.
     auto* all_tabs_button = new ChromeHeaderButton(this);
     all_tabs_button->set_size(ALL_TABS_BUTTON_SIZE);
     m_all_tabs_button = all_tabs_button;
@@ -3538,7 +3540,7 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     m_all_tabs_button->setAutoRaise(true);
     m_all_tabs_button->setIconSize(QSize(16, 16));
     m_all_tabs_button->setFocusPolicy(Qt::NoFocus);
-    m_all_tabs_button->setToolTip(qformatted("All Tabs  {}", Application::the().search_tabs_action()->shortcut().toString(QKeySequence::NativeText)));
+    m_all_tabs_button->setToolTip(qformatted("Search Tabs  {}", Application::the().search_tabs_action()->shortcut().toString(QKeySequence::NativeText)));
     // The button stays pressed while the list is open.
     m_all_tabs_button->setCheckable(true);
     QObject::connect(m_all_tabs_button, &QToolButton::clicked, this, [this] {
@@ -5060,8 +5062,12 @@ void TabWidget::rebuild_layout_for_horizontal_tabs()
     m_tab_bar_row_layout->addWidget(m_tab_bar, 0, Qt::AlignBottom);
     m_tab_bar_row_layout->addSpacing(new_tab_button_room);
     m_tab_bar_row_layout->addStretch(1);
-    if (!window_controls_on_left())
+    // The button that searches the tabs ends the strip, before the window controls where they are on this side.
+    m_tab_bar_row_layout->addWidget(m_all_tabs_button, 0, Qt::AlignVCenter);
+    if (!window_controls_on_left()) {
+        m_tab_bar_row_layout->addSpacing(ALL_TABS_BUTTON_TRAILING_GAP);
         m_tab_bar_row_layout->addWidget(m_window_controls, 0, Qt::AlignBottom);
+    }
     place_horizontal_new_tab_button();
 }
 
@@ -5347,6 +5353,14 @@ void TabWidget::place_all_tabs_and_sidebar_toggle()
         m_vertical_tabs_toggle_button->setVisible(m_show_sidebar_button);
         place_sidebar_toggle_in_corner();
         m_toolbar->set_sidebar_footer_leading_room(sidebar_first_footer_button_x() - vertical_tabs_side_margin(true));
+    }
+
+    // NB: With horizontal tabs, the button searches the tabs from the end of the strip, beside the window controls, as
+    //     GX's does. rebuild_layout_for_horizontal_tabs() places it.
+    if (m_tab_bar->tab_layout() == TabLayout::Horizontal) {
+        if (m_all_tabs_button->parentWidget() != m_tab_bar_row)
+            m_all_tabs_button->setParent(m_tab_bar_row);
+        return;
     }
 
     if (!toolbar_is_in_sidebar()) {
@@ -5853,7 +5867,8 @@ void TabWidget::update_tab_layout()
     update_vertical_tabs_resize_handle();
     update_vertical_tabs_content_separator();
 
-    // Everything on the strip but the tab bar: its margins, the window controls, and the new tab button with its gap.
+    // Everything on the strip but the tab bar: its margins, the window controls, the button that searches the tabs, and
+    // the new tab button with its gap.
     auto margins = m_tab_bar_row_layout->contentsMargins();
     auto controls_width = margins.left() + margins.right() + HORIZONTAL_NEW_TAB_BUTTON_GAP - HORIZONTAL_TAB_END_ROOM + HORIZONTAL_NEW_TAB_BUTTON_SIZE + horizontal_tab_strip_drag_space();
     controls_width += m_ladybird_buttons->sizeHint().width() + LADYBIRD_BUTTONS_TRAILING_GAP - HORIZONTAL_TAB_END_ROOM;
@@ -5861,6 +5876,9 @@ void TabWidget::update_tab_layout()
     //     narrow for them. The minimum width below would then follow it down.
     if (!m_window_controls->isHidden())
         controls_width += m_window_controls->sizeHint().expandedTo(m_window_controls->minimumSize()).width();
+    // The button that searches the tabs, at the end of the strip.
+    if (m_all_tabs_button->parentWidget() == m_tab_bar_row && !m_all_tabs_button->isHidden())
+        controls_width += m_all_tabs_button->sizeHint().width() + (window_controls_on_left() ? 0 : ALL_TABS_BUTTON_TRAILING_GAP);
 
     auto available_for_tabs = width() - controls_width;
     auto pinned_count = m_tab_bar->pinned_tab_count();
@@ -5939,7 +5957,7 @@ void TabWidget::recreate_icons()
     update_vertical_tabs_toggle_icon();
     auto activity = ChromeStyle::window_activity(*this);
     m_new_tab_button->setIcon(create_chrome_icon(ChromeIcon::NewTab, Theme::chrome_palette(*this), activity));
-    m_all_tabs_button->setIcon(create_chrome_icon(ChromeIcon::AllTabs, Theme::chrome_palette(*this), activity));
+    m_all_tabs_button->setIcon(create_chrome_icon(ChromeIcon::Search, Theme::chrome_palette(*this), activity));
     m_bookmarks_menu_button->setIcon(create_chrome_icon(ChromeIcon::Bookmarks, Theme::chrome_palette(*this), activity));
     update_window_button_icons();
 }
