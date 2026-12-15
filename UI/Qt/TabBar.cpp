@@ -5022,6 +5022,10 @@ void TabWidget::rebuild_layout_for_horizontal_tabs()
     // NB: Without the traffic lights, the Ladybird button starts the strip, and its room for its focus ring takes part of
     //     the strip's margin.
     auto leading_margin = HORIZONTAL_TAB_STRIP_LEADING_MARGIN - (use_native_macos_window_controls() ? 0 : LADYBIRD_BUTTON_FOCUS_RING_ROOM);
+    // NB: Where the Ladybird button starts the strip above the rail, it is centered over the rail, as the head of its
+    //     column, as GX's button is over its sidebar.
+    if (m_leading_rail && !use_native_macos_window_controls() && !window_controls_on_left())
+        leading_margin = max(0, (m_leading_rail->width() - m_ladybird_button->sizeHint().width()) / 2);
     auto trailing_margin = HORIZONTAL_TAB_STRIP_TRAILING_MARGIN;
     if (!use_native_macos_window_controls() && window_controls_on_left() && m_window_controls_visible)
         swap(leading_margin, trailing_margin);

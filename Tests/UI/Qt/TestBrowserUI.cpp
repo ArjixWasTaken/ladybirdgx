@@ -112,6 +112,13 @@ TEST_CASE(gx_sidebar_runs_beside_the_page_below_the_tab_strip)
     EXPECT_EQ(top_left.x(), window.centralWidget()->mapTo(&window, QPoint(0, 0)).x());
     // NB: The Ladybird button and the tabs are above it.
     EXPECT(top_left.y() > 0);
+    // NB: The Ladybird button heads the rail's column, centered over it.
+    auto* ladybird_button = window.findChild<QWidget*>("LadybirdButton");
+    if (ladybird_button && ladybird_button->isVisible()) {
+        auto logo_center = ladybird_button->mapTo(&window, ladybird_button->rect().center()).x();
+        auto rail_center = sidebar->mapTo(&window, sidebar->rect().center()).x();
+        EXPECT(abs(logo_center - rail_center) <= 1);
+    }
     auto page_left = window.view().mapTo(&window, QPoint(0, 0)).x();
     EXPECT(page_left >= top_left.x() + GXSidebar::width);
 
