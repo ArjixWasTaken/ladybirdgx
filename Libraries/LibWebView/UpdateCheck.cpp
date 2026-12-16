@@ -49,8 +49,11 @@ static constexpr auto FIRST_START_KEY = "firstStart"sv;
 static constexpr auto LAST_CHECK_KEY = "lastCheck"sv;
 static constexpr auto SKIPPED_VERSION_KEY = "skippedVersion"sv;
 
+// The fork's versions end in "-gx", such as 2026.50.0-gx, which tells them apart from upstream's and orders them alike.
 Optional<Vector<u64>> parse_version(StringView version)
 {
+    if (version.ends_with("-gx"sv))
+        version = version.substring_view(0, version.length() - 3);
     Vector<u64> parts;
     for (auto part : version.split_view('.', SplitBehavior::KeepEmpty)) {
         if (part.is_empty() || !all_of(part, is_ascii_digit))

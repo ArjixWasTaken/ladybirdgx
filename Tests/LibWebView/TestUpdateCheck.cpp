@@ -113,6 +113,17 @@ TEST_CASE(versions_compare_by_their_numbers)
     EXPECT(!WebView::is_newer_version("14.4.0"sv, "14.4"sv));
 }
 
+TEST_CASE(versions_of_the_fork_end_in_gx)
+{
+    EXPECT_EQ(WebView::parse_version("2026.50.0-gx"sv), (Vector<u64> { 2026, 50, 0 }));
+    EXPECT(WebView::is_newer_version("2026.50.0-gx"sv, "2026.49.3-gx"sv));
+    EXPECT(WebView::is_newer_version("2026.50.1-gx"sv, "2026.50.0"sv));
+    EXPECT(!WebView::is_newer_version("2026.50.0-gx"sv, "2026.50.0-gx"sv));
+    EXPECT(!WebView::parse_version("2026.50.0-foo"sv).has_value());
+    EXPECT(!WebView::parse_version("2026.50.0-gx-gx"sv).has_value());
+    EXPECT(!WebView::parse_version("-gx"sv).has_value());
+}
+
 TEST_CASE(versions_that_are_not_numbers_are_never_newer)
 {
     EXPECT(!WebView::parse_version(""sv).has_value());
@@ -246,6 +257,8 @@ static constexpr auto GITHUB_RELEASES = R"~~~([
     {"tag_name": "v2026.52.0", "draft": true, "prerelease": false, "html_url": "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/v2026.52.0", "assets": []},
     {"tag_name": "v2026.51.0", "draft": false, "prerelease": true, "html_url": "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/v2026.51.0", "assets": []},
     {"tag_name": "nightly", "draft": false, "prerelease": false, "html_url": "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/nightly", "assets": []},
+    {"tag_name": "2026.50.2-gx", "draft": false, "prerelease": false, "html_url": "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/2026.50.2-gx",
+     "assets": [{"name": "ladybird-2026.50.2-gx-Linux-x86_64.AppImage"}, {"name": "ladybird-2026.50.2-gx-Linux-x86_64.AppImage.zsync"}]},
     {"tag_name": "v2026.50.1", "draft": false, "prerelease": false, "html_url": "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/v2026.50.1",
      "assets": [{"name": "Ladybird-GX-x86_64.AppImage"}]},
     {"tag_name": "2026.50.0", "draft": false, "prerelease": false, "html_url": "https://example.com/ArjixWasTaken/ladybirdgx/releases/tag/2026.50.0",
@@ -255,11 +268,11 @@ static constexpr auto GITHUB_RELEASES = R"~~~([
 TEST_CASE(the_newest_github_release_is_offered_without_drafts_or_prereleases)
 {
     auto release = MUST(WebView::newest_release_for_system(GITHUB_RELEASES, linux_system(InstallMethod::Source, Architecture::Other)));
-    EXPECT_EQ(release->version, "2026.50.1"sv);
-    EXPECT_EQ(release->release_notes->serialize(), "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/v2026.50.1"sv);
+    EXPECT_EQ(release->version, "2026.50.2-gx"sv);
 
     release = MUST(WebView::newest_release_for_system(GITHUB_RELEASES, linux_system(InstallMethod::AppImage, Architecture::X86_64)));
-    EXPECT_EQ(release->version, "2026.50.1"sv);
+    EXPECT_EQ(release->version, "2026.50.2-gx"sv);
+    EXPECT_EQ(release->release_notes->serialize(), "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/2026.50.2-gx"sv);
 
     // A release links only to the fork's own release notes.
     release = MUST(WebView::newest_release_for_system(GITHUB_RELEASES, linux_system(InstallMethod::AppImage, Architecture::AArch64)));
