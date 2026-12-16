@@ -302,6 +302,9 @@ static QPointer<TabWidget> s_active_tab_drag_source;
 static QPointer<Tab> s_active_tab_dragged_tab;
 static QPointer<TabWidget> s_pending_tab_drop_target;
 static int s_pending_tab_drop_index { -1 };
+// A tab dropped on the page area splits the screen with the tab shown there.
+static Optional<SplitSide> s_pending_split_side;
+static QPointer<Tab> s_pending_split_beside;
 // A tab dragged in a window of its own stays in that window's strip, rather than leaving a gap there.
 static bool s_dragged_tab_has_own_window { false };
 
@@ -2001,6 +2004,7 @@ void TabBar::mousePressEvent(QMouseEvent* event)
 
     // NB: QTabBar finds the pressed tab without our scroll offset, so we select it ourselves.
     if (pressed_tab >= 0 && event->button() == Qt::LeftButton) {
+        m_current_tab_before_press = m_tab_widget ? m_tab_widget->tab(currentIndex()) : nullptr;
         setCurrentIndex(pressed_tab);
     } else if (event->button() == Qt::LeftButton && start_window_move()) {
         event->accept();
@@ -2961,6 +2965,7 @@ void TabBar::drag_tab_loose(Tab& tab, QPixmap card)
     s_active_tab_dragged_tab = dragged_tab;
     s_pending_tab_drop_target = nullptr;
     s_pending_tab_drop_index = -1;
+    s_pending_split_side = {};
     update_tab_button_geometry();
     update();
 
@@ -2984,6 +2989,8 @@ void TabBar::drag_tab_loose(Tab& tab, QPixmap card)
     auto was_canceled = cancellation_filter.was_canceled();
 
     auto drop_target = s_pending_tab_drop_target;
+    auto split_side = s_pending_split_side;
+    auto split_beside = s_pending_split_beside;
 
     // The drag runs an event loop of its own, in which a page can close the window this tab bar is in.
     if (!tab_bar) {
@@ -2991,6 +2998,8 @@ void TabBar::drag_tab_loose(Tab& tab, QPixmap card)
         s_active_tab_dragged_tab = nullptr;
         s_pending_tab_drop_target = nullptr;
         s_pending_tab_drop_index = -1;
+        s_pending_split_side = {};
+        s_pending_split_side = {};
         if (drop_target)
             drop_target->tab_bar()->clear_drop_preview();
         return;
@@ -2999,8 +3008,11 @@ void TabBar::drag_tab_loose(Tab& tab, QPixmap card)
     if (auto* source_window = qobject_cast<BrowserWindow*>(window()); source_window && dragged_tab) {
         if (auto current_index = source_window->tab_index(dragged_tab); current_index >= 0) {
             if (action == Qt::MoveAction && drop_target) {
-                if (auto* target_window = qobject_cast<BrowserWindow*>(drop_target->window()))
+                if (auto* target_window = qobject_cast<BrowserWindow*>(drop_target->window())) {
                     source_window->move_tab_to_window(current_index, *target_window, s_pending_tab_drop_index);
+                    if (split_side.has_value() && split_beside && dragged_tab)
+                        target_window->split_with_dropped_tab(*dragged_tab, *split_beside, *split_side);
+                }
             } else if (!drop_target && !was_canceled && m_tab_widget->count() > 1) {
                 source_window->detach_tab_to_new_window(current_index, QCursor::pos());
             }
@@ -3011,6 +3023,7 @@ void TabBar::drag_tab_loose(Tab& tab, QPixmap card)
     s_active_tab_dragged_tab = nullptr;
     s_pending_tab_drop_target = nullptr;
     s_pending_tab_drop_index = -1;
+    s_pending_split_side = {};
     m_pressed_tab = nullptr;
 
     // The dropped tab has taken its place in the target's layout by now, so the tabs can go back to their own places.
@@ -3043,6 +3056,7 @@ void TabBar::start_strip_drag(int index)
     s_active_tab_dragged_tab = m_tab_widget->tab(index);
     s_pending_tab_drop_target = nullptr;
     s_pending_tab_drop_index = -1;
+    s_pending_split_side = {};
 
     m_strip_drag_card->show();
     m_strip_drag_card->raise();
@@ -3159,23 +3173,30 @@ void TabBar::drag_tab_in_own_window(Tab& tab)
     s_dragged_tab_has_own_window = true;
     s_pending_tab_drop_target = nullptr;
     s_pending_tab_drop_index = -1;
+    s_pending_split_side = {};
 
     auto action = drag->exec(Qt::MoveAction, Qt::MoveAction);
 
     auto drop_target = s_pending_tab_drop_target;
     auto drop_index = s_pending_tab_drop_index;
+    auto split_side = s_pending_split_side;
+    auto split_beside = s_pending_split_beside;
     s_active_tab_drag_source = nullptr;
     s_active_tab_dragged_tab = nullptr;
     s_dragged_tab_has_own_window = false;
     s_pending_tab_drop_target = nullptr;
     s_pending_tab_drop_index = -1;
+    s_pending_split_side = {};
 
     // A tab dropped on another window's strip joins that window. Dropped anywhere else, it stays in its own window.
     // NB: Moving the window's last tab away closes the window, which may be the one this tab bar is in.
     if (action == Qt::MoveAction && drop_target && dragged_tab && drop_target != &tab_widget) {
         if (auto* target_window = qobject_cast<BrowserWindow*>(drop_target->window())) {
-            if (auto current_index = dragged_window->tab_index(dragged_tab); current_index >= 0)
+            if (auto current_index = dragged_window->tab_index(dragged_tab); current_index >= 0) {
                 dragged_window->move_tab_to_window(current_index, *target_window, drop_index);
+                if (split_side.has_value() && split_beside && dragged_tab)
+                    target_window->split_with_dropped_tab(*dragged_tab, *split_beside, *split_side);
+            }
         }
     }
     if (drop_target)
@@ -5078,6 +5099,7 @@ void TabWidget::dragEnterEvent(QDragEnterEvent* event)
 void TabWidget::dragLeaveEvent(QDragLeaveEvent* event)
 {
     m_tab_bar->hide_drop_preview();
+    hide_split_drop_zone();
     QWidget::dragLeaveEvent(event);
 }
 
@@ -5090,7 +5112,58 @@ void TabWidget::dragMoveEvent(QDragMoveEvent* event)
 // strip.
 void TabWidget::dropEvent(QDropEvent* event)
 {
+    // A tab dropped on the page area splits the screen with the tab shown there, on the side it was dropped on.
+    if (auto drop = split_drop_at(*this, event->position().toPoint()); drop.has_value()) {
+        hide_split_drop_zone();
+        auto beside_index = index_of(drop->beside);
+        accept_tab_drop(event, drop->side == SplitSide::Right ? beside_index + 1 : beside_index);
+        if (event->isAccepted()) {
+            s_pending_split_side = drop->side;
+            s_pending_split_beside = drop->beside;
+        }
+        return;
+    }
+    hide_split_drop_zone();
     accept_tab_drop(event, m_tab_bar->drop_index_at(m_tab_bar->mapFrom(this, event->position().toPoint())));
+}
+
+Optional<TabWidget::SplitDrop> TabWidget::split_drop_at(QWidget const& target, QPoint position)
+{
+    auto* dragged = s_active_tab_dragged_tab.data();
+    if (!dragged || dragged->is_pinned() || !m_tab_bar_visible)
+        return {};
+    auto position_in_row = m_page_row->mapFrom(window(), target.mapTo(window(), position));
+    if (!m_page_row->rect().contains(position_in_row))
+        return {};
+    auto side = position_in_row.x() < m_page_row->width() / 2 ? SplitSide::Left : SplitSide::Right;
+
+    // The dropped tab goes beside the page that stays: of a split screen, the pane on the other side.
+    Tab* beside = nullptr;
+    if (m_shown_split.has_value())
+        beside = side == SplitSide::Left ? m_shown_split->right : m_shown_split->left;
+    else
+        beside = tab(m_tab_bar->currentIndex());
+    // NB: Pressing the dragged tab selected it, so the page area goes back to the tab that was shown before.
+    if (beside == dragged && !m_shown_split.has_value()) {
+        auto* before = m_tab_bar->current_tab_before_press();
+        if (!before || before == dragged || index_of(before) < 0)
+            return {};
+        set_current_tab(before);
+        beside = before;
+    }
+    if (!beside || beside == dragged || beside->is_pinned() || (m_shown_split.has_value() && (m_shown_split->left == dragged || m_shown_split->right == dragged)))
+        return {};
+    return SplitDrop { side, beside };
+}
+
+void TabWidget::hide_split_drop_zone()
+{
+    if (!m_page_row->drop_preview().has_value())
+        return;
+    m_page_row->set_drop_preview({});
+    // NB: The panes show their pages again as the zone goes.
+    if (m_shown_split.has_value())
+        show_split_pane_tab(m_shown_split->right);
 }
 
 bool TabWidget::eventFilter(QObject* watched, QEvent* event)
@@ -5313,10 +5386,19 @@ void TabWidget::accept_tab_drag(QDragMoveEvent* event, QWidget* target)
 
     if (!tab_drop_area_contains(*target, event->position().toPoint())) {
         m_tab_bar->hide_drop_preview();
+        // Over the page area, the half that the tab would take shows the drop zone, as in GX.
+        if (auto drop = split_drop_at(*target, event->position().toPoint()); drop.has_value()) {
+            m_page_row->set_drop_preview(drop->side);
+            event->setDropAction(Qt::MoveAction);
+            event->accept();
+            return;
+        }
+        hide_split_drop_zone();
         event->ignore();
         return;
     }
 
+    hide_split_drop_zone();
     m_tab_bar->update_drop_preview(m_tab_bar->mapFrom(target, event->position().toPoint()));
     event->setDropAction(Qt::MoveAction);
     event->accept();
@@ -5324,6 +5406,7 @@ void TabWidget::accept_tab_drag(QDragMoveEvent* event, QWidget* target)
 
 void TabWidget::accept_tab_drop(QDropEvent* event, int index)
 {
+    s_pending_split_side = {};
     if (!target_can_accept_tab_drop(*this, *event)) {
         event->ignore();
         return;

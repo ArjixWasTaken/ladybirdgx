@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/SplitScreen.h>
 #include <UI/Qt/Theme.h>
 
@@ -14,10 +15,72 @@
 
 namespace Ladybird {
 
+static constexpr int SPLIT_DROP_ZONE_MARGIN = 6;
+
 int split_screen_left_width(int width, float fraction)
 {
     auto shared = max(0, width - SPLIT_SCREEN_GAP);
     return qRound(shared * clamp(fraction, SPLIT_SCREEN_MINIMUM_FRACTION, SPLIT_SCREEN_MAXIMUM_FRACTION));
+}
+
+SplitDropZone::SplitDropZone(QWidget* parent)
+    : QWidget(parent)
+{
+    setObjectName("LadybirdSplitDropZone");
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setAccessibleName("Drop tab here to split screen");
+}
+
+void SplitDropZone::paintEvent(QPaintEvent*)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    auto const& chrome = Theme::chrome(*this);
+    auto accent = ChromeStyle::chrome_accent();
+
+    // A panel tinted with the accent, with room around it, as in GX.
+    auto panel = QRectF(rect()).adjusted(SPLIT_DROP_ZONE_MARGIN, SPLIT_DROP_ZONE_MARGIN, -SPLIT_DROP_ZONE_MARGIN, -SPLIT_DROP_ZONE_MARGIN);
+    auto fill = accent;
+    fill.setAlphaF(0.22);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(chrome.toolbar);
+    painter.drawRoundedRect(panel, 10, 10);
+    painter.setBrush(fill);
+    painter.drawRoundedRect(panel, 10, 10);
+
+    // NB: The icon and the words sit low at the panel's start, and shrink with a narrow panel.
+    auto inset = min(88.0, panel.width() / 8);
+    auto left = panel.left() + inset;
+    auto heading_font = font();
+    heading_font.setPixelSize(clamp(qRound(panel.width() / 16), 16, 32));
+    heading_font.setWeight(QFont::DemiBold);
+    auto text_font = font();
+    text_font.setPixelSize(clamp(qRound(panel.width() / 40), 12, 16));
+    auto text_width = panel.right() - inset - left;
+    auto heading_rect = QFontMetricsF(heading_font).boundingRect(QRectF(0, 0, text_width, 1000), Qt::TextWordWrap, "Use two tabs simultaneously");
+    auto text_height = QFontMetricsF(text_font).height();
+    auto bottom = panel.bottom() - min(88.0, panel.height() / 8);
+    auto text_top = bottom - text_height;
+    auto heading_top = text_top - 12 - heading_rect.height();
+
+    // Two panes, one drawn and one to come.
+    auto icon_height = 60.0;
+    auto icon_top = heading_top - 40 - icon_height;
+    QPen icon_pen(chrome.text, 2);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(icon_pen);
+    painter.drawRoundedRect(QRectF(left, icon_top, 28, icon_height), 4, 4);
+    icon_pen.setStyle(Qt::DashLine);
+    icon_pen.setDashPattern({ 2, 2 });
+    painter.setPen(icon_pen);
+    painter.drawRoundedRect(QRectF(left + 38, icon_top, 28, icon_height), 4, 4);
+
+    painter.setPen(chrome.text);
+    painter.setFont(heading_font);
+    painter.drawText(QRectF(left, heading_top, text_width, heading_rect.height()), Qt::TextWordWrap, "Use two tabs simultaneously");
+    painter.setFont(text_font);
+    painter.setPen(chrome.muted);
+    painter.drawText(QRectF(left, text_top, text_width, text_height), Qt::AlignLeft, "Drop tab here to split screen");
 }
 
 SplitPageRow::SplitPageRow(QWidget& left, QWidget& right, QWidget* parent)
@@ -28,13 +91,21 @@ SplitPageRow::SplitPageRow(QWidget& left, QWidget& right, QWidget* parent)
     left.setParent(this);
     right.setParent(this);
     right.hide();
+    m_drop_zone = new SplitDropZone(this);
+    m_drop_zone->hide();
 }
 
 void SplitPageRow::set_split(Optional<float> fraction)
 {
     m_fraction = fraction;
-    if (m_right)
-        m_right->setVisible(fraction.has_value());
+    lay_out();
+}
+
+void SplitPageRow::set_drop_preview(Optional<SplitSide> side)
+{
+    if (m_drop_preview == side)
+        return;
+    m_drop_preview = side;
     lay_out();
 }
 
@@ -58,13 +129,40 @@ void SplitPageRow::lay_out()
 {
     if (!m_left || !m_right)
         return;
-    if (!m_fraction.has_value()) {
+    if (!m_fraction.has_value() && !m_drop_preview.has_value()) {
+        m_right->hide();
+        m_drop_zone->hide();
+        m_left->show();
         m_left->setGeometry(rect());
         return;
     }
-    auto left_width = split_screen_left_width(width(), *m_fraction);
-    m_left->setGeometry(0, 0, left_width, height());
-    m_right->setGeometry(left_width + SPLIT_SCREEN_GAP, 0, max(0, width() - left_width - SPLIT_SCREEN_GAP), height());
+    auto left_width = split_screen_left_width(width(), m_fraction.value_or(0.5f));
+    QRect left_rect { 0, 0, left_width, height() };
+    QRect right_rect { left_width + SPLIT_SCREEN_GAP, 0, max(0, width() - left_width - SPLIT_SCREEN_GAP), height() };
+    if (!m_drop_preview.has_value()) {
+        m_drop_zone->hide();
+        m_left->show();
+        m_right->show();
+        m_left->setGeometry(left_rect);
+        m_right->setGeometry(right_rect);
+        return;
+    }
+
+    // NB: A page shown alone makes way for the drop zone. Of a split screen, the pane on the zone's side makes way.
+    auto drops_left = m_drop_preview == SplitSide::Left;
+    m_drop_zone->setGeometry(drops_left ? left_rect : right_rect);
+    m_drop_zone->show();
+    m_drop_zone->raise();
+    if (m_fraction.has_value()) {
+        m_left->setGeometry(left_rect);
+        m_right->setGeometry(right_rect);
+        m_left->setVisible(!drops_left);
+        m_right->setVisible(drops_left);
+    } else {
+        m_left->setGeometry(drops_left ? right_rect : left_rect);
+        m_left->show();
+        m_right->hide();
+    }
 }
 
 SplitGrip::SplitGrip(QWidget* parent)

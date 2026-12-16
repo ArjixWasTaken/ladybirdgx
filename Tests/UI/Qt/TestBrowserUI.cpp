@@ -18,6 +18,7 @@
 #include <UI/Qt/GXSidebar.h>
 #include <UI/Qt/NewTabPage.h>
 #include <UI/Qt/SharedNewTab.h>
+#include <UI/Qt/SplitScreen.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SystemAppearance.h>
 #include <UI/Qt/Tab.h>
@@ -34,6 +35,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QRadioButton>
@@ -757,6 +759,83 @@ TEST_CASE(split_screen_shows_two_tabs_side_by_side)
     EXPECT(!left->split_id().has_value());
     EXPECT(!right->split_id().has_value());
     EXPECT(!tab_widget.shown_split().has_value());
+}
+
+TEST_CASE(a_tab_dragged_onto_the_page_shows_where_it_would_split_the_screen)
+{
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
+    window.resize(1200, 700);
+    auto& tab_widget = window.tab_widget();
+    auto* tab_bar = tab_widget.tab_bar();
+    auto* shown = window.tab_at(0);
+    auto* dragged = window.tab_at(2);
+    window.activate_tab(0);
+    EXPECT(QTest::qWaitFor([&] { return window.isVisible() && shown->is_loaded(); }));
+
+    // Pressing the tab selects it, and moving the pointer a little along the strip drags it.
+    auto press_at = tab_bar->tabRect(2).center();
+    auto send_mouse = [&](QEvent::Type type, QPoint position, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, QPointF(position), QPointF(tab_bar->mapToGlobal(position)), Qt::LeftButton, buttons, Qt::NoModifier);
+        QApplication::sendEvent(tab_bar, &event);
+    };
+    send_mouse(QEvent::MouseButtonPress, press_at, Qt::LeftButton);
+    EXPECT_EQ(window.current_tab(), dragged);
+    // NB: The drag follows where the pointer is, which stays in the strip.
+    QCursor::setPos(tab_bar->mapToGlobal(press_at + QPoint(30, 0)));
+    EXPECT(QTest::qWaitFor([&] { return QCursor::pos() == tab_bar->mapToGlobal(press_at + QPoint(30, 0)); }));
+    send_mouse(QEvent::MouseMove, press_at + QPoint(30, 0), Qt::LeftButton);
+
+    QMimeData mime_data;
+    mime_data.setData("application/x-ladybird-tab", QByteArray {});
+    auto page_point = [&](qreal x_fraction) {
+        auto& view = shown->view();
+        return tab_widget.mapFrom(&window, view.mapTo(&window, QPoint(qRound(view.width() * x_fraction), view.height() / 2)));
+    };
+    // NB: Qt passes on a drag's moves only to a widget that the drag has entered.
+    auto entered = false;
+    auto drag_to = [&](QPoint position) {
+        if (!exchange(entered, true)) {
+            QDragEnterEvent event(QPointF(position), Qt::MoveAction, &mime_data, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(&tab_widget, &event);
+            return event.isAccepted();
+        }
+        QDragMoveEvent event(QPointF(position), Qt::MoveAction, &mime_data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&tab_widget, &event);
+        return event.isAccepted();
+    };
+
+    // Over the page, the half under the pointer shows the drop zone, beside the tab that was shown before the press.
+    auto right_half = page_point(0.75);
+    EXPECT(drag_to(right_half));
+    EXPECT_EQ(window.current_tab(), shown);
+    auto* zone = tab_widget.findChild<QWidget*>("LadybirdSplitDropZone");
+    VERIFY(zone);
+    EXPECT(zone->isVisible());
+    EXPECT(zone->mapTo(&window, QPoint()).x() > shown->view().mapTo(&window, QPoint()).x());
+    EXPECT(shown->view().width() < tab_widget.width() / 2 + 10);
+    if (auto path = qgetenv("LADYBIRD_SPLIT_SCREEN_SCREENSHOT"); !path.isEmpty())
+        window.grab().save(QString::fromUtf8(path) + "-drop-zone.png");
+
+    // Moving to the other half moves the zone there.
+    EXPECT(drag_to(page_point(0.1)));
+    EXPECT(zone->isVisible());
+    EXPECT(zone->mapTo(&window, QPoint()).x() < shown->view().mapTo(&window, QPoint()).x());
+
+    // Leaving the page area puts the page back as it was.
+    QDragLeaveEvent leave;
+    QApplication::sendEvent(&tab_widget, &leave);
+    EXPECT(!zone->isVisible());
+    EXPECT(shown->view().width() > tab_widget.width() / 2);
+    send_mouse(QEvent::MouseButtonRelease, press_at, Qt::NoButton);
+
+    // A tab dropped on the left half takes that side, beside the tab shown there, and is current.
+    window.split_with_dropped_tab(*dragged, *shown, SplitSide::Left);
+    auto const& split = tab_widget.shown_split();
+    VERIFY(split.has_value());
+    EXPECT_EQ(split->left, dragged);
+    EXPECT_EQ(split->right, shown);
+    EXPECT_EQ(window.current_tab(), dragged);
+    EXPECT_EQ(window.tab_index(dragged) + 1, window.tab_index(shown));
 }
 
 static bool shows_shared_new_tab(BrowserWindow& window, Tab& tab)

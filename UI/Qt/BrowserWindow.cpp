@@ -2113,6 +2113,25 @@ void BrowserWindow::split_with_current_tab(Tab& tab)
         m_tabs_container->set_current_tab(&tab);
 }
 
+void BrowserWindow::split_with_dropped_tab(Tab& dropped, Tab& beside, SplitSide side)
+{
+    if (&dropped == &beside || tab_index(&dropped) < 0 || tab_index(&beside) < 0)
+        return;
+    // NB: The tab beside keeps its place, and a split it was in ends.
+    if (auto split_id = beside.split_id(); split_id.has_value())
+        end_split(*split_id);
+    if (side == SplitSide::Left) {
+        auto beside_index = tab_index(&beside);
+        auto dropped_index = tab_index(&dropped);
+        if (dropped_index != beside_index - 1)
+            move_tab(dropped_index, dropped_index < beside_index ? beside_index - 1 : beside_index);
+        create_split(dropped, beside);
+    } else {
+        create_split(beside, dropped);
+    }
+    m_tabs_container->set_current_tab(&dropped);
+}
+
 void BrowserWindow::end_split(u64 split_id)
 {
     for (int index = 0; index < m_tabs_container->count(); ++index) {

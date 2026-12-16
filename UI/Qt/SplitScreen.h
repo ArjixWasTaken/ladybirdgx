@@ -22,6 +22,21 @@ static constexpr float SPLIT_SCREEN_MAXIMUM_FRACTION = 0.8f;
 // The left pane's width of a split screen as wide, as the panes and their toolbars share it.
 int split_screen_left_width(int width, float fraction);
 
+// The side of the page area that a tab dropped on it takes, beside the page shown there.
+enum class SplitSide : u8 {
+    Left,
+    Right,
+};
+
+// The half of the page area that a tab dragged over it would take, as in GX.
+class SplitDropZone final : public QWidget {
+public:
+    explicit SplitDropZone(QWidget* parent);
+
+private:
+    virtual void paintEvent(QPaintEvent*) override;
+};
+
 // The row of the page area: the page of the current tab alone, or the pages of a split screen side by side.
 class SplitPageRow final : public QWidget {
 public:
@@ -30,6 +45,11 @@ public:
     // Shows the right pane beside the left, which takes the fraction of the row, or the left alone.
     void set_split(Optional<float> fraction);
     Optional<float> split() const { return m_fraction; }
+    // While a tab is dragged over the row, the half it would take shows the drop zone, and the page shown there makes
+    // way for it.
+    void set_drop_preview(Optional<SplitSide>);
+    Optional<SplitSide> drop_preview() const { return m_drop_preview; }
+    SplitDropZone& drop_zone() const { return *m_drop_zone; }
 
     virtual QSize sizeHint() const override;
     virtual QSize minimumSizeHint() const override;
@@ -41,6 +61,8 @@ private:
     QPointer<QWidget> m_left;
     QPointer<QWidget> m_right;
     Optional<float> m_fraction;
+    Optional<SplitSide> m_drop_preview;
+    SplitDropZone* m_drop_zone { nullptr };
 };
 
 // The grip between the toolbars of a split screen: dragging it resizes the panes, double-clicking it shares the page

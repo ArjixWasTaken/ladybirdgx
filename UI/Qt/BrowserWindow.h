@@ -249,6 +249,8 @@ public:
     u64 create_split(Tab& left, Tab& right);
     // Splits the tab with the current one, beside it on its right, and makes it current, as GX's tab menu does.
     void split_with_current_tab(Tab&);
+    // A tab dropped on the page area takes the side it was dropped on, beside the tab shown there.
+    void split_with_dropped_tab(Tab& dropped, Tab& beside, SplitSide);
     void end_split(u64 split_id);
     void swap_split(u64 split_id);
     void set_split_fraction(u64 split_id, float);

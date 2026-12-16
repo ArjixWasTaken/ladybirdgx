@@ -67,6 +67,7 @@ class TabBarButton;
 class TabCaptureIndicator;
 class TabWidget;
 class SplitGrip;
+enum class SplitSide : u8;
 class SplitPageRow;
 class WindowControlsReveal;
 
@@ -128,6 +129,7 @@ public:
     // The divider between the two tabs of a split screen in the strip, which ends the split when clicked, as in GX.
     Optional<QRect> split_divider_rect(u64 split_id) const;
     Optional<u64> split_divider_at(QPoint) const;
+    Tab* current_tab_before_press() const { return m_current_tab_before_press; }
 
     TabBarButton* tab_close_button(int index) const;
     void set_tab_close_button(int index, TabBarButton*);
@@ -329,6 +331,8 @@ private:
     QFont m_tab_title_texts_font;
     int m_tab_title_texts_dpi { 0 };
     QPointer<Tab> m_pressed_tab;
+    // The tab that was current before a tab was pressed, which the page area shows beside a pressed tab dragged onto it.
+    QPointer<Tab> m_current_tab_before_press;
     Optional<u64> m_pressed_island;
     Optional<u64> m_hovered_island;
     Optional<u64> m_hovered_split_divider;
@@ -560,6 +564,14 @@ private:
     void toggle_window_maximized();
     bool start_window_move();
     void accept_tab_drag(QDragMoveEvent*, QWidget* target);
+    // The side of the page area that the dragged tab would take if dropped at the position, and the tab it would show
+    // beside. See SplitDropZone.
+    struct SplitDrop {
+        SplitSide side;
+        QPointer<Tab> beside;
+    };
+    Optional<SplitDrop> split_drop_at(QWidget const& target, QPoint position);
+    void hide_split_drop_zone();
     void accept_tab_drop(QDropEvent*, int index);
 
     TabBar* m_tab_bar { nullptr };
