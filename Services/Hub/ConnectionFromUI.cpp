@@ -23,6 +23,7 @@
 #include <LibWebView/ExtensionPopup.h>
 #include <LibWebView/ExtensionRegistry.h>
 #include <LibWebView/ExtensionTabs.h>
+#include <LibWebView/GXCursors.h>
 #include <LibWebView/GXModSounds.h>
 #include <LibWebView/GamepadManager.h>
 #include <LibWebView/PageHost.h>
@@ -757,6 +758,19 @@ void ConnectionFromUI::gx_mod_music_meter(bool wanted)
 {
     if (auto* sounds = WebView::GXModSounds::the())
         sounds->set_music_meter_wanted(wanted);
+}
+
+void ConnectionFromUI::gx_mod_load_cursors(u64 request_id)
+{
+    auto files = Application::extension_registry().active_gx_cursors();
+    if (!files.has_value()) {
+        async_gx_mod_cursors_loaded(request_id, {});
+        return;
+    }
+    WebView::load_gx_cursors(files.release_value(), [weak_this = make_weak_ptr<ConnectionFromUI>(), request_id](Vector<WebView::GxCursor> cursors) {
+        if (weak_this)
+            weak_this->async_gx_mod_cursors_loaded(request_id, move(cursors));
+    });
 }
 
 void ConnectionFromUI::add_web_ui_page(String host, String title)

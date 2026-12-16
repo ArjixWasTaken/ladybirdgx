@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibGfx/Bitmap.h>
 #include <LibMain/Main.h>
 #include <LibTest/TestSuite.h>
 #include <LibURL/InternalURLs.h>
@@ -12,6 +13,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BookmarkStore.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/GXCursors.h>
 #include <UI/Qt/GXModState.h>
 #include <UI/Qt/GXSidebar.h>
 #include <UI/Qt/NewTabPage.h>
@@ -86,6 +88,91 @@ static QAction* island_action_of(Tab& tab)
             return action;
     }
     return nullptr;
+}
+
+// A cursor of a GX mod for the type, of one colour for each of its frames, each frame showing for the time.
+static WebView::GxCursor gx_cursor(StringView kind, Vector<Gfx::Color> colours, u32 duration_ms = 0)
+{
+    WebView::GxCursor cursor { .kind = MUST(String::from_utf8(kind)), .frames = {}, .steps = {} };
+    for (size_t frame = 0; frame < colours.size(); ++frame) {
+        auto bitmap = MUST(Gfx::Bitmap::create_shareable(Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, { 32, 32 }));
+        for (int y = 0; y < bitmap->height(); ++y) {
+            for (int x = 0; x < bitmap->width(); ++x)
+                bitmap->set_pixel(x, y, colours[frame]);
+        }
+        cursor.frames.append({ WebView::GxCursorImage { .bitmap = Gfx::ShareableBitmap { move(bitmap), Gfx::ShareableBitmap::ConstructWithKnownGoodBitmap }, .hotspot = { 4, 6 } } });
+        cursor.steps.append({ .frame = static_cast<u32>(frame), .duration_ms = duration_ms });
+    }
+    return cursor;
+}
+
+// The colour that the cursor shows, if it is one of pixels.
+static Optional<QColor> colour_of(QCursor const& cursor)
+{
+    if (cursor.shape() != Qt::BitmapCursor)
+        return {};
+    auto image = cursor.pixmap().toImage();
+    return image.pixelColor(image.width() / 2, image.height() / 2);
+}
+
+static bool shows(QCursor const& cursor, Qt::GlobalColor colour)
+{
+    return colour_of(cursor) == QColor(colour);
+}
+
+TEST_CASE(gx_mod_cursors_take_the_place_of_the_browsers_own)
+{
+    auto& window = Application::the().new_window({ URL::about_blank() });
+    auto* tab = window.current_tab();
+    EXPECT(QTest::qWaitFor([&] { return window.isVisible() && tab->is_loaded(); }));
+    auto* link = new QWidget(&window);
+    link->setCursor(Qt::PointingHandCursor);
+    auto* help = new QWidget(&window);
+    help->setCursor(Qt::WhatsThisCursor);
+
+    Vector<WebView::GxCursor> cursors;
+    cursors.append(gx_cursor("POINTER"sv, { Gfx::Color::Red }));
+    cursors.append(gx_cursor("HAND"sv, { Gfx::Color::Green }));
+    cursors.append(gx_cursor("CELL"sv, { Gfx::Color::Blue }));
+    cursors.append(gx_cursor("CROSS"sv, { Gfx::Color::Yellow }));
+    cursors.append(gx_cursor("WAIT"sv, { Gfx::Color::Magenta, Gfx::Color::Cyan }, 30));
+    GXCursors::the().set_cursors(move(cursors));
+
+    // A widget's own cursor shows as the mod has it, and a window that sets none shows the mod's arrow, as its widgets
+    // that set none do. A cursor that the mod lacks stays the system's.
+    EXPECT(shows(link->cursor(), Qt::green));
+    EXPECT(shows(window.cursor(), Qt::red));
+    EXPECT_EQ(help->cursor().shape(), Qt::WhatsThisCursor);
+    // NB: The hotspot is where the image has it, at the size that the cursor shows.
+    EXPECT_EQ(link->cursor().hotSpot(), QPoint(4, 6));
+
+    // A cursor that a widget sets later shows as the mod has it too.
+    help->setCursor(Qt::CrossCursor);
+    EXPECT(shows(help->cursor(), Qt::yellow));
+
+    // A page asks for cursors that Qt does not tell apart, each of which shows as the mod has it.
+    auto& view = tab->view();
+    view.on_cursor_change(Gfx::StandardCursor::Cell);
+    EXPECT(shows(view.cursor(), Qt::blue));
+    view.on_cursor_change(Gfx::StandardCursor::Crosshair);
+    EXPECT(shows(view.cursor(), Qt::yellow));
+    // NB: A page cursor that the mod lacks shows as the system's that it is like, which the mod may have.
+    view.on_cursor_change(Gfx::StandardCursor::ResizeNorth);
+    EXPECT_EQ(view.cursor().shape(), Qt::SizeVerCursor);
+
+    // An animated cursor steps through its frames.
+    view.on_cursor_change(Gfx::StandardCursor::Wait);
+    auto first = colour_of(view.cursor());
+    EXPECT(shows(view.cursor(), Qt::magenta) || shows(view.cursor(), Qt::cyan));
+    EXPECT(QTest::qWaitFor([&] { return colour_of(view.cursor()) != first; }, 1000));
+
+    // Without the mod's cursors, the system's come back, as the widgets and the page set them.
+    view.on_cursor_change(Gfx::StandardCursor::Cell);
+    GXCursors::the().set_cursors({});
+    EXPECT_EQ(link->cursor().shape(), Qt::PointingHandCursor);
+    EXPECT_EQ(help->cursor().shape(), Qt::CrossCursor);
+    EXPECT(window.cursor().shape() != Qt::BitmapCursor);
+    EXPECT_EQ(view.cursor().shape(), Qt::CrossCursor);
 }
 
 TEST_CASE(tabs_gather_into_islands_with_a_handle_that_collapses_them)

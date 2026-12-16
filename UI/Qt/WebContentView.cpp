@@ -41,6 +41,7 @@
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/ContextMenus.h>
 #include <UI/Qt/CrashReportReviewWidget.h>
+#include <UI/Qt/GXCursors.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/ModSounds.h>
 #include <UI/Qt/ReportReview.h>
@@ -359,6 +360,12 @@ WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebCo
             schedule_repaint();
         }
     };
+
+    // NB: The page's cursor shows as the cursors of GX mods have it, which change as the mods do.
+    QObject::connect(&GXCursors::the(), &GXCursors::cursors_changed, this, [this] {
+        if (m_page_standard_cursor.has_value() && !pointer_is_locked())
+            update_cursor(*m_page_standard_cursor);
+    });
 
     on_cursor_change = [this](auto cursor) {
         // NB: The cursor stays hidden while the pointer is locked, and shows what the page asked for afterwards.
@@ -2992,6 +2999,11 @@ static QCursor make_zoom_cursor(bool zoom_in, qreal device_pixel_ratio)
 void WebContentView::update_cursor(Gfx::Cursor cursor)
 {
     cursor.visit([this](Gfx::StandardCursor standard_cursor) {
+        m_page_standard_cursor = standard_cursor;
+        // A GX mod's cursor for what the page asked for shows in place of the system's. Where the mod has none, the
+        // system's cursor that is like it shows, which the mod may have.
+        if (GXCursors::the().show_page_cursor(*this, standard_cursor))
+            return;
         switch (standard_cursor) {
         case Gfx::StandardCursor::Hidden:
             setCursor(Qt::BlankCursor);
@@ -3101,6 +3113,7 @@ void WebContentView::update_cursor(Gfx::Cursor cursor)
             break;
         } },
         [this](Gfx::ImageCursor const& image_cursor) {
+            m_page_standard_cursor.clear();
             if (!image_cursor.bitmap.is_valid()) {
                 dbgln("Failed to set cursor: Bitmap is invalid.");
                 return;

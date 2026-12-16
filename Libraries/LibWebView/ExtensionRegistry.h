@@ -195,6 +195,17 @@ public:
     // Every shader of the enabled GX mods, with its SkSL or why it cannot be read: see the crate's gx_shader_sources().
     JsonValue gx_shader_sources() const;
 
+    // The files of the active cursors of GX mods: the package, and the cursor type (such as "POINTER") and path of each.
+    struct GxCursorFiles {
+        String mod_id;
+        String variant;
+        // Changes as the cursors do.
+        String version;
+        ByteString package;
+        Vector<Array<String, 2>> items;
+    };
+    Optional<GxCursorFiles> active_gx_cursors() const;
+
     struct GxModFile {
         ByteString package;
         String path;

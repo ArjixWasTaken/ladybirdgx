@@ -17,6 +17,7 @@
 #if defined(USE_DIRECTX)
 #    include <UI/Qt/FloatingSurfaceLayer.h>
 #endif
+#include <UI/Qt/GXCursors.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/Menu.h>
@@ -788,7 +789,7 @@ void BookmarksBar::start_drag()
     }
 
     m_dragged_item_id = bookmark_item_id(*dragged_action);
-    QApplication::setOverrideCursor(Qt::DragMoveCursor);
+    QApplication::setOverrideCursor(GXCursors::the().cursor_for_shape(Qt::DragMoveCursor, *this));
 
     // Qt passes moves to different widgets while a button is held, and to none once a menu has opened and closed.
     qApp->installEventFilter(this);

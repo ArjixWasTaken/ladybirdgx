@@ -113,6 +113,8 @@ public:
     void set_gx_appearance(JsonValue);
     // Starts or stops following what the user does for the sounds of GX mods, as the active mods have them.
     static void apply_gx_mod_sounds();
+    // Asks the Hub for the active cursors of GX mods, if they changed, or goes back to the system's.
+    static void apply_gx_mod_cursors();
     // The colors of the active theme of GX mods, if it is on.
     static Optional<Theme::ModTheme> gx_mod_theme();
     static Bookmarks& bookmarks() { return *s_the->m_bookmarks; }

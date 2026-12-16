@@ -18,6 +18,7 @@ use super::browser_settings;
 use super::content_scripts;
 use super::extension_files::{ExtensionFiles, FileReader, OpenError, ResolvedFile};
 use super::extension_uuids::{ExtensionUuids, UuidError, generate_uuid, is_valid_uuid};
+use super::gx_cursor;
 use super::gx_mod::{self, GxCategory, GxFeature, GxMod, Preview, ShaderVariant};
 use super::gx_mod_selection::{self, CatalogMod, GxModSelection, VariantRef};
 use super::installed::{self, InstallPrompt, InstalledExtension, InstalledExtensions};
@@ -1948,13 +1949,22 @@ impl ExtensionRegistry {
         })
     }
 
-    /// What the browser applies of GX mods: {"theme": active_gx_theme(), "wallpaper": active_gx_wallpaper(), "sounds":
-    /// {"music","browser","keyboard"}}, the last telling which sound features are on.
+    /// What the browser applies of GX mods: {"theme": active_gx_theme(), "wallpaper": active_gx_wallpaper(), "cursors":
+    /// {"mod","variant","version"} or null, "sounds": {"music","browser","keyboard"}}, the last telling which sound
+    /// features are on.
     pub fn active_gx_appearance(&self) -> Value {
         let is_on = |feature| self.active_gx_sound_events(feature).is_some();
+        let cursors = self.active_gx_cursors().map(|cursors| {
+            json!({
+                "mod": cursors.mod_id,
+                "variant": cursors.variant_id,
+                "version": cursors.version,
+            })
+        });
         json!({
             "theme": self.active_gx_theme(),
             "wallpaper": self.active_gx_wallpaper(),
+            "cursors": cursors,
             "sounds": {
                 "music": is_on(GxFeature::BackgroundMusic),
                 "browser": is_on(GxFeature::BrowserSounds),
@@ -2120,6 +2130,30 @@ impl ExtensionRegistry {
                 "duration": animation.duration,
                 "steps": animation.steps,
             })),
+        })
+    }
+
+    /// The active cursors of GX mods, or none while cursors are off: the package that holds them, and the file of each
+    /// cursor type that the browser knows, the first that the set gives for it.
+    pub fn active_gx_cursors(&self) -> Option<GxCursorFiles> {
+        let (entry, variant_id, set) = self.active_gx_mod_variant(GxFeature::Cursors, |gx_mod, variant_id| {
+            gx_mod.cursors.iter().find(|cursors| cursors.id == variant_id).cloned()
+        })?;
+        let package = self.installed.package_path(entry)?;
+        let mut items: Vec<(String, String)> = Vec::new();
+        for item in set.items {
+            if gx_cursor::GX_CURSOR_KINDS.contains(&item.kind.as_str())
+                && !items.iter().any(|(kind, _)| *kind == item.kind)
+            {
+                items.push((item.kind, item.path));
+            }
+        }
+        Some(GxCursorFiles {
+            mod_id: entry.id.clone(),
+            version: gx_variant_version(entry, &variant_id),
+            variant_id,
+            package,
+            items,
         })
     }
 
@@ -2522,6 +2556,17 @@ pub const GX_MUSIC_LAYER_EVENT: &str = "LAYER";
 const MAX_GX_MUSIC_LAYERS: usize = 8;
 const MAX_GX_SOUND_EVENTS: usize = 64;
 const MAX_GX_SOUND_ALTERNATIVES: usize = 8;
+
+/// The files of the active cursors of GX mods: the package, and the cursor type and path of each.
+#[derive(Debug, PartialEq)]
+pub struct GxCursorFiles {
+    pub mod_id: String,
+    pub variant_id: String,
+    /// Changes as the cursors do.
+    pub version: String,
+    pub package: PathBuf,
+    pub items: Vec<(String, String)>,
+}
 
 /// A file of the active wallpaper of GX mods, to serve.
 #[derive(Debug, PartialEq)]
@@ -3376,6 +3421,42 @@ mod tests {
             .unwrap();
         assert_eq!(registry.active_gx_shader(), Value::Null);
         assert_eq!(shaders_state(&registry)["choice"], Value::Null);
+    }
+
+    #[test]
+    fn the_active_cursors_of_gx_mods_name_their_files() {
+        let profile = TemporaryDirectory::new("profile");
+        let mut registry = profile_registry(&profile);
+        let (request, _) = registry
+            .begin_install_package(&gx_mod_package("1.8", &[]), None)
+            .unwrap();
+        let (id, _) = registry.answer_install(request, true, 10).unwrap().unwrap();
+        assert_eq!(registry.active_gx_cursors(), None);
+        assert_eq!(registry.active_gx_appearance()["cursors"], Value::Null);
+        turn_on_every_gx_feature(&mut registry);
+
+        let cursors = registry.active_gx_cursors().unwrap();
+        assert_eq!(cursors.mod_id, id);
+        assert_eq!(cursors.variant_id, "cursors_0");
+        assert_eq!(
+            cursors.items,
+            vec![("POINTER".to_owned(), "cursors/dark/pointer.cur".to_owned())]
+        );
+        // The files are in the package that the registry names.
+        let read =
+            super::super::extension_files::read_files(&cursors.package, &["cursors/dark/pointer.cur".to_owned()], 1024);
+        assert_eq!(read[0].as_deref(), Some(&b"data"[..]));
+        // NB: The appearance tells the UI which cursors are active, and that they changed, but not where they are.
+        assert_eq!(
+            registry.active_gx_appearance()["cursors"],
+            json!({ "mod": id.as_str(), "variant": "cursors_0", "version": cursors.version.as_str() })
+        );
+
+        registry
+            .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "cursors", "enabled": false }))
+            .unwrap();
+        assert_eq!(registry.active_gx_cursors(), None);
+        assert_eq!(registry.active_gx_appearance()["cursors"], Value::Null);
     }
 
     #[test]

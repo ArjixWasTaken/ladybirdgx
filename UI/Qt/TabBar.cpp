@@ -24,6 +24,7 @@
 #if defined(USE_DIRECTX)
 #    include <UI/Qt/FloatingSurfaceLayer.h>
 #endif
+#include <UI/Qt/GXCursors.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
 #include <UI/Qt/SessionStore.h>
@@ -4906,7 +4907,7 @@ bool TabWidget::eventFilter(QObject* watched, QEvent* event)
             m_vertical_tabs_resize_start_global_x = mouse_event->globalPosition().toPoint().x();
             m_vertical_tabs_resize_start_width = vertical_tabs_expanded_width();
             m_vertical_tabs_resize_handle->grabMouse();
-            QApplication::setOverrideCursor(Qt::SizeHorCursor);
+            QApplication::setOverrideCursor(GXCursors::the().cursor_for_shape(Qt::SizeHorCursor, *this));
             set_resize_handle_property(VERTICAL_TABS_RESIZE_HANDLE_ACTIVE_PROPERTY, true);
             return true;
         } else if (event->type() == QEvent::MouseMove) {

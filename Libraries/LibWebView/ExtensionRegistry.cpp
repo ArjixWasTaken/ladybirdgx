@@ -336,6 +336,27 @@ JsonValue ExtensionRegistry::gx_shader_sources() const
     return MUST(JsonValue::from_string(json));
 }
 
+Optional<ExtensionRegistry::GxCursorFiles> ExtensionRegistry::active_gx_cursors() const
+{
+    String json;
+    FFI::web_extensions_registry_active_gx_cursors(m_registry, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    if (json.is_empty())
+        return {};
+    // NB: The crate made the JSON.
+    auto object = MUST(JsonValue::from_string(json)).as_object();
+    GxCursorFiles files {
+        .mod_id = *object.get_string("mod"sv),
+        .variant = *object.get_string("variant"sv),
+        .version = *object.get_string("version"sv),
+        .package = object.get_string("package"sv)->to_byte_string(),
+        .items = {},
+    };
+    object.get_array("items"sv)->for_each([&](JsonValue const& item) {
+        files.items.append({ item.as_array().at(0).as_string(), item.as_array().at(1).as_string() });
+    });
+    return files;
+}
+
 static Optional<ExtensionRegistry::GxModFile> gx_mod_file_of_json(String const& json)
 {
     if (json.is_empty())

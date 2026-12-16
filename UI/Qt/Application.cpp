@@ -66,6 +66,7 @@
 #include <UI/Qt/DownloadsPage.h>
 #include <UI/Qt/EventLoopImplementationQt.h>
 #include <UI/Qt/ExternalURLHandler.h>
+#include <UI/Qt/GXCursors.h>
 #include <UI/Qt/GXModState.h>
 #include <UI/Qt/HistoryPage.h>
 #include <UI/Qt/Menu.h>
@@ -1220,11 +1221,19 @@ void Application::apply_gx_mod_sounds()
     ModSounds::the().set_active(is_on("music"sv), is_on("browser"sv), is_on("keyboard"sv));
 }
 
+void Application::apply_gx_mod_cursors()
+{
+    auto const& appearance = gx_appearance();
+    auto cursors = appearance.is_object() ? appearance.as_object().get("cursors"sv) : Optional<JsonValue const&> {};
+    GXCursors::the().appearance_changed(cursors.has_value() ? *cursors : JsonValue {});
+}
+
 void Application::set_gx_appearance(JsonValue appearance)
 {
     m_gx_appearance = move(appearance);
     SystemAppearance::the().apply_mod_theme(gx_mod_theme());
     apply_gx_mod_sounds();
+    apply_gx_mod_cursors();
     NewTabPage::wallpaper_changed();
 }
 

@@ -27,6 +27,7 @@
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/DevToolsBanner.h>
+#include <UI/Qt/GXCursors.h>
 #include <UI/Qt/GXSidebar.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
@@ -2915,9 +2916,9 @@ void BrowserWindow::update_resize_cursor(QPoint const& position)
     }
 
     if (m_resize_cursor_active)
-        QApplication::changeOverrideCursor(*cursor_shape);
+        QApplication::changeOverrideCursor(GXCursors::the().cursor_for_shape(*cursor_shape, *this));
     else {
-        QApplication::setOverrideCursor(*cursor_shape);
+        QApplication::setOverrideCursor(GXCursors::the().cursor_for_shape(*cursor_shape, *this));
         m_resize_cursor_active = true;
     }
 }

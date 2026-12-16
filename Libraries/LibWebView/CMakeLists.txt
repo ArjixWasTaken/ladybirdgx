@@ -55,6 +55,7 @@ set(SOURCES
     FontService.cpp
     FontServiceHost.cpp
     GXStore.cpp
+    GXCursors.cpp
     GXModAppearance.cpp
     GXModSounds.cpp
     GXStoreFetch.cpp

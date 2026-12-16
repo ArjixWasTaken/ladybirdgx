@@ -13,6 +13,7 @@
 #include <UI/Qt/Bookmarks.h>
 #include <UI/Qt/ExtensionInstall.h>
 #include <UI/Qt/ExtensionPopover.h>
+#include <UI/Qt/GXCursors.h>
 #include <UI/Qt/GXModState.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/RemoteDownloads.h>
@@ -486,6 +487,11 @@ void HubConnection::gx_appearance_changed(JsonValue appearance)
 void HubConnection::gx_mod_features_changed(JsonValue features)
 {
     GXModState::the().set_features(features);
+}
+
+void HubConnection::gx_mod_cursors_loaded(u64 request_id, Vector<WebView::GxCursor> cursors)
+{
+    GXCursors::the().cursors_loaded(request_id, move(cursors));
 }
 
 void HubConnection::gx_mod_music_levels(Vector<u8> levels)

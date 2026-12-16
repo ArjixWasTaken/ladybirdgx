@@ -28,6 +28,7 @@
 #include <LibWebView/CaptureAuthorizer.h>
 #include <LibWebView/ContextMenuRequest.h>
 #include <LibWebView/DefaultBrowser.h>
+#include <LibWebView/GXCursors.h>
 #include <LibWebView/ExtensionTabs.h>
 #include <LibWebView/FileDownloader.h>
 #include <LibWebView/HistoryVisitTransition.h>
@@ -380,6 +381,8 @@ endpoint HubClient
     extension_actions_changed(Vector<Hub::ExtensionAction> actions, bool has_loaded_extensions) =|
     gx_appearance_changed(JsonValue appearance) =|
     gx_mod_features_changed(JsonValue features) =|
+    // The active cursors of GX mods that gx_mod_load_cursors() asked for, or none while they are off.
+    gx_mod_cursors_loaded(u64 request_id, Vector<WebView::GxCursor> cursors) =|
     // How loud the music of GX mods is now, in bands from low to high, each from 0 to 255, while the UI asks for it.
     gx_mod_music_levels(Vector<u8> levels) =|
     extension_popup_open(u64 view_id, u64 owner_view_id, String extension_id, Gfx::IntSize size) =|

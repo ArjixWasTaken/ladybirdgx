@@ -25,6 +25,7 @@ use super::content_scripts::{ContentScriptInjection, ContentScripts};
 use super::cookies::{self, CookieAccess, CookieToSet, JarCookie, JarRules, Outcome};
 use super::dns;
 use super::extension_files::{self, FileReader};
+use super::gx_cursor;
 use super::gx_mod;
 use super::installed::{InstallPrompt, PackageKind};
 use super::management;
@@ -812,6 +813,85 @@ pub unsafe extern "C" fn web_extensions_registry_active_gx_shader(
     on_json: OnString,
 ) {
     abort_on_panic(|| report(ctx, on_json, &registry.active_gx_shader().to_string()));
+}
+
+/// Calls `on_json` with {"mod","variant","version","package","items":[[type, path], …]} for the active cursors of GX
+/// mods, or not at all while they are off. See ExtensionRegistry::active_gx_cursors().
+///
+/// # Safety
+/// `registry` must be live, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_active_gx_cursors(
+    registry: &ExtensionRegistry,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| {
+        if let Some(cursors) = registry.active_gx_cursors() {
+            let json = serde_json::json!({
+                "mod": cursors.mod_id,
+                "variant": cursors.variant_id,
+                "version": cursors.version,
+                "package": cursors.package.to_string_lossy(),
+                "items": cursors.items,
+            });
+            report(ctx, on_json, &json.to_string());
+        }
+    });
+}
+
+/// An image of a frame of a cursor of a GX mod: the frame, its size and hotspot, and the image as an icon file.
+type OnGxCursorImage = unsafe extern "C" fn(
+    ctx: *mut c_void,
+    frame: usize,
+    width: u32,
+    height: u32,
+    hotspot_x: u16,
+    hotspot_y: u16,
+    ico: FfiBytes,
+);
+/// A step of the animation of a cursor of a GX mod: the frame that it shows, and for how many milliseconds.
+type OnGxCursorStep = unsafe extern "C" fn(ctx: *mut c_void, frame: usize, duration_ms: u32);
+
+/// Reads the cursor of a GX mod in the bytes of a .cur or .ani file: calls `on_image` for each image of each frame and
+/// then `on_step` for each step of its animation, or returns false and calls neither if it is not a cursor.
+///
+/// # Safety
+/// `data` must lend its bytes for the call, and `on_image` and `on_step` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_gx_cursor_parse(
+    data: FfiBytes,
+    ctx: *mut c_void,
+    on_image: OnGxCursorImage,
+    on_step: OnGxCursorStep,
+) -> bool {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let Ok(cursor) = gx_cursor::parse_cursor(unsafe { data.as_slice() }) else {
+            return false;
+        };
+        for (frame, images) in cursor.frames.iter().enumerate() {
+            for image in images {
+                // SAFETY: The caller passes a callback for `ctx`.
+                unsafe {
+                    on_image(
+                        ctx,
+                        frame,
+                        image.width,
+                        image.height,
+                        image.hotspot_x,
+                        image.hotspot_y,
+                        FfiBytes::from_slice(&image.ico),
+                    );
+                }
+            }
+        }
+        for step in &cursor.steps {
+            // SAFETY: The caller passes a callback for `ctx`.
+            unsafe { on_step(ctx, step.frame, step.duration_ms) };
+        }
+        true
+    })
 }
 
 /// Calls `on_json` with every shader of the enabled GX mods. See ExtensionRegistry::gx_shader_sources().
