@@ -93,11 +93,11 @@
 namespace Ladybird {
 
 // The divider between the tabs of a split screen in the strip.
-static constexpr int SPLIT_DIVIDER_WIDTH = 16;
+static constexpr int SPLIT_DIVIDER_WIDTH = 14;
 static constexpr int SPLIT_DIVIDER_MINIMUM_HEIGHT = 16;
 static constexpr int SPLIT_DIVIDER_CARD_INSET = 4;
-// The room that the divider takes between the two tabs, with a little space on each side of it.
-static constexpr int SPLIT_DIVIDER_ROOM = SPLIT_DIVIDER_WIDTH + 4;
+// The two tabs keep a little room between them, which the divider covers while it shows.
+static constexpr int SPLIT_DIVIDER_ROOM = 4;
 static QPainterPath const& split_divider_icon_path();
 // The tabs of a split screen are cards with GX's slightly rounded corners.
 static constexpr qreal SPLIT_TAB_RADIUS = 5;
@@ -1603,7 +1603,8 @@ void TabBar::paintEvent(QPaintEvent*)
         if (split_tab && split_tab->split_id().has_value() && selection < 1.0) {
             // NB: Both tabs take the same fill, whichever pane is focused.
             auto fill = split_accent();
-            fill.setAlphaF(is_in_shown_split ? 0.85 : 0.3);
+            // NB: The hovered one brightens, as in GX.
+            fill.setAlphaF(is_in_shown_split ? 0.8 + (0.2 * hover_progress) : 0.3 + (0.2 * hover_progress));
             painter.setPen(Qt::NoPen);
             painter.setBrush(fill);
             if (is_vertical)
@@ -1848,7 +1849,8 @@ void TabBar::paintEvent(QPaintEvent*)
     m_tabs_with_cut_titles = AK::move(tabs_with_cut_titles);
 
     painter.setClipping(false);
-    // Between the tabs of a split screen sits its divider, as in GX, which lights up as the pointer rests on it.
+    // Between the tabs of a split screen, its divider shows while the pointer is on either of them, as in GX, and lights
+    // up as the pointer rests on it.
     if (!is_vertical && m_tab_widget) {
         auto const& shown_split = m_tab_widget->shown_split();
         for (int index = 0; index + 1 < count(); ++index) {
@@ -1856,14 +1858,16 @@ void TabBar::paintEvent(QPaintEvent*)
             auto* right = m_tab_widget->tab(index + 1);
             if (!left || !right || !left->split_id().has_value() || left->split_id() != right->split_id())
                 continue;
+            auto is_hovered = m_hovered_split_divider == left->split_id();
+            if (!is_hovered && m_hovered_tab_index != index && m_hovered_tab_index != index + 1)
+                continue;
             auto rect = split_divider_rect(*left->split_id());
             if (!rect.has_value())
                 continue;
             auto const* tab_island = shows_islands() ? island_of_tab(index) : nullptr;
             auto accent = tab_island ? tab_island_colour(tab_island->colour, Theme::is_dark(Theme::chrome_palette(*this))) : ChromeStyle::chrome_accent();
             auto is_shown = shown_split.has_value() && shown_split->left == left;
-            auto is_hovered = m_hovered_split_divider == left->split_id();
-            auto fill = accent.lighter(is_hovered ? 145 : 120);
+            auto fill = accent.lighter(is_hovered ? 145 : 125);
             fill.setAlphaF(is_shown ? 1.0 : 0.45);
             painter.setPen(Qt::NoPen);
             painter.setBrush(fill);
