@@ -396,6 +396,7 @@ public:
     void update_compositor_context_visibility(Web::CompositorContextId, Web::HTML::VisibilityState);
     void update_compositor_context_presents_from_cpu_memory(Web::CompositorContextId, bool);
     void update_compositor_context_scales_frames_to_fit(Web::CompositorContextId, bool);
+    void update_compositor_page_shader(bool even_if_unchanged = false);
 
     struct RemoteLayer {
         u64 id { 0 };
@@ -798,6 +799,8 @@ private:
 
     OwnPtr<ExtensionRegistry> m_extension_registry;
     JsonValue m_gx_appearance;
+    // The shader of GX mods that the Compositor was last told to draw pages through.
+    JsonValue m_gx_shader;
     // Uninstall URLs of extensions that stopped for a removal that is not done yet, by extension ID.
     HashMap<String, String> m_uninstall_urls_of_removed_extensions;
     // Whether the extensions that load now do so as the browser starts.

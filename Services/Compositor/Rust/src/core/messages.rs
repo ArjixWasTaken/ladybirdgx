@@ -27,7 +27,7 @@ use libcompositing_rust::display_list::replay::{ReplayFrame, ReplayPainter, Repl
 use libcompositing_rust::ipc_types::compositor_control_server::messages::{
     AwaitSynchronizedResizeFrame, BeginSynchronizedResize, BindPresentation, BindPresentationResponse,
     CommitSynchronizedResize, CreateRemoteLayer, CreateRemoteLayerResponse, DestroyRemoteLayer,
-    SetContextPresentsFromCpuMemory, SetContextScalesFramesToFit, SetDisplayMetadata, SetRemoteLayerFit,
+    SetContextPresentsFromCpuMemory, SetContextScalesFramesToFit, SetDisplayMetadata, SetPageShader, SetRemoteLayerFit,
     SetRemoteLayerOfContext, SetUiOverlays, SetWindowServerMayShowHighDynamicRange, ShowContextInRemoteLayer,
 };
 use libcompositing_rust::ipc_types::compositor_presentation_client::messages::DidNotDispatchInputEvent;
@@ -1228,6 +1228,14 @@ impl compositor_control_server::Stub for MessagesFromControl<'_> {
     ) -> Result<(), Misbehavior> {
         self.core
             .set_window_server_may_show_high_dynamic_range(message.may_show, self.now);
+        Ok(())
+    }
+
+    fn set_page_shader(&mut self, message: SetPageShader) -> Result<(), Misbehavior> {
+        // NB: The Hub sends text that it read as UTF-8.
+        let source = message.source.as_ref().and_then(|source| source.as_str().ok());
+        self.core
+            .set_page_shader(source, message.animation_duration, message.animation_steps, self.now);
         Ok(())
     }
 

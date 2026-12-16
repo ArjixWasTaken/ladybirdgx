@@ -16,6 +16,7 @@
 #include <Compositor/ConnectionFromPresentation.h>
 #include <Compositor/ConnectionFromWebContent.h>
 #include <Compositor/OpenGLContext.h>
+#include <Compositor/PageShader.h>
 #include <Compositor/SkiaUtils.h>
 #include <Compositor/VideoFrameSkia.h>
 #include <LibCompositing/CanvasColorSpace.h>
@@ -34,6 +35,7 @@
 #include <LibWebCommon/Page/Screenshot.h>
 #include <core/SkCanvas.h>
 #include <core/SkImage.h>
+#include <effects/SkRuntimeEffect.h>
 
 #ifdef USE_DIRECTX
 #    include <LibGfx/Direct3DContext.h>
@@ -206,6 +208,8 @@ CompositorState::PresentedContext::PresentedContext(CompositorState& state, Conn
 
 CompositorState::~CompositorState()
 {
+    for (auto& [handle, effect] : m_page_shaders)
+        effect->unref();
 #ifdef USE_DIRECTX
     m_gpu_completion_fence = nullptr;
 #endif
@@ -1684,6 +1688,41 @@ RustFFI::FfiCompositorCoreHost CompositorState::core_host(CompositorState& state
     };
 }
 
+u64 CompositorState::compile_page_shader(StringView source)
+{
+    auto compilation = Compositor::compile_page_shader(source);
+    if (!compilation.effect) {
+        dbgln("Unable to use the shader of a GX mod. {}", compilation.error);
+        return 0;
+    }
+    auto handle = m_next_page_shader_handle++;
+    m_page_shaders.set(handle, compilation.effect.release());
+    return handle;
+}
+
+static bool draw_through_page_shader(SkRuntimeEffect& effect, Gfx::PaintingSurface const& target, RustFFI::TargetState const& target_state, Gfx::PaintingSurface const& source, RustFFI::PageShaderUniforms const& uniforms)
+{
+    // NB: A shader runs for every pixel of every frame, which only a GPU keeps up with.
+    if (!target.skia_backend_context())
+        return false;
+    auto image = source.sk_image_snapshot<sk_sp<SkImage>>();
+    if (!image)
+        return false;
+
+    auto shader = make_page_shader(effect, move(image), uniforms);
+    if (!shader)
+        return false;
+
+    auto& canvas = canvas_of(&target);
+    SkAutoCanvasRestore restore_canvas_when_drawn { &canvas, true };
+    SkiaPainter::start_canvas(canvas, canvas_at_start_of(target_state));
+    SkPaint paint;
+    paint.setShader(move(shader));
+    paint.setBlendMode(SkBlendMode::kSrc);
+    canvas.drawRect(SkRect::MakeIWH(target.size().width(), target.size().height()), paint);
+    return true;
+}
+
 RustFFI::FfiRasterHost CompositorState::raster_host(CompositorState& state)
 {
     using Context = Web::CompositorContextId;
@@ -1717,6 +1756,15 @@ RustFFI::FfiRasterHost CompositorState::raster_host(CompositorState& state)
             Gfx::draw_tile_image_rect(canvas, *image, Gfx::to_skia_rect(source_rect), Gfx::to_skia_rect(target_rect), sampling == RustFFI::SurfaceSampling::Linear, paint);
             return true; },
         .flush_surface = [](Gfx::PaintingSurface const* surface) { mutable_surface(surface).flush_and_submit(); },
+        .compile_page_shader = [](void* host, ReadonlyBytes source) -> u64 { return state_of(host).compile_page_shader(StringView { source }); },
+        .release_page_shader = [](void* host, u64 handle) {
+            if (auto effect = state_of(host).m_page_shaders.take(handle); effect.has_value())
+                (*effect)->unref(); },
+        .surface_draw_through_page_shader = [](void* host, Gfx::PaintingSurface const* target, RustFFI::TargetState const* target_state, Gfx::PaintingSurface const* source, u64 handle, RustFFI::PageShaderUniforms uniforms) {
+            auto effect = state_of(host).m_page_shaders.get(handle);
+            if (!effect.has_value())
+                return false;
+            return draw_through_page_shader(**effect, *target, *target_state, *source, uniforms); },
         .begin_painting = [](void* host, u64 context_id, Gfx::PaintingSurface const* surface, RustFFI::TargetState const* target_state, RustFFI::PaintingResources resources, bool allows_lcd_text, float gain_map_headroom, Compositing::RustFFI::FfiRasterPainter* painter) { *painter = state_of(host).begin_painting(Context { context_id }, mutable_surface(surface), *target_state, resources, allows_lcd_text, gain_map_headroom); },
         .end_painting = [](void* painter) { end_painting(painter); },
         .create_store = [](void* host, u64 context_id, RustFFI::StoreKind kind, Gfx::IntSize size, RustFFI::FfiNewStore* new_store) { return state_of(host).create_store(Context { context_id }, kind, size, *new_store); },

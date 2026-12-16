@@ -129,6 +129,7 @@ impl CompositorCore {
             now,
             has_gpu: self.has_gpu,
             window_server_may_show_high_dynamic_range: self.window_server_may_show_high_dynamic_range.get(),
+            page_shader: self.page_shader.get(),
             nested_contexts,
         }
     }

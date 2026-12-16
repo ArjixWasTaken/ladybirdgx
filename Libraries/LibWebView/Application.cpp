@@ -1125,6 +1125,7 @@ void Application::gx_mods_did_change()
     if (plays_gx_mod_sounds())
         GXModSounds::update(m_extension_registry->active_gx_sounds());
     ExtensionContentScripts::gx_page_style_may_have_changed();
+    update_compositor_page_shader();
     gx_mod_features_did_change();
     auto appearance = m_extension_registry->active_gx_appearance();
     if (appearance.equals(m_gx_appearance))
@@ -2114,6 +2115,31 @@ void Application::update_compositor_high_dynamic_range_surfaces()
     m_compositor_client->async_set_window_server_may_show_high_dynamic_range(!disabled);
 }
 
+void Application::update_compositor_page_shader(bool even_if_unchanged)
+{
+    if (!m_extension_registry)
+        return;
+    auto shader = m_extension_registry->active_gx_shader();
+    if (!even_if_unchanged && shader.equals(m_gx_shader))
+        return;
+    m_gx_shader = move(shader);
+    if (!can_send_compositor_process_ipc(m_compositor_client))
+        return;
+    if (!m_gx_shader.is_object()) {
+        m_compositor_client->async_set_page_shader({}, 0, 0);
+        return;
+    }
+    auto const& shader_object = m_gx_shader.as_object();
+    double duration = 0;
+    double steps = 0;
+    if (auto animation = shader_object.get_object("animation"sv); animation.has_value()) {
+        duration = animation->get_double_with_precision_loss("duration"sv).value_or(0);
+        steps = animation->get_double_with_precision_loss("steps"sv).value_or(0);
+    }
+    auto source = shader_object.get_string("source"sv);
+    m_compositor_client->async_set_page_shader(source.has_value() ? Optional<String> { *source } : Optional<String> {}, duration, steps);
+}
+
 void Application::update_compositor_display_metadata(Web::CompositorContextId context_id, Optional<u64> display_id, double refresh_rate, Optional<float> high_dynamic_range_headroom)
 {
     if (!can_send_compositor_process_ipc(m_compositor_client))
@@ -2968,6 +2994,7 @@ ErrorOr<void> Application::launch_compositor_process()
     };
 
     update_compositor_high_dynamic_range_surfaces();
+    update_compositor_page_shader(true);
 
     auto presentation_or_error = m_compositor_client->try_create_presentation_connection(!platform_reports_scroll_momentum(), platform_scrolls_elastically());
     if (presentation_or_error.is_error())

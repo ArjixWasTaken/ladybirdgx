@@ -36,6 +36,8 @@
 #include <LibIPC/RawMessage.h>
 #include <LibMedia/VideoSinkHandle.h>
 
+class SkRuntimeEffect;
+
 namespace Compositor {
 
 AK_TYPEDEF_DISTINCT_ORDERED_ID(u64, WebContentClientId);
@@ -151,6 +153,7 @@ private:
     // them calls back into that logic.
     static RustFFI::FfiCompositorCoreHost core_host(CompositorState&);
     static RustFFI::FfiRasterHost raster_host(CompositorState&);
+    u64 compile_page_shader(StringView source);
     // Makes the painter of a painting, which lives until the painting ends.
     Compositing::RustFFI::FfiRasterPainter begin_painting(Web::CompositorContextId, Gfx::PaintingSurface&, RustFFI::TargetState const&, RustFFI::PaintingResources, bool allows_lcd_text, float gain_map_headroom);
     static void end_painting(void* painter);
@@ -242,6 +245,9 @@ private:
     u64 m_next_web_content_client_id { 1 };
     HashMap<WebContentClientId, ConnectionFromWebContent*> m_web_content_clients;
     HashMap<u64, NonnullRefPtr<Core::Timer>> m_timers;
+    // The shaders of GX mods that pages are drawn through, as the core knows them, each holding a reference.
+    HashMap<u64, SkRuntimeEffect*> m_page_shaders;
+    u64 m_next_page_shader_handle { 1 };
 
     RefPtr<Gfx::SkiaBackendContext> m_skia_backend_context;
     CanvasSurfaceRegistry m_canvas_surface_registry;

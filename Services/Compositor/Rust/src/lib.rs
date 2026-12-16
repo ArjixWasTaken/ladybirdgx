@@ -34,6 +34,7 @@ pub mod input_event;
 pub mod keyboard_scroll_controller;
 mod layer_plan;
 pub mod overlays;
+pub mod page_shader;
 pub mod prepared_web_content;
 pub mod presenting;
 pub mod raster_host;
