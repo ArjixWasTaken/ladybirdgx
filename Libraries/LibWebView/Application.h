@@ -178,6 +178,9 @@ public:
     // before_prompt with the request of the prompt before it is shown, as a prompt may be answered at once.
     ErrorOr<void, String> begin_gx_mod_install(ReadonlyBytes package, StringView expected_id, Function<void(u64)> before_prompt);
     void answer_extension_install(u64 request_id, bool accepted);
+    // Installs the downloaded package of the extension with the ID without asking the user, and without telling the
+    // extension of its install, as for one that the browser installs by itself. See DefaultExtensions.cpp.
+    ErrorOr<void, String> install_extension_silently(ReadonlyBytes package, StringView expected_id);
     // Enables, disables or removes an extension that the user installed, which loads or unloads it at once. What cannot
     // take effect at once, as in a browser that does not own the profile, does at the next start, which the UI tells.
     void set_installed_extension_enabled(StringView id, bool enabled);

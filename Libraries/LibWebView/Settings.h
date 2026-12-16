@@ -291,6 +291,7 @@ private:
 // What the settings hold, which a Settings can start over from.
 struct WEBVIEW_API SettingsData {
     bool m_first_run_complete { false };
+    Vector<String> m_default_extensions_to_install;
 
     WindowSettings m_window_settings;
 
@@ -365,6 +366,11 @@ public:
 
     bool last_save_failed() const { return m_last_save_failed; }
     ErrorOr<void> complete_first_run();
+
+    // The IDs of the extensions that the browser is yet to install by itself, which a profile that it makes starts with.
+    // See DefaultExtensions.cpp.
+    Vector<String> const& default_extensions_to_install() const { return m_default_extensions_to_install; }
+    void did_install_default_extension(StringView id);
 
     static WindowSettings parse_window_settings(JsonValue const&);
     WindowSettings const& window_settings() const { return m_window_settings; }

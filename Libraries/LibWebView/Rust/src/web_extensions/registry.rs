@@ -1428,6 +1428,28 @@ impl ExtensionRegistry {
             .did_deliver_install_event(id, version)
     }
 
+    /// Notes that the installed extension with the ID, which is yet to load, has nothing to be told of its install, as
+    /// for one that the browser installed by itself rather than the user. It then loads as if it was told already.
+    pub fn skip_install_event(&mut self, id: &str) -> Result<(), String> {
+        if self.ownership != ProfileOwnership::Owner {
+            return Err("Only the browser that owns the profile installs extensions".to_owned());
+        }
+        if self.loaded_installed.contains_key(id) {
+            return Err(format!("The extension with the ID {id} is loaded already"));
+        }
+        let version = self
+            .installed
+            .find(id)
+            .filter(|entry| !entry.removed)
+            .map(|entry| entry.version.clone())
+            .ok_or_else(|| format!("No extension with the ID {id} is installed"))?;
+        self.installed.did_first_load(id)?;
+        self.uuids
+            .as_mut()
+            .map_err(|error| error.clone())?
+            .did_deliver_install_event(id, &version)
+    }
+
     /// The blocking webRequest listeners that the background page of the extension with the ID had in its last
     /// session, as JSON, which hold requests as it starts until that page added them again.
     pub fn blocking_listeners(&self, id: &str) -> Option<String> {
@@ -4962,6 +4984,31 @@ mod tests {
         restarted.prepare_installed_for_start(ProfileOwnership::Owner);
         assert!(restarted.load_installed(&other_id).unwrap().is_new_to_profile);
         assert!(!restarted.load_installed(&id).unwrap().is_new_to_profile);
+    }
+
+    #[test]
+    fn an_extension_that_the_browser_installed_by_itself_is_not_told_of_its_install() {
+        let profile = TemporaryDirectory::new("profile");
+        let downloads = TemporaryDirectory::new("downloads");
+        let mut registry = profile_registry(&profile);
+        let package = std::fs::read(write_package(&downloads, "v1.xpi", INSTALLED_V1)).unwrap();
+        let expecting = |id: &str| ExpectedPackage {
+            id: id.to_owned(),
+            must_be_gx_mod: false,
+        };
+        assert!(
+            registry
+                .begin_install_package(&package, Some(&expecting("other@example.com")))
+                .is_err()
+        );
+        let (request, _) = registry
+            .begin_install_package(&package, Some(&expecting("installed@example.com")))
+            .unwrap();
+        let (id, _) = registry.answer_install(request, true, 1).unwrap().unwrap();
+        registry.skip_install_event(&id).unwrap();
+        let loaded = registry.load_installed(&id).unwrap();
+        assert!(!loaded.is_new_to_profile && loaded.previous_version.is_none());
+        assert!(registry.skip_install_event(&id).is_err());
     }
 
     #[test]

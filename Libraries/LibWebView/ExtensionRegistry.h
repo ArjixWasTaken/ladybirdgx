@@ -174,6 +174,11 @@ public:
     ErrorOr<ExtensionInstallPrompt, ExtensionError> begin_install(StringView path);
     // As begin_install(), for a package that the browser downloaded, which must be the GX mod with the ID.
     ErrorOr<ExtensionInstallPrompt, ExtensionError> begin_gx_mod_install(ReadonlyBytes package, StringView expected_id);
+    // As begin_install(), for a package that the browser downloaded, which must be the extension with the ID.
+    ErrorOr<ExtensionInstallPrompt, ExtensionError> begin_package_install(ReadonlyBytes package, StringView expected_id);
+    // Keeps the installed extension with the ID, which is yet to load, from being told of its install, as for one that
+    // the browser installed by itself.
+    bool skip_install_event(StringView id);
     struct InstallAnswer {
         String id;
         InstalledExtensionChange change { InstalledExtensionChange::Nothing };

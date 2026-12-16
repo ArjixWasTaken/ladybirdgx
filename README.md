@@ -59,6 +59,7 @@ screen is kept across restarts.
 
 - Closing the last tab leaves a new tab rather than closing the window.
 - Search your tabs from the end of the tab strip.
+- A new profile comes with uBlock Origin and Dark Reader, which it downloads from addons.mozilla.org.
 - Updates come from this fork's [releases](https://github.com/ArjixWasTaken/ladybirdgx/releases), and crash reports
   and broken sites are reported to it.
 

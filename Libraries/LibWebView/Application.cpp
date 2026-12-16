@@ -61,6 +61,7 @@
 #include <LibWebView/CrashReport.h>
 #include <LibWebView/CrashReportOutbox.h>
 #include <LibWebView/CrashReportStore.h>
+#include <LibWebView/DefaultExtensions.h>
 #include <LibWebView/ExtensionBackgroundPage.h>
 #include <LibWebView/ExtensionContentScripts.h>
 #include <LibWebView/ExtensionCookies.h>
@@ -986,6 +987,14 @@ void Application::initialize_extensions(ProfileOwnership ownership)
         }
         did_load_extension(extension.value());
     }
+
+    // NB: A profile that the browser made gets the extensions that it installs by itself, unless the browser runs for a
+    //     test or for automation, or for a profile that goes away as it closes. They download once the browser runs.
+    if (ownership == ProfileOwnership::Owner && m_settings->background_networking_enabled() && !profile().is_temporary()
+        && !m_browser_options.headless_mode.has_value() && !m_browser_options.webdriver_browser_endpoint.has_value()
+        && !m_settings->default_extensions_to_install().is_empty()) {
+        Core::deferred_invoke([] { install_default_extensions(); });
+    }
 }
 
 ErrorOr<NonnullRefPtr<Extension>, String> Application::load_extension(StringView directory)
@@ -1328,6 +1337,41 @@ ErrorOr<void, String> Application::begin_gx_mod_install(ReadonlyBytes package, S
     before_prompt(prompt.value().request_id);
     show_extension_install_prompt(prompt.value());
     return {};
+}
+
+ErrorOr<void, String> Application::install_extension_silently(ReadonlyBytes package, StringView expected_id)
+{
+    auto prompt = m_extension_registry->begin_package_install(package, expected_id);
+    if (prompt.is_error())
+        return prompt.release_error().detail;
+    auto request_id = prompt.value().request_id;
+    auto answer = m_extension_registry->answer_install(request_id, true);
+    ScopeGuard update_pages = [] { installed_extensions_did_change(); };
+    if (answer.is_error())
+        return answer.release_error().detail;
+    auto const& id = answer.value().id;
+    switch (answer.value().change) {
+    case InstalledExtensionChange::Nothing:
+        return "The install was cancelled"_string;
+    case InstalledExtensionChange::UnloadNow:
+        // NB: A copy that the user loads from a folder runs with the ID, which a silent install doesn't stop.
+        (void)m_extension_registry->answer_install(request_id, false);
+        return "A copy of the extension that is loaded from a folder runs already"_string;
+    case InstalledExtensionChange::Done:
+    case InstalledExtensionChange::AtNextStart:
+        (void)m_extension_registry->skip_install_event(id);
+        return {};
+    case InstalledExtensionChange::ReloadNow:
+        (void)unload_extension(id);
+        [[fallthrough]];
+    case InstalledExtensionChange::LoadNow:
+        // NB: An extension that the browser installs by itself has no welcome page to show, as it would on its install.
+        if (!m_extension_registry->skip_install_event(id))
+            warnln("Could not keep {} from being told of its install", id);
+        load_installed_extension(id, "Extension installed, but it couldn’t start"_string);
+        return {};
+    }
+    VERIFY_NOT_REACHED();
 }
 
 void Application::show_extension_install_prompt(ExtensionInstallPrompt const& prompt)

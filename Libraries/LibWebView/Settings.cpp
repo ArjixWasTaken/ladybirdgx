@@ -22,6 +22,7 @@
 #include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
+#include <LibWebView/DefaultExtensions.h>
 #include <LibWebView/Settings.h>
 #include <LibWebView/SidebarItems.h>
 #include <LibWebView/Utilities.h>
@@ -29,6 +30,7 @@
 namespace WebView {
 
 static constexpr auto FIRST_RUN_COMPLETE_KEY = "firstRunComplete"sv;
+static constexpr auto DEFAULT_EXTENSIONS_TO_INSTALL_KEY = "defaultExtensionsToInstall"sv;
 static constexpr auto NEW_TAB_PAGE_URL_KEY = "newTabPageURL"sv;
 static constexpr auto RESTORE_PREVIOUS_SESSION_KEY = "restorePreviousSession"sv;
 
@@ -508,6 +510,15 @@ void Settings::load_from_json(JsonValue const& json_value)
 {
     auto const& json = json_value.as_object();
     m_first_run_complete = json.get_bool(FIRST_RUN_COMPLETE_KEY).value_or(false);
+    // NB: Settings that a browser wrote before it installed extensions by itself are of a profile that it didn't make, so
+    //     it installs none there.
+    m_default_extensions_to_install.clear();
+    if (auto ids = json.get_array(DEFAULT_EXTENSIONS_TO_INSTALL_KEY); ids.has_value()) {
+        ids->for_each([&](JsonValue const& id) {
+            if (id.is_string())
+                m_default_extensions_to_install.append(id.as_string());
+        });
+    }
 
     if (auto window_settings = json.get(WINDOW_SETTINGS_KEY); window_settings.has_value())
         m_window_settings = parse_window_settings(*window_settings);
@@ -835,7 +846,13 @@ Settings Settings::create(ByteString settings_path, Vector<String> platform_lang
         return settings;
     }
 
+    // NB: A profile without settings is one that the browser makes now.
+    auto is_new_profile = settings_json.value().is_empty();
     settings.load_from_json(settings_json.value());
+    if (is_new_profile) {
+        for (auto const& extension : default_extensions())
+            settings.m_default_extensions_to_install.append(MUST(String::from_utf8(extension.id)));
+    }
 
     return settings;
 }
@@ -899,6 +916,10 @@ JsonValue Settings::serialize_json() const
 {
     JsonObject settings;
     settings.set(FIRST_RUN_COMPLETE_KEY, m_first_run_complete);
+    JsonArray default_extensions_to_install;
+    for (auto const& id : m_default_extensions_to_install)
+        default_extensions_to_install.must_append(id);
+    settings.set(DEFAULT_EXTENSIONS_TO_INSTALL_KEY, move(default_extensions_to_install));
     settings.set(NEW_TAB_PAGE_URL_KEY, m_new_tab_page_url.serialize());
     settings.set(RESTORE_PREVIOUS_SESSION_KEY, m_restore_previous_session);
 
@@ -1155,6 +1176,13 @@ JsonValue Settings::serialize_json() const
     settings.set(CONFIG_VARIABLES_KEY, move(config_variables));
 
     return settings;
+}
+
+void Settings::did_install_default_extension(StringView id)
+{
+    if (!m_default_extensions_to_install.remove_first_matching([&](auto const& other) { return other == id; }))
+        return;
+    persist_settings();
 }
 
 ErrorOr<void> Settings::complete_first_run()

@@ -32,6 +32,7 @@ set(SOURCES
     CrashReportReview.cpp
     CrashReportStore.cpp
     CrashReportSubmission.cpp
+    DefaultExtensions.cpp
     DownloadSegmentation.cpp
     DownloadStore.cpp
     Extension.cpp

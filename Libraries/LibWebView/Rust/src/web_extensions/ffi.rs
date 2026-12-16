@@ -235,6 +235,22 @@ pub unsafe extern "C" fn web_extensions_registry_did_deliver_install_event(
     })
 }
 
+/// Returns false if the extension was not marked, so that it is told of its install as it loads.
+///
+/// # Safety
+/// `registry` must be live, and `id` must lend its bytes for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_skip_install_event(
+    registry: &mut ExtensionRegistry,
+    id: FfiBytes,
+) -> bool {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let id = unsafe { id.to_string_lossy() };
+        registry.skip_install_event(&id).is_ok()
+    })
+}
+
 fn ffi_extension_of(registry: &ExtensionRegistry, extension: Extension) -> *mut FfiExtension {
     let background_page_url_path = extension.background_page_url_path();
     let base_url = extension.base_url();
@@ -725,6 +741,36 @@ pub unsafe extern "C" fn web_extensions_registry_begin_gx_mod_install(
         let expected = ExpectedPackage {
             id: expected_id,
             must_be_gx_mod: true,
+        };
+        match registry.begin_install_package(package, Some(&expected)) {
+            Ok((request, prompt)) => report(ctx, on_prompt, &prompt_json(request, &prompt)),
+            Err(error) => report_install_error(ctx, on_error, on_detail, &error),
+        }
+    });
+}
+
+/// As `web_extensions_registry_begin_gx_mod_install()`, for a downloaded package that must be the extension with the ID
+/// `expected_id`, which need not be a GX mod.
+///
+/// # Safety
+/// `registry` must be live, `package` and `expected_id` must lend their bytes for the call, and the callbacks must be
+/// safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_begin_package_install(
+    registry: &mut ExtensionRegistry,
+    package: FfiBytes,
+    expected_id: FfiBytes,
+    ctx: *mut c_void,
+    on_prompt: OnString,
+    on_error: OnString,
+    on_detail: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (package, expected_id) = unsafe { (package.as_slice(), expected_id.to_string_lossy()) };
+        let expected = ExpectedPackage {
+            id: expected_id,
+            must_be_gx_mod: false,
         };
         match registry.begin_install_package(package, Some(&expected)) {
             Ok((request, prompt)) => report(ctx, on_prompt, &prompt_json(request, &prompt)),

@@ -220,6 +220,18 @@ ErrorOr<ExtensionInstallPrompt, ExtensionError> ExtensionRegistry::begin_gx_mod_
     return install_prompt_of(move(answer));
 }
 
+ErrorOr<ExtensionInstallPrompt, ExtensionError> ExtensionRegistry::begin_package_install(ReadonlyBytes package, StringView expected_id)
+{
+    BeginInstallAnswer answer;
+    FFI::web_extensions_registry_begin_package_install(m_registry, { package.data(), package.size() }, bytes_of(expected_id), &answer, did_get_install_prompt, did_get_install_error, did_get_install_error_detail);
+    return install_prompt_of(move(answer));
+}
+
+bool ExtensionRegistry::skip_install_event(StringView id)
+{
+    return FFI::web_extensions_registry_skip_install_event(m_registry, bytes_of(id));
+}
+
 static ErrorOr<ExtensionInstallPrompt, ExtensionError> install_prompt_of(BeginInstallAnswer answer)
 {
     if (!answer.prompt.has_value())

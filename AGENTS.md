@@ -15,6 +15,7 @@ Everything else is upstream code. Keep changes to it small so upstream merges st
 | --- | --- |
 | GX mods: store, install, manifest, theme, sounds, cursors | `Libraries/LibWebView/GX*`, `Libraries/LibWebView/Rust/src/web_extensions/` (`gx_mod.rs`, `gx_mod_selection.rs`, `gx_cursor.rs`, `crx.rs`) |
 | Shaders | `Services/Compositor/` (C++ and `Rust/src/`) |
+| Extensions that a new profile installs by itself | `Libraries/LibWebView/DefaultExtensions.*` |
 | Sidebar items and settings | `Libraries/LibWebView/SidebarItems.*`, `Settings.*`, `Services/Hub/` |
 | Qt UI: sidebar, panels, tab islands, split screen, new tab, cursors, sounds | `UI/Qt/` (`GXSidebar`, `SidebarPanel`, `SidebarSetupPanel`, `TabBar`, `TabIsland*`, `SplitScreen`, `NewTabPage`, `SharedNewTab`, `GXCursors`, `ModSounds`, `GXModState`, `Theme`) |
 | `about:` pages (`about:mods`, the new tab page, settings) | `Base/res/ladybird/about-pages/` |
