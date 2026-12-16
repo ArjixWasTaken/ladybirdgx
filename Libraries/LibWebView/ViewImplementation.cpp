@@ -4799,7 +4799,8 @@ void ViewImplementation::display_page_changed(RefPtr<WebContentPage> previous_pa
     handle_resize();
     update_ui_overlays();
 
-    if (previous_page && &previous_page->client() != &page.client() && on_web_content_process_change_for_cross_site_navigation)
+    // NB: A page that lost its process, as one whose tab closed as this page committed, was in another one.
+    if (previous_page && previous_page->client_if_present() != &page.client() && on_web_content_process_change_for_cross_site_navigation)
         on_web_content_process_change_for_cross_site_navigation();
     dump_session_history("display-page-changed"sv);
 }

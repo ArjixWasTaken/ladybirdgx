@@ -86,6 +86,8 @@ public:
     WebContentClient& client() const;
     Web::PageId id() const { return m_id; }
     WebContentClient* routed_connection() const { return m_is_open ? m_client.ptr() : nullptr; }
+    // The process of the page, which a page that lost it, as one whose tab closed as it navigated, no longer has.
+    WebContentClient* client_if_present() const { return m_client.ptr(); }
     virtual WebContentServerProxy* routed_proxy() const override;
     virtual Web::PageId routed_page_id() const override { return m_id; }
 
