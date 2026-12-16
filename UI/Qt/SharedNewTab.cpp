@@ -88,6 +88,8 @@ WebContentView& SharedNewTab::ensure_view()
     m_view->hide();
     m_view->set_window_position({ m_window.x(), m_window.y() });
     m_view->set_window_size({ m_window.width(), m_window.height() });
+    // NB: The window's tabs watch it as they do their own pages, so that a click in it closes a sidebar panel over it.
+    m_view->installEventFilter(&m_window.tab_widget());
 
     // NB: What the user opens from the page goes to the tab that shows it (see open()). Anything else that would take the
     //     page elsewhere goes there too, and the page comes back.

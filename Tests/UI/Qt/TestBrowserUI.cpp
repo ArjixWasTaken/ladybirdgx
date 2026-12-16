@@ -1300,6 +1300,28 @@ static bool shows_own_page(BrowserWindow& window, Tab& tab)
     return window.shared_new_tab().shown_in() != &tab && window.tab_widget().page_host().shows(tab.view()) && tab.view().isVisible();
 }
 
+TEST_CASE(going_back_to_the_new_tab_page_closes_a_sidebar_panel_over_it)
+{
+    auto saved_sidebar = Application::settings().sidebar();
+    ScopeGuard restore_sidebar = [&] { Application::settings().set_sidebar(saved_sidebar); };
+    String first;
+    String second;
+    Application::settings().set_sidebar(sidebar_with_two_local_sites(first, second));
+
+    auto& window = Application::the().new_window({ URL::about_newtab() });
+    window.resize(1200, 700);
+    auto* tab = window.current_tab();
+    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(window, *tab); }));
+    auto& page = *window.shared_new_tab().view();
+    auto& panel = *window.sidebar_panel();
+
+    window.gx_sidebar()->button_for_item(first)->click();
+    EXPECT(panel.shown_item().has_value());
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(page.width() - 20, 20), QPointF(page.mapToGlobal(QPoint(page.width() - 20, 20))), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&page, &press);
+    EXPECT(!panel.shown_item().has_value());
+}
+
 TEST_CASE(new_tabs_of_a_window_show_one_new_tab_page)
 {
     auto& window = Application::the().new_window({ URL::about_newtab() });
