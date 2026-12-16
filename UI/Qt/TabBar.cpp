@@ -28,6 +28,7 @@
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
 #include <UI/Qt/SessionStore.h>
+#include <UI/Qt/SidebarPanel.h>
 #include <UI/Qt/SplitScreen.h>
 #if defined(AK_OS_MACOS)
 #    include <UI/Qt/MacWindow.h>
@@ -4646,6 +4647,102 @@ void TabWidget::set_leading_rail(QWidget* rail)
     rebuild_layout();
 }
 
+// NB: The panel is a child of the window, which it never leaves, as the page in it would have to be shown anew. That
+//     also lets it lie over the floating address field of the toolbar. Pinned, it covers a stand-in in the layout.
+void TabWidget::set_sidebar_panel(SidebarPanel* panel)
+{
+    m_sidebar_panel = panel;
+    if (!panel)
+        return;
+    panel->hide();
+    if (!m_sidebar_panel_stand_in) {
+        m_sidebar_panel_stand_in = new QWidget(this);
+        m_sidebar_panel_stand_in->setObjectName("LadybirdSidebarPanelStandIn");
+        m_sidebar_panel_stand_in->hide();
+        m_sidebar_panel_stand_in->installEventFilter(this);
+        m_sidebar_panel_strip_stand_in = new QWidget(m_tab_bar_row);
+        m_sidebar_panel_strip_stand_in->setObjectName("LadybirdSidebarPanelStripStandIn");
+        m_sidebar_panel_strip_stand_in->hide();
+    }
+    connect(panel, &SidebarPanel::placement_changed, this, [this] { sidebar_panel_placement_changed(); });
+    rebuild_layout();
+}
+
+// NB: Where the page is a window of its own, as on macOS and Windows, nothing that Qt paints shows over it, so the panel
+//     makes room beside the page there even while it isn't pinned.
+static constexpr bool sidebar_panel_can_lie_over_page()
+{
+#if defined(LADYBIRD_QT_USE_IOSURFACE_LAYER) || defined(LADYBIRD_QT_USE_WIN32_PAGE_WINDOW)
+    return false;
+#else
+    return true;
+#endif
+}
+
+bool TabWidget::sidebar_panel_belongs_in_layout() const
+{
+    if (!m_sidebar_panel || !m_sidebar_panel->shown_item().has_value() || !m_tab_bar_visible)
+        return false;
+    return m_sidebar_panel->is_pinned() || !sidebar_panel_can_lie_over_page();
+}
+
+bool TabWidget::sidebar_panel_lies_over_page() const
+{
+    return m_sidebar_panel && m_sidebar_panel->shown_item().has_value() && m_tab_bar_visible && !m_sidebar_panel_is_in_layout;
+}
+
+void TabWidget::sidebar_panel_placement_changed()
+{
+    if (!m_sidebar_panel)
+        return;
+    m_sidebar_panel->setVisible(m_tab_bar_visible && m_sidebar_panel->shown_item().has_value());
+    if (sidebar_panel_belongs_in_layout() != m_sidebar_panel_is_in_layout) {
+        rebuild_layout();
+    } else if (m_sidebar_panel_is_in_layout) {
+        m_sidebar_panel_stand_in->setFixedWidth(m_sidebar_panel->panel_width());
+        update_sidebar_panel_strip_stand_in();
+        place_sidebar_panel_over_page();
+    } else {
+        place_sidebar_panel_over_page();
+    }
+    update_vertical_tabs_content_overlay();
+}
+
+// Pinned, the panel covers its stand-in in the layout. Otherwise it lies over the start of the page, as high as the rail
+// beside it.
+void TabWidget::place_sidebar_panel_over_page()
+{
+    if (!m_sidebar_panel || !m_sidebar_panel->shown_item().has_value() || !m_tab_bar_visible)
+        return;
+    auto* window = this->window();
+    QRect rect;
+    if (m_sidebar_panel_is_in_layout) {
+        rect = QRect(m_sidebar_panel_stand_in->mapTo(window, QPoint()), m_sidebar_panel_stand_in->size());
+        // Beside horizontal tabs, the pinned panel reaches the top of the window, where the tabs start after it.
+        if (m_sidebar_panel_strip_stand_in->isVisible())
+            rect.setTop(m_tab_bar_row->mapTo(window, QPoint()).y());
+    } else {
+        QRect beside;
+        if (m_leading_rail && m_leading_rail->isVisible())
+            beside = QRect(m_leading_rail->mapTo(window, QPoint()), m_leading_rail->size());
+        else
+            beside = QRect(m_page_column->mapTo(window, QPoint()), QSize(0, m_page_column->height()));
+        rect = QRect(beside.right() + 1, beside.top(), m_sidebar_panel->panel_width(), beside.height());
+    }
+    m_sidebar_panel->setGeometry(rect);
+    m_sidebar_panel->raise();
+}
+
+// The stand-in ends where the pinned panel does, so the first tab starts a little after it.
+void TabWidget::update_sidebar_panel_strip_stand_in()
+{
+    if (!m_sidebar_panel_strip_stand_in || !m_sidebar_panel)
+        return;
+    auto rail_width = m_leading_rail ? m_leading_rail->width() : 0;
+    auto panel_end = rail_width + m_sidebar_panel->panel_width() + HORIZONTAL_TAB_STRIP_LEADING_MARGIN;
+    m_sidebar_panel_strip_stand_in->setFixedWidth(max(0, panel_end - m_sidebar_panel_strip_leading_room));
+}
+
 void TabWidget::set_tab_bar_visible(bool visible)
 {
     if (m_tab_bar_visible == visible)
@@ -5371,8 +5468,15 @@ bool TabWidget::eventFilter(QObject* watched, QEvent* event)
     if (watched == m_vertical_tabs_content && event->type() == QEvent::Leave)
         defer_update_vertical_tabs_hover_expanded();
 
-    if ((watched == m_page_column || watched == m_vertical_tabs_content) && (event->type() == QEvent::Move || event->type() == QEvent::Resize))
+    if ((watched == m_page_column || watched == m_vertical_tabs_content || (watched == m_sidebar_panel_stand_in && m_sidebar_panel_stand_in)) && (event->type() == QEvent::Move || event->type() == QEvent::Resize)) {
         place_toolbar_over_page_column();
+        place_sidebar_panel_over_page();
+        update_vertical_tabs_content_overlay();
+    }
+
+    // Going back to the page closes the panel that lies over it, as in GX.
+    if (event->type() == QEvent::MouseButtonPress && sidebar_panel_lies_over_page() && qobject_cast<WebContentView*>(watched) && !m_sidebar_panel->isAncestorOf(static_cast<QWidget*>(watched)))
+        m_sidebar_panel->close_panel();
 
     // NB: Each step of a sidebar toggle lays out the sidebar itself, with the pictures of its buttons on top.
     if (watched == m_toolbar && event->type() == QEvent::Resize && !slides_page_with_toggling_sidebar()) {
@@ -5436,6 +5540,9 @@ void TabWidget::resizeEvent(QResizeEvent* event)
     QWidget::resizeEvent(event);
     update_tab_layout();
     slide_page_with_toggling_sidebar();
+    // NB: The panel keeps to its share of the window as it narrows.
+    if (m_sidebar_panel && m_sidebar_panel->shown_item().has_value())
+        sidebar_panel_placement_changed();
 }
 
 // The stacked layout sizes only the current page, so the tabs behind it keep stale geometry: Qt's default 100x30 for
@@ -5688,6 +5795,14 @@ void TabWidget::rebuild_layout()
     };
 
     clear_layout(*m_main_layout);
+    // NB: A pinned panel of the sidebar sits beside the rail, and makes the page give way.
+    m_sidebar_panel_is_in_layout = sidebar_panel_belongs_in_layout();
+    if (m_sidebar_panel_stand_in) {
+        m_sidebar_panel_strip_stand_in->hide();
+        m_sidebar_panel_stand_in->setVisible(m_sidebar_panel_is_in_layout);
+        if (m_sidebar_panel_is_in_layout)
+            m_sidebar_panel_stand_in->setFixedWidth(m_sidebar_panel->panel_width());
+    }
     clear_layout(*m_tab_bar_row_layout);
     clear_layout(*m_page_column_layout);
     clear_layout(*m_vertical_tab_bar_column_layout);
@@ -5741,6 +5856,8 @@ void TabWidget::rebuild_layout()
         } else if (vertical_tabs_are_on_right()) {
             if (m_leading_rail)
                 m_vertical_tabs_content_layout->addWidget(m_leading_rail);
+            if (m_sidebar_panel_is_in_layout)
+                m_vertical_tabs_content_layout->addWidget(m_sidebar_panel_stand_in);
             m_vertical_tabs_content_layout->addWidget(page, 1);
             m_vertical_tabs_content_layout->addWidget(m_vertical_tabs_reserved_space);
             m_vertical_tabs_reserved_space->show();
@@ -5749,6 +5866,8 @@ void TabWidget::rebuild_layout()
             m_vertical_tabs_content_layout->addWidget(m_vertical_tabs_reserved_space);
             if (m_leading_rail)
                 m_vertical_tabs_content_layout->addWidget(m_leading_rail);
+            if (m_sidebar_panel_is_in_layout)
+                m_vertical_tabs_content_layout->addWidget(m_sidebar_panel_stand_in);
             m_vertical_tabs_content_layout->addWidget(page, 1);
             m_vertical_tabs_reserved_space->show();
         }
@@ -5769,6 +5888,8 @@ void TabWidget::rebuild_layout()
             row->setContentsMargins(0, 0, 0, 0);
             row->setSpacing(0);
             row->addWidget(m_leading_rail);
+            if (m_sidebar_panel_is_in_layout)
+                row->addWidget(m_sidebar_panel_stand_in);
             row->addWidget(m_page_column, 1);
             m_main_layout->addLayout(row, 1);
         } else {
@@ -5784,7 +5905,10 @@ void TabWidget::rebuild_layout()
     update_tab_layout();
     place_toolbar_sidebar_buttons();
     m_main_layout->activate();
+    // NB: The panel of the sidebar is placed by where the strip's stand-in for it lands, which must be known now.
+    m_tab_bar_row_layout->activate();
     place_toolbar_over_page_column();
+    place_sidebar_panel_over_page();
 }
 
 void TabWidget::rebuild_layout_for_horizontal_tabs()
@@ -5825,6 +5949,14 @@ void TabWidget::rebuild_layout_for_horizontal_tabs()
     auto add_ladybird_buttons = [&] {
         m_tab_bar_row_layout->addWidget(m_ladybird_buttons, 0, Qt::AlignBottom);
         m_tab_bar_row_layout->addSpacing(LADYBIRD_BUTTONS_TRAILING_GAP - HORIZONTAL_TAB_END_ROOM);
+        // NB: A pinned panel of the sidebar runs up beside the Ladybird button to the top of the window, as in GX, so the
+        //     tabs start after it.
+        if (m_sidebar_panel_is_in_layout && m_sidebar_panel_strip_stand_in) {
+            m_tab_bar_row_layout->addWidget(m_sidebar_panel_strip_stand_in);
+            m_sidebar_panel_strip_stand_in->show();
+            m_sidebar_panel_strip_leading_room = leading_margin + m_ladybird_buttons->sizeHint().width() + LADYBIRD_BUTTONS_TRAILING_GAP - HORIZONTAL_TAB_END_ROOM;
+            update_sidebar_panel_strip_stand_in();
+        }
     };
     if (window_controls_on_left())
         m_tab_bar_row_layout->addWidget(m_window_controls, 0, use_native_macos_window_controls() ? Qt::AlignVCenter : Qt::AlignBottom);
@@ -6461,6 +6593,8 @@ void TabWidget::place_toolbar_over_page_column()
         m_collapsed_sidebar_top_edge->raise();
     if (m_vertical_tabs_content_separator->isVisible())
         m_vertical_tabs_content_separator->raise();
+    if (m_sidebar_panel && m_sidebar_panel->isVisible())
+        m_sidebar_panel->raise();
 }
 
 // The width of the vertical tabs where the opening or closing sidebar is open, and where it is collapsed.
@@ -6720,6 +6854,11 @@ void TabWidget::update_tab_chrome_visibility()
     m_vertical_tab_bar_column->setVisible(m_tab_bar_visible && !is_horizontal);
     if (m_leading_rail)
         m_leading_rail->setVisible(m_tab_bar_visible);
+    // NB: The panel of the sidebar leaves with the rest of the chrome, as in full screen, and comes back with it.
+    if (m_sidebar_panel && sidebar_panel_belongs_in_layout() == m_sidebar_panel_is_in_layout)
+        m_sidebar_panel->setVisible(m_tab_bar_visible && m_sidebar_panel->shown_item().has_value());
+    else if (m_sidebar_panel)
+        QTimer::singleShot(0, this, [this] { sidebar_panel_placement_changed(); });
     place_sidebar_toggle_in_corner();
     update_vertical_tabs_content_separator();
 
@@ -6845,8 +6984,34 @@ void TabWidget::update_vertical_tabs_content_overlay()
     auto left = vertical_tabs_are_on_right() ? 0 : overlap;
     auto right = vertical_tabs_are_on_right() ? overlap : 0;
 
-    if (auto* current = tab(index))
-        current->view().set_vertical_tab_overlay_insets(left, right);
+    // NB: The pages that the panel of the sidebar lies over leave it room too, the panes of a split screen each by as
+    //     much as the panel covers of it.
+    Optional<int> panel_right;
+    if (sidebar_panel_lies_over_page())
+        panel_right = m_sidebar_panel->mapTo(window(), QPoint(m_sidebar_panel->width(), 0)).x();
+    auto* leftmost = m_shown_split.has_value() ? m_shown_split->left : tab(index);
+    auto* rightmost = m_shown_split.has_value() ? m_shown_split->right : tab(index);
+    auto insets_for = [&](Tab& shown) -> QPair<int, int> {
+        // NB: Hover-expanded vertical tabs lie over the pane on their side.
+        auto base_left = &shown == leftmost ? left : 0;
+        auto base_right = &shown == rightmost ? right : 0;
+        if (!panel_right.has_value())
+            return { base_left, base_right };
+        auto& view = shown.view();
+        auto view_left = view.mapTo(window(), QPoint()).x();
+        auto covered = clamp(*panel_right - view_left, 0, view.width());
+        return { max(base_left, covered), base_right };
+    };
+    for (int other = 0; other < count(); ++other) {
+        auto* other_tab = tab(other);
+        if (!other_tab || !other_tab->is_loaded() || !shows_page_of(*other_tab)) {
+            if (other_tab && other_tab->is_loaded() && other != index)
+                other_tab->view().set_vertical_tab_overlay_insets(0, 0);
+            continue;
+        }
+        auto [shown_left, shown_right] = insets_for(*other_tab);
+        other_tab->view().set_vertical_tab_overlay_insets(shown_left, shown_right);
+    }
 }
 
 void TabWidget::defer_update_vertical_tabs_hover_expanded()

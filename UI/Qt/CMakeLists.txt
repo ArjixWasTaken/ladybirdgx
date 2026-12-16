@@ -74,6 +74,7 @@ add_library(ladybird_impl STATIC
     SessionStore.cpp
     SelectDropdown.cpp
     SharedNewTab.cpp
+    SidebarPanel.cpp
     SplitScreen.cpp
     SiteSettingsPopover.cpp
     StringUtils.cpp

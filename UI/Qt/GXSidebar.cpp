@@ -5,6 +5,7 @@
  */
 
 #include <AK/AnyOf.h>
+#include <LibWebView/SidebarItems.h>
 #include <QEvent>
 #include <QGridLayout>
 #include <QLabel>
@@ -15,9 +16,12 @@
 #include <QStyleOptionToolButton>
 #include <QStylePainter>
 #include <QVBoxLayout>
+#include <UI/Qt/Application.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/GXModState.h>
 #include <UI/Qt/GXSidebar.h>
+#include <UI/Qt/SidebarSiteGlyphs.h>
+#include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Theme.h>
 
 namespace Ladybird {
@@ -34,7 +38,9 @@ static constexpr auto SHADERS_FEATURE = "shaders"sv;
 // NB: Less than the room below the GX button, so that the popover ends inside the window.
 static constexpr int BOTTOM_SHADOW_MARGIN = 6;
 
-// The buttons are rounded squares with no outline, which fill in under the pointer, as those of the tab strip are.
+// The buttons are rounded squares with no outline, which fill in under the pointer, as those of the tab strip are. The
+// button of the item whose panel is open is filled with the accent, as in GX, and a site's shows how many of its
+// messages are unread.
 class SidebarButton final : public QToolButton {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -48,15 +54,62 @@ public:
         setFocusPolicy(Qt::TabFocus);
     }
 
+    bool is_marked() const { return m_marked; }
+    void set_marked(bool marked)
+    {
+        if (m_marked == marked)
+            return;
+        m_marked = marked;
+        setProperty("ladybirdSidebarItemShown", marked);
+        update();
+    }
+
+    Optional<u32> badge() const { return m_badge; }
+    void set_badge(Optional<u32> badge)
+    {
+        if (m_badge == badge)
+            return;
+        m_badge = badge;
+        update();
+    }
+
 private:
     virtual void paintEvent(QPaintEvent*) override
     {
         QStyleOptionToolButton option;
         initStyleOption(&option);
         QStylePainter painter(this);
-        ChromeStyle::paint_control_frame(painter, *this);
+        if (m_marked) {
+            painter.setRenderHint(QPainter::Antialiasing);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(Theme::accent());
+            painter.drawRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), 5, 5);
+        } else {
+            ChromeStyle::paint_control_frame(painter, *this);
+        }
         painter.drawComplexControl(QStyle::CC_ToolButton, option);
+
+        // A dot in the corner with the count, which keeps to two digits.
+        if (m_badge.has_value()) {
+            painter.setRenderHint(QPainter::Antialiasing);
+            auto text = *m_badge > 99 ? QStringLiteral("99+") : QString::number(*m_badge);
+            auto font = this->font();
+            font.setPixelSize(9);
+            font.setBold(true);
+            auto text_width = QFontMetrics(font).horizontalAdvance(text);
+            auto badge_width = max(13, text_width + 6);
+            QRectF badge(width() - badge_width, 0, badge_width, 13);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(0xe5, 0x2b, 0x50));
+            painter.drawRoundedRect(badge, 6.5, 6.5);
+            painter.setPen(Qt::white);
+            painter.setFont(font);
+            painter.drawText(badge, Qt::AlignCenter, text);
+        }
     }
+
+    bool m_marked { false };
+    Optional<u32> m_badge;
 };
 
 MusicMeterButton::MusicMeterButton(QWidget* parent)
@@ -162,6 +215,7 @@ void MusicMeterButton::paintEvent(QPaintEvent*)
 
 GXSidebar::GXSidebar(QWidget* parent, bool is_private)
     : QWidget(parent)
+    , WebView::SettingsObserver(Application::settings())
     , m_is_private(is_private)
 {
     setObjectName("LadybirdGXSidebar");
@@ -175,16 +229,20 @@ GXSidebar::GXSidebar(QWidget* parent, bool is_private)
     auto add = [&](QToolButton* button) { layout->addWidget(button, 0, Qt::AlignHCenter); };
     // NB: The buttons stand in the middle of the sidebar, as GX's do, with the music and the GX button at its bottom.
     layout->addStretch(1);
-    add(add_button(ChromeIcon::Mods, "LadybirdGXSidebarModsButton", "Mods", on_mods));
+    // NB: The settings say which items show, and in what order. See rebuild_items().
+    m_items_layout = new QVBoxLayout;
+    m_items_layout->setContentsMargins(0, 0, 0, 0);
+    m_items_layout->setSpacing(4);
+    layout->addLayout(m_items_layout);
+    m_item_buttons.set("mods"_string, add_button(ChromeIcon::Mods, "LadybirdGXSidebarModsButton", "Mods", on_mods));
     m_on_shaders = [this] { show_shaders(); };
     m_shaders_button = add_button(ChromeIcon::Shaders, "LadybirdGXSidebarShadersButton", "Shaders", m_on_shaders);
-    add(m_shaders_button);
-    layout->addSpacing(GROUP_GAP);
-    add(add_button(ChromeIcon::Download, "LadybirdGXSidebarDownloadsButton", "Downloads", on_downloads));
-    add(add_button(ChromeIcon::Extensions, "LadybirdGXSidebarExtensionsButton", "Extensions", on_extensions));
-    add(add_button(ChromeIcon::History, "LadybirdGXSidebarHistoryButton", "History", on_history));
-    add(add_button(ChromeIcon::Bookmarks, "LadybirdGXSidebarBookmarksButton", "Bookmarks", on_bookmarks));
-    add(add_button(ChromeIcon::Settings, "LadybirdGXSidebarSettingsButton", "Settings", on_settings));
+    m_item_buttons.set("shaders"_string, m_shaders_button);
+    m_item_buttons.set("downloads"_string, add_button(ChromeIcon::Download, "LadybirdGXSidebarDownloadsButton", "Downloads", on_downloads));
+    m_item_buttons.set("extensions"_string, add_button(ChromeIcon::Extensions, "LadybirdGXSidebarExtensionsButton", "Extensions", on_extensions));
+    m_item_buttons.set("history"_string, add_button(ChromeIcon::History, "LadybirdGXSidebarHistoryButton", "History", on_history));
+    m_item_buttons.set("bookmarks"_string, add_button(ChromeIcon::Bookmarks, "LadybirdGXSidebarBookmarksButton", "Bookmarks", on_bookmarks));
+    m_item_buttons.set("settings"_string, add_button(ChromeIcon::Settings, "LadybirdGXSidebarSettingsButton", "Settings", on_settings));
     layout->addStretch(1);
 
     m_music_meter = new MusicMeterButton(this);
@@ -204,6 +262,115 @@ GXSidebar::GXSidebar(QWidget* parent, bool is_private)
         update_shaders_button();
     });
     update_shaders_button();
+    rebuild_items();
+}
+
+void GXSidebar::sidebar_settings_changed()
+{
+    rebuild_items();
+}
+
+QToolButton* GXSidebar::button_for_item(StringView id) const
+{
+    return m_item_buttons.get(id).value_or(nullptr);
+}
+
+QToolButton& GXSidebar::ensure_site_button(String const& id)
+{
+    if (auto* button = button_for_item(id))
+        return *button;
+    auto* button = new SidebarButton(this);
+    auto qid = qstring_from_ak_string(id);
+    button->setObjectName(QStringLiteral("LadybirdGXSidebarPanelButton_%1").arg(qid));
+    QObject::connect(button, &QToolButton::clicked, this, [this, id] {
+        if (on_panel_requested)
+            on_panel_requested(id);
+    });
+    m_item_buttons.set(id, button);
+    return *button;
+}
+
+// The items show in the order of the settings, with room between the sections of the setup, and those that the user
+// turned off don't show. A private window shows the browser's own items alone, as its sites would forget the user.
+void GXSidebar::rebuild_items()
+{
+    // NB: Deleting a layout item leaves its widget, which is shown again below if it still belongs.
+    while (auto* item = m_items_layout->takeAt(0))
+        delete item;
+    for (auto const& [id, button] : m_item_buttons)
+        button->hide();
+
+    auto const& sidebar = Application::settings().sidebar();
+    Optional<WebView::SidebarSection> previous_section;
+    Vector<String> gone;
+    for (auto const& item : sidebar.items) {
+        auto is_site = sidebar.panel_url(item.id).has_value();
+        if (!item.enabled || (is_site && m_is_private))
+            continue;
+        auto catalogue_item = WebView::sidebar_catalogue_item(item.id);
+        auto section = catalogue_item.has_value() ? catalogue_item->section : WebView::SidebarSection::CustomWebsites;
+        QToolButton* button = is_site ? &ensure_site_button(item.id) : button_for_item(item.id);
+        if (!button)
+            continue;
+        // NB: The first two items, the mods and their shaders, stand apart from the rest of the browser's own, as they did.
+        if (previous_section.has_value() && (*previous_section != section || (item.id == "downloads"sv && m_items_layout->count() > 0)))
+            m_items_layout->addSpacing(GROUP_GAP);
+        previous_section = section;
+        m_items_layout->addWidget(button, 0, Qt::AlignHCenter);
+        button->show();
+        if (is_site) {
+            auto name = sidebar.custom_site(item.id) ? qstring_from_ak_string(sidebar.custom_site(item.id)->name) : qstring_from_ak_string(catalogue_item->name);
+            button->setToolTip(name);
+            button->setAccessibleName(name);
+            update_site_icon(item.id);
+        }
+    }
+
+    // A site that left the sidebar takes its button along.
+    for (auto const& [id, button] : m_item_buttons) {
+        if (!WebView::sidebar_catalogue_item(id).has_value() && !sidebar.custom_site(id))
+            gone.append(id);
+    }
+    for (auto const& id : gone) {
+        if (auto* button = m_item_buttons.take(id).value_or(nullptr))
+            button->deleteLater();
+    }
+    if (m_shown_item.has_value() && !m_item_buttons.contains(*m_shown_item))
+        m_shown_item.clear();
+}
+
+void GXSidebar::set_shown_item(Optional<String> const& id)
+{
+    m_shown_item = id;
+    for (auto const& [item_id, button] : m_item_buttons)
+        static_cast<SidebarButton*>(button)->set_marked(id == item_id);
+    update_icons();
+}
+
+void GXSidebar::item_appearance_changed(StringView id)
+{
+    update_site_icon(id);
+}
+
+// A site shows its brand's glyph in the accent, as GX's do, or white on the accent while its panel is open. A site
+// with none shows its favicon, once its panel has opened, and a globe until then.
+void GXSidebar::update_site_icon(StringView id)
+{
+    auto* button = static_cast<SidebarButton*>(button_for_item(id));
+    if (!button)
+        return;
+    auto color = button->is_marked() ? QColor(Qt::white) : Theme::accent();
+    QIcon icon;
+    for (auto const& glyph : SIDEBAR_SITE_GLYPHS) {
+        if (glyph.item_id == id)
+            icon = create_filled_svg_path_icon(glyph.path, 24, color, ICON_SIZE);
+    }
+    if (icon.isNull() && favicon_of_item)
+        icon = favicon_of_item(id);
+    if (icon.isNull())
+        icon = create_chrome_icon(ChromeIcon::Globe, color);
+    button->setIcon(icon);
+    button->set_badge(unread_count_of_item ? unread_count_of_item(id) : Optional<u32> {});
 }
 
 // NB: The button picks among the shaders of mods, so it does nothing while none has one.
@@ -257,8 +424,14 @@ void GXSidebar::update_icons()
 {
     auto accent = Theme::accent();
     auto disabled = Theme::chrome(*this).disabled;
-    for (auto const& [button, icon] : m_icon_buttons)
-        button->setIcon(create_chrome_icon(icon, button->isEnabled() ? accent : disabled));
+    for (auto const& [button, icon] : m_icon_buttons) {
+        auto marked = static_cast<SidebarButton*>(button)->is_marked();
+        button->setIcon(create_chrome_icon(icon, marked ? QColor(Qt::white) : (button->isEnabled() ? accent : disabled)));
+    }
+    for (auto const& [id, button] : m_item_buttons) {
+        if (!WebView::sidebar_catalogue_item(id).has_value() || WebView::sidebar_catalogue_item(id)->is_web_panel())
+            update_site_icon(id);
+    }
 
     auto font = m_gx_button->font();
     font.setBold(true);

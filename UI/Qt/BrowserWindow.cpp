@@ -584,6 +584,19 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     m_gx_sidebar->on_history = open_page("history"sv);
     m_gx_sidebar->on_bookmarks = open_page("bookmarks"sv);
     m_gx_sidebar->on_settings = open_page("settings"sv);
+
+    // The panel beside the sidebar shows its sites, one at a time.
+    m_sidebar_panel = new SidebarPanel(*this);
+    m_gx_sidebar->on_panel_requested = [this](String const& id) { m_sidebar_panel->toggle(id); };
+    m_gx_sidebar->favicon_of_item = [this](StringView id) { return m_sidebar_panel->favicon_of(id); };
+    m_gx_sidebar->unread_count_of_item = [this](StringView id) { return m_sidebar_panel->unread_count_of(id); };
+    QObject::connect(m_sidebar_panel, &SidebarPanel::shown_item_changed, this, [this] {
+        m_gx_sidebar->set_shown_item(m_sidebar_panel->shown_item());
+    });
+    QObject::connect(m_sidebar_panel, &SidebarPanel::site_appearance_changed, this, [this](QString const& id) {
+        m_gx_sidebar->item_appearance_changed(ak_string_from_qstring(id));
+    });
+    m_tabs_container->set_sidebar_panel(m_sidebar_panel);
     m_tabs_container->set_leading_rail(m_gx_sidebar);
 
     auto* main_widget = new QWidget(this);
@@ -1351,19 +1364,24 @@ void BrowserWindow::initialize_tab_view(Tab* tab)
     });
 
     tab->view().on_open_new_view = [this, tab = QPointer { tab }](auto activate_tab, Web::HTML::WebViewHints hints, u64 hub_view_id) {
-        if (hints.popup) {
-            auto cascaded_configuration = Application::the().configuration_for_new_window();
-            WindowConfiguration configuration {
-                .x = hints.screen_x.has_value() ? hints.screen_x : cascaded_configuration.x,
-                .y = hints.screen_y.has_value() ? hints.screen_y : cascaded_configuration.y,
-            };
-            Application::the().new_window({}, configuration, IsPopupWindow::Yes, m_is_private, hub_view_id, ShowWindow::Yes, {}, [&](BrowserWindow& window) {
-                window.place_popup_window(hints, *screen());
-            });
-            return;
-        }
-        create_new_tab(activate_tab, hub_view_id, tab.data());
+        open_new_view(activate_tab, hints, hub_view_id, tab.data());
     };
+}
+
+void BrowserWindow::open_new_view(Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints hints, u64 hub_view_id, Tab* opener)
+{
+    if (hints.popup) {
+        auto cascaded_configuration = Application::the().configuration_for_new_window();
+        WindowConfiguration configuration {
+            .x = hints.screen_x.has_value() ? hints.screen_x : cascaded_configuration.x,
+            .y = hints.screen_y.has_value() ? hints.screen_y : cascaded_configuration.y,
+        };
+        Application::the().new_window({}, configuration, IsPopupWindow::Yes, m_is_private, hub_view_id, ShowWindow::Yes, {}, [&](BrowserWindow& window) {
+            window.place_popup_window(hints, *screen());
+        });
+        return;
+    }
+    create_new_tab(activate_tab, hub_view_id, opener);
 }
 
 void BrowserWindow::uninitialize_tab(Tab* tab)

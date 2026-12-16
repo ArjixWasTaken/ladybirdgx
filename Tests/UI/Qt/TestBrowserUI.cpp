@@ -18,6 +18,7 @@
 #include <UI/Qt/GXSidebar.h>
 #include <UI/Qt/NewTabPage.h>
 #include <UI/Qt/SharedNewTab.h>
+#include <UI/Qt/SidebarPanel.h>
 #include <UI/Qt/SplitScreen.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SystemAppearance.h>
@@ -26,6 +27,7 @@
 #include <UI/Qt/WebContentView.h>
 
 #include <AK/JsonObject.h>
+#include <AK/ScopeGuard.h>
 #include <QAbstractButton>
 #include <QAction>
 #include <QCheckBox>
@@ -489,6 +491,123 @@ TEST_CASE(gx_sidebar_opens_about_mods_once)
     mods_button->click();
     EXPECT(QTest::qWaitFor(is_at_mods));
     EXPECT_EQ(window.tab_count(), tabs + 1);
+}
+
+// Two sites on this machine, which refuse the connection at once, as the panels need no page to be tested.
+static WebView::SidebarSettings sidebar_with_two_local_sites(String& first, String& second)
+{
+    auto sidebar = Application::settings().sidebar();
+    first = sidebar.add_custom_site("First"_string, URL::Parser::basic_parse("http://127.0.0.1:9/first"sv).release_value());
+    second = sidebar.add_custom_site("Second"_string, URL::Parser::basic_parse("http://127.0.0.1:9/second"sv).release_value());
+    return sidebar;
+}
+
+TEST_CASE(gx_sidebar_shows_its_sites_in_a_panel_one_at_a_time)
+{
+    auto saved_sidebar = Application::settings().sidebar();
+    ScopeGuard restore_sidebar = [&] { Application::settings().set_sidebar(saved_sidebar); };
+    String first;
+    String second;
+    Application::settings().set_sidebar(sidebar_with_two_local_sites(first, second));
+
+    auto& window = Application::the().new_window({ URL::about_blank() });
+    window.resize(1200, 700);
+    auto& sidebar = *window.gx_sidebar();
+    auto& panel = *window.sidebar_panel();
+    EXPECT(QTest::qWaitFor([&] { return window.isVisible() && window.current_tab()->is_loaded(); }));
+    auto& page = window.current_tab()->view();
+    auto page_x = [&] { return page.mapTo(&window, QPoint()).x(); };
+    auto page_width_alone = page.width();
+    auto page_x_alone = page_x();
+
+    // Each site that the settings switch on has a button, and no page until its panel first opens.
+    auto* first_button = sidebar.button_for_item(first);
+    auto* second_button = sidebar.button_for_item(second);
+    VERIFY(first_button && second_button);
+    EXPECT(first_button->isVisible() && second_button->isVisible());
+    EXPECT(!panel.view_of(first));
+    EXPECT(!panel.view_of(second));
+
+    // Its button opens the panel over the start of the page, beside the sidebar, which loads the site.
+    first_button->click();
+    EXPECT_EQ(panel.shown_item(), Optional<String> { first });
+    EXPECT(panel.isVisible());
+    auto* first_view = panel.view_of(first);
+    VERIFY(first_view);
+    EXPECT(first_view->isVisible());
+    EXPECT(first_button->property("ladybirdSidebarItemShown").toBool());
+    EXPECT_EQ(panel.mapTo(&window, QPoint()).x(), sidebar.mapTo(&window, QPoint()).x() + GXSidebar::width);
+    EXPECT_EQ(page.width(), page_width_alone);
+    EXPECT(panel.mapTo(&window, QPoint()).x() + panel.width() > page_x());
+    if (auto path = qgetenv("LADYBIRD_SIDEBAR_PANEL_SCREENSHOT"); !path.isEmpty())
+        window.grab().save(QString::fromUtf8(path) + "-over-page.png");
+
+    // Only one panel shows at a time: the other site's takes its place, and the first site goes on running, hidden.
+    second_button->click();
+    EXPECT_EQ(panel.shown_item(), Optional<String> { second });
+    auto* second_view = panel.view_of(second);
+    VERIFY(second_view);
+    EXPECT(second_view->isVisible());
+    EXPECT_EQ(panel.view_of(first), first_view);
+    EXPECT(!first_view->isVisible());
+    EXPECT(!first_button->property("ladybirdSidebarItemShown").toBool());
+
+    // Its button again closes the panel.
+    second_button->click();
+    EXPECT(!panel.shown_item().has_value());
+    EXPECT(!panel.isVisible());
+    EXPECT_EQ(panel.view_of(second), second_view);
+
+    // Going back to the page closes a panel that lies over it.
+    first_button->click();
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(page.width() - 20, 20), QPointF(page.mapToGlobal(QPoint(page.width() - 20, 20))), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&page, &press);
+    EXPECT(!panel.shown_item().has_value());
+
+    // A pinned panel sits beside the page, which makes room for it.
+    first_button->click();
+    auto* pin_button = panel.findChild<QToolButton*>("LadybirdSidebarPanelPinButton");
+    VERIFY(pin_button);
+    pin_button->click();
+    EXPECT(Application::settings().sidebar().item(first)->pinned);
+    EXPECT(QTest::qWaitFor([&] { return page_x() >= page_x_alone + panel.width(); }));
+    EXPECT(page.width() < page_width_alone);
+    // The pinned panel reaches the top of the window, beside horizontal tabs, which start after it, as in GX.
+    auto* tab_bar = window.tab_widget().tab_bar();
+    EXPECT(QTest::qWaitFor([&] { return tab_bar->mapTo(&window, QPoint()).x() >= panel.mapTo(&window, QPoint()).x() + panel.width(); }));
+    EXPECT(panel.mapTo(&window, QPoint()).y() <= tab_bar->mapTo(&window, QPoint()).y());
+    if (auto path = qgetenv("LADYBIRD_SIDEBAR_PANEL_SCREENSHOT"); !path.isEmpty())
+        window.grab().save(QString::fromUtf8(path) + "-pinned.png");
+
+    // Dragging the panel's edge resizes it, and the site keeps the width.
+    auto* edge = panel.findChild<QWidget*>("LadybirdSidebarPanelResizeEdge");
+    VERIFY(edge);
+    auto width_before = panel.width();
+    auto drag = [&](QEvent::Type type, int dx, Qt::MouseButtons buttons) {
+        auto position = QPoint(2, 100);
+        QMouseEvent event(type, QPointF(position + QPoint(dx, 0)), QPointF(edge->mapToGlobal(position) + QPoint(dx, 0)), Qt::LeftButton, buttons, Qt::NoModifier);
+        QApplication::sendEvent(edge, &event);
+    };
+    drag(QEvent::MouseButtonPress, 0, Qt::LeftButton);
+    drag(QEvent::MouseMove, 80, Qt::LeftButton);
+    drag(QEvent::MouseButtonRelease, 80, Qt::NoButton);
+    EXPECT(QTest::qWaitFor([&] { return panel.width() == width_before + 80; }));
+    EXPECT_EQ(Application::settings().sidebar().item(first)->panel_width, Optional<u16> { static_cast<u16>(width_before + 80) });
+
+    // A site that the user turns off leaves the sidebar, with its panel and its page.
+    auto settings = Application::settings().sidebar();
+    settings.item(first)->enabled = false;
+    Application::settings().set_sidebar(settings);
+    EXPECT(!panel.shown_item().has_value());
+    EXPECT(!panel.view_of(first));
+    EXPECT(!first_button->isVisible());
+    EXPECT(QTest::qWaitFor([&] { return page_x() == page_x_alone; }));
+
+    // A private window shows the browser's own items alone.
+    auto& private_window = Application::the().new_window({ URL::about_blank() }, {}, BrowserWindow::IsPopupWindow::No, WebView::IsPrivate::Yes);
+    EXPECT(!private_window.gx_sidebar()->button_for_item(second) || !private_window.gx_sidebar()->button_for_item(second)->isVisibleTo(private_window.gx_sidebar()));
+    EXPECT(private_window.gx_sidebar()->button_for_item("mods"sv)->isVisibleTo(private_window.gx_sidebar()));
+    private_window.close();
 }
 
 TEST_CASE(gx_features_popover_has_a_switch_for_each_feature)

@@ -23,6 +23,7 @@
 #include <UI/Qt/PageCard.h>
 #include <UI/Qt/SessionStore.h>
 #include <UI/Qt/SharedNewTab.h>
+#include <UI/Qt/SidebarPanel.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/TabBar.h>
 #include <UI/Qt/WindowCloseCoordinator.h>
@@ -187,6 +188,7 @@ public:
     WebContentView& view() const { return m_current_tab->view(); }
     WebView::IsPrivate is_private() const { return m_is_private; }
     GXSidebar* gx_sidebar() const { return m_gx_sidebar; }
+    SidebarPanel* sidebar_panel() const { return m_sidebar_panel; }
     // The window's name in its reports to the Hub.
     u64 hub_window_key() const { return m_hub_window_key; }
     SessionStore& session() const;
@@ -290,6 +292,8 @@ public:
     // The tab showing this view, if it's one of this window's.
     Tab* tab_for_view(RemoteView const&) const;
     Tab& create_new_tab(Web::HTML::ActivateTab, Optional<u64> hub_view_id, Tab* opener = nullptr);
+    // A view that a page opened, as a popup window of its own, or as a tab of this window.
+    void open_new_view(Web::HTML::ActivateTab, Web::HTML::WebViewHints, u64 hub_view_id, Tab* opener = nullptr);
     // Where a tab that the view of this window opened goes: after the view's tab, or after the current tab.
     TabLocation location_opened_from(Optional<u64> source_view_id);
     bool is_window_close_approved() const { return m_window_close_approved; }
@@ -313,6 +317,8 @@ public:
     {
         for_each_tab([&](Tab& tab) { callback(tab.view()); });
         m_shared_new_tab->for_each_view(callback);
+        if (m_sidebar_panel)
+            m_sidebar_panel->for_each_view(callback);
     }
 
     template<typename Callback>
@@ -509,6 +515,7 @@ private:
     QPointer<TabIslandPopover> m_island_popover;
     DevToolsBanner* m_devtools_banner { nullptr };
     GXSidebar* m_gx_sidebar { nullptr };
+    SidebarPanel* m_sidebar_panel { nullptr };
 
     QWidget* m_menu_bar_window_controls { nullptr };
     QToolButton* m_menu_bar_minimize_window_button { nullptr };

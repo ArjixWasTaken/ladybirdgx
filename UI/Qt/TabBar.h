@@ -67,6 +67,7 @@ class TabBarButton;
 class TabCaptureIndicator;
 class TabWidget;
 class SplitGrip;
+class SidebarPanel;
 enum class SplitSide : u8;
 class SplitPageRow;
 class WindowControlsReveal;
@@ -413,6 +414,9 @@ public:
     // A column of the window's own, such as the GX sidebar, beside the page and below the tab strip. It hides with the
     // rest of the chrome, as when the page is fullscreen.
     void set_leading_rail(QWidget*);
+    // The panel beside the rail, which lies over the page unless it is pinned. See SidebarPanel.
+    void set_sidebar_panel(SidebarPanel*);
+    bool sidebar_panel_lies_over_page() const;
 
     enum class NotificationBarSlot : u8 {
         SandboxOff,
@@ -611,6 +615,15 @@ private:
     Array<NotificationBar*, 2> m_notification_bars {};
     QWidget* m_page_column { nullptr };
     QPointer<QWidget> m_leading_rail;
+    QPointer<SidebarPanel> m_sidebar_panel;
+    QWidget* m_sidebar_panel_stand_in { nullptr };
+    QWidget* m_sidebar_panel_strip_stand_in { nullptr };
+    int m_sidebar_panel_strip_leading_room { 0 };
+    void update_sidebar_panel_strip_stand_in();
+    bool m_sidebar_panel_is_in_layout { false };
+    bool sidebar_panel_belongs_in_layout() const;
+    void sidebar_panel_placement_changed();
+    void place_sidebar_panel_over_page();
     HashMap<u64, TabIsland> m_islands;
     HashMap<u64, float> m_splits;
     // The split screen that the page area shows now, its right pane, the host of that pane's page, and the left pane's
