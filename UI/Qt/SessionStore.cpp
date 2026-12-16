@@ -33,6 +33,7 @@ static constexpr u32 SESSIONS_SCHEMA_LOCAL_FILE_ROOTS_VERSION = 12u;
 static constexpr u32 SESSIONS_SCHEMA_LOCAL_FILE_CONTENT_AGAIN_VERSION = 13u;
 static constexpr u32 SESSIONS_SCHEMA_LOCAL_FILE_CONTENT_FROM_ORIGIN_VERSION = 14u;
 static constexpr u32 SESSIONS_SCHEMA_TAB_ISLANDS_VERSION = 15u;
+static constexpr u32 SESSIONS_SCHEMA_TAB_SPLITS_VERSION = 16u;
 
 // After this many unclean exits in a row, launch restore stops, so a session that crashes the browser doesn't restore
 // into the same crash every time.
@@ -78,6 +79,25 @@ static ErrorOr<Optional<SessionTabIsland>> read_tab_island(Database::ResultRow& 
         .name = TRY(row.read_text("island_name"sv, MAX_TAB_ISLAND_NAME_BYTES)),
         .colour = static_cast<u8>(clamp(TRY(row.read_integer<i64>("island_colour"sv)), 0, 255)),
         .collapsed = TRY(row.read_integer<i64>("island_collapsed"sv)) != 0,
+    } };
+}
+
+template<typename Bind>
+static ErrorOr<void> bind_tab_split(Bind& bind, Optional<SessionTabSplit> const& split)
+{
+    TRY(bind("split_id"sv, split.has_value() ? Optional<i64> { static_cast<i64>(split->id) } : Optional<i64> {}));
+    TRY(bind("split_fraction"sv, i64 { split.has_value() ? split->fraction : 500 }));
+    return {};
+}
+
+static ErrorOr<Optional<SessionTabSplit>> read_tab_split(Database::ResultRow& row)
+{
+    auto id = TRY(row.read_optional_integer<i64>("split_id"sv));
+    if (!id.has_value() || *id <= 0)
+        return Optional<SessionTabSplit> {};
+    return Optional<SessionTabSplit> { SessionTabSplit {
+        .id = static_cast<u64>(*id),
+        .fraction = static_cast<u16>(clamp(TRY(row.read_integer<i64>("split_fraction"sv)), 0, 1000)),
     } };
 }
 
@@ -371,6 +391,13 @@ ErrorOr<Database::MigrationOutcome> SessionStore::PersistedStorage::migrate_sche
                 ALTER TABLE SessionTabs ADD COLUMN island_collapsed INTEGER NOT NULL DEFAULT 0;
             )#"sv,
         },
+        {
+            .version = SESSIONS_SCHEMA_TAB_SPLITS_VERSION,
+            .sql = R"#(
+                ALTER TABLE SessionTabs ADD COLUMN split_id INTEGER;
+                ALTER TABLE SessionTabs ADD COLUMN split_fraction INTEGER NOT NULL DEFAULT 500;
+            )#"sv,
+        },
     });
 
     return database.migrate("Sessions"sv, migrations, mode);
@@ -390,8 +417,8 @@ ErrorOr<SessionStore::PersistedStorage> SessionStore::PersistedStorage::create(D
     statements.insert_session = TRY(database.prepare_statement("INSERT INTO Sessions (id, kind, closed_time, close_sequence, source_window_id, source_tab_index, origin, active_tab_index) VALUES (:id, :kind, :closed_time, :close_sequence, :source_window_id, :source_tab_index, :origin, :active_tab_index);"sv));
     statements.insert_tab = TRY(database.prepare_statement("INSERT INTO SessionTabs (id, session_id, tab_ordinal, active_url, current_used_step_index) VALUES (:id, :session_id, :tab_ordinal, :active_url, :current_used_step_index);"sv));
     statements.insert_tab_if_missing = TRY(database.prepare_statement("INSERT OR IGNORE INTO SessionTabs (id, session_id, tab_ordinal, active_url, current_used_step_index) VALUES (:id, :session_id, :tab_ordinal, :active_url, :current_used_step_index);"sv));
-    statements.update_tab_row = TRY(database.prepare_statement("UPDATE SessionTabs SET active_url = :active_url, current_used_step_index = :current_used_step_index, pinned = :pinned, island_id = :island_id, island_name = :island_name, island_colour = :island_colour, island_collapsed = :island_collapsed WHERE id = :id;"sv));
-    statements.update_tab_placement = TRY(database.prepare_statement("UPDATE SessionTabs SET session_id = :session_id, tab_ordinal = :tab_ordinal, pinned = :pinned, island_id = :island_id, island_name = :island_name, island_colour = :island_colour, island_collapsed = :island_collapsed WHERE id = :id;"sv));
+    statements.update_tab_row = TRY(database.prepare_statement("UPDATE SessionTabs SET active_url = :active_url, current_used_step_index = :current_used_step_index, pinned = :pinned, island_id = :island_id, island_name = :island_name, island_colour = :island_colour, island_collapsed = :island_collapsed, split_id = :split_id, split_fraction = :split_fraction WHERE id = :id;"sv));
+    statements.update_tab_placement = TRY(database.prepare_statement("UPDATE SessionTabs SET session_id = :session_id, tab_ordinal = :tab_ordinal, pinned = :pinned, island_id = :island_id, island_name = :island_name, island_colour = :island_colour, island_collapsed = :island_collapsed, split_id = :split_id, split_fraction = :split_fraction WHERE id = :id;"sv));
     statements.update_tab_parent = TRY(database.prepare_statement("UPDATE SessionTabs SET session_id = :session_id, tab_ordinal = :tab_ordinal WHERE id = :id;"sv));
     statements.update_session_closed = TRY(database.prepare_statement("UPDATE Sessions SET kind = :kind, closed_time = :closed_time, close_sequence = :close_sequence, source_window_id = :source_window_id, source_tab_index = :source_tab_index, origin = :origin, active_tab_index = :active_tab_index, restore_at_launch = :restore_at_launch WHERE id = :id;"sv));
     statements.update_session_metadata = TRY(database.prepare_statement("UPDATE Sessions SET active_tab_index = :active_tab_index, activation_sequence = :activation_sequence WHERE id = :id;"sv));
@@ -408,7 +435,7 @@ ErrorOr<SessionStore::PersistedStorage> SessionStore::PersistedStorage::create(D
     statements.select_max_tab_id = TRY(database.prepare_statement("SELECT MAX(id) AS maximum_id FROM SessionTabs;"sv));
     statements.select_max_close_sequence = TRY(database.prepare_statement("SELECT MAX(close_sequence) AS maximum_id FROM Sessions;"sv));
     statements.select_closed_sessions = TRY(database.prepare_statement("SELECT id, closed_time, close_sequence, source_window_id, source_tab_index, origin, active_tab_index, x, y, width, height, maximized FROM Sessions WHERE kind = :kind ORDER BY close_sequence DESC, closed_time DESC, id DESC LIMIT :max_units;"sv));
-    statements.select_session_tabs = TRY(database.prepare_statement("SELECT id, tab_ordinal, active_url, current_used_step_index, pinned, island_id, island_name, island_colour, island_collapsed FROM SessionTabs WHERE session_id = :session_id ORDER BY tab_ordinal;"sv));
+    statements.select_session_tabs = TRY(database.prepare_statement("SELECT id, tab_ordinal, active_url, current_used_step_index, pinned, island_id, island_name, island_colour, island_collapsed, split_id, split_fraction FROM SessionTabs WHERE session_id = :session_id ORDER BY tab_ordinal;"sv));
     statements.select_max_activation_sequence = TRY(database.prepare_statement("SELECT MAX(activation_sequence) AS maximum_id FROM Sessions;"sv));
     statements.update_session_geometry = TRY(database.prepare_statement("UPDATE Sessions SET x = :x, y = :y, width = :width, height = :height, maximized = :maximized WHERE id = :id;"sv));
     statements.select_open_sessions = TRY(database.prepare_statement("SELECT id, active_tab_index, activation_sequence, x, y, width, height, maximized FROM Sessions WHERE kind = :open_window_kind ORDER BY activation_sequence, id;"sv));
@@ -510,6 +537,18 @@ void SessionStore::TransientStorage::set_tab_state(SessionTabId tab_id, Optional
     tab->value.history = move(history);
     tab->value.current_used_step_index = tab->value.history.has_value() ? tab->value.history->current_used_step_index : 0;
     tab->value.dirty = dirty;
+}
+
+bool SessionStore::TransientStorage::set_tab_split(SessionTabId tab_id, Optional<SessionTabSplit> split)
+{
+    auto tab = m_tabs.find(tab_id);
+    if (tab == m_tabs.end() || tab->value.split == split)
+        return false;
+
+    tab->value.split = split;
+    if (auto window = m_windows.find(tab->value.window_id); window != m_windows.end())
+        window->value.metadata_dirty = true;
+    return true;
 }
 
 bool SessionStore::TransientStorage::set_tab_island(SessionTabId tab_id, Optional<SessionTabIsland> island)
@@ -763,6 +802,7 @@ ErrorOr<void> SessionStore::PersistedStorage::apply_tab_row_write(TabWrite const
         TRY(bind("current_used_step_index"sv, write.current_used_step_index));
         TRY(bind("pinned"sv, i64 { write.pinned ? 1 : 0 }));
         TRY(bind_tab_island(bind, write.island));
+        TRY(bind_tab_split(bind, write.split));
         TRY(bind("id"sv, write.id));
         return {};
     }));
@@ -778,6 +818,7 @@ ErrorOr<void> SessionStore::PersistedStorage::apply_window_metadata(WindowMetada
             TRY(bind("tab_ordinal"sv, tab_ordinal));
             TRY(bind("pinned"sv, i64 { write.pinned_tabs.contains(tab_id) ? 1 : 0 }));
             TRY(bind_tab_island(bind, write.tab_islands.get(tab_id).copy()));
+            TRY(bind_tab_split(bind, write.tab_splits.get(tab_id)));
             TRY(bind("id"sv, tab_id));
             return {};
         }));
@@ -1039,6 +1080,7 @@ ErrorOr<Vector<SessionStore::RecoveredTab>> SessionStore::PersistedStorage::read
                     .current_used_step_index = TRY(row.read_integer<size_t>("current_used_step_index"sv)),
                     .pinned = TRY(row.read_integer<i64>("pinned"sv)) != 0,
                     .island = TRY(read_tab_island(row)),
+                    .split = TRY(read_tab_split(row)),
                 };
             }();
             if (tab.is_error())
@@ -1394,6 +1436,7 @@ ErrorOr<Vector<SessionStore::ClosedUnit>> SessionStore::PersistedStorage::load_c
                             return Error::from_string_literal("Closed session tab has an unparseable active url");
                         auto pinned = TRY(row.read_integer<i64>("pinned"sv)) != 0;
                         auto island = TRY(read_tab_island(row));
+                        auto split = TRY(read_tab_split(row));
                         tabs.append({
                             .active_url = url.release_value(),
                             .tab_id = TRY(row.read_integer<i64>("id"sv)),
@@ -1401,6 +1444,7 @@ ErrorOr<Vector<SessionStore::ClosedUnit>> SessionStore::PersistedStorage::load_c
                             .history = {},
                             .pinned = pinned,
                             .island = move(island),
+                            .split = split,
                         });
                         return {};
                     }();
@@ -1457,6 +1501,7 @@ ErrorOr<Vector<ClosedSessionTab>> SessionStore::PersistedStorage::take_closed_un
             size_t current_used_step_index { 0 };
             bool pinned { false };
             Optional<SessionTabIsland> island;
+            Optional<SessionTabSplit> split;
         };
         Vector<TabRow> tab_rows;
         Vector<SessionTabId> corrupt_tabs;
@@ -1479,6 +1524,7 @@ ErrorOr<Vector<ClosedSessionTab>> SessionStore::PersistedStorage::take_closed_un
                         .current_used_step_index = current_used_step_index,
                         .pinned = TRY(row.read_integer<i64>("pinned"sv)) != 0,
                         .island = TRY(read_tab_island(row)),
+                        .split = TRY(read_tab_split(row)),
                     };
                 }();
                 // Skip corrupt tabs without making the closed unit unreopenable.
@@ -1502,6 +1548,7 @@ ErrorOr<Vector<ClosedSessionTab>> SessionStore::PersistedStorage::take_closed_un
                 .tab_id = tab_row.tab_id,
                 .current_used_step_index = tab_row.current_used_step_index,
                 .island = tab_row.island,
+                .split = tab_row.split,
             });
         }
         // The rows stay until the tabs that reopen them take them over, so a crash in between loses nothing. But the unit
@@ -1746,9 +1793,9 @@ ErrorOr<void> SessionStore::run_startup_recovery(UnixDateTime recovered_at, Sess
         m_transient_storage.open_window(window.id);
         RestoredSessionWindow restored { .window_id = window.id, .tabs = {}, .active_tab_index = window.active_tab_index, .geometry = window.geometry };
         for (auto& tab : window.tabs) {
-            restored.tabs.append({ .tab_id = tab.id, .url = tab.url, .pinned = tab.pinned, .island = tab.island });
+            restored.tabs.append({ .tab_id = tab.id, .url = tab.url, .pinned = tab.pinned, .island = tab.island, .split = tab.split });
             (void)m_transient_storage.open_tab(window.id, tab.id,
-                OpenTab { .window_id = window.id, .url = move(tab.url), .current_used_step_index = tab.current_used_step_index, .history = {}, .dirty = false, .pinned = tab.pinned, .island = tab.island });
+                OpenTab { .window_id = window.id, .url = move(tab.url), .current_used_step_index = tab.current_used_step_index, .history = {}, .dirty = false, .pinned = tab.pinned, .island = tab.island, .split = tab.split });
         }
         if (auto active_tab_index = index_as_size(window.active_tab_index); active_tab_index.has_value() && *active_tab_index < restored.tabs.size())
             m_transient_storage.set_active_tab(restored.tabs[*active_tab_index].tab_id);
@@ -1773,6 +1820,8 @@ SessionStore::WindowMetadataWrite SessionStore::window_metadata_write(SessionWin
             write.pinned_tabs.set(tab_id);
         if (tab && tab->island.has_value())
             write.tab_islands.set(tab_id, *tab->island);
+        if (tab && tab->split.has_value())
+            write.tab_splits.set(tab_id, *tab->split);
     }
     // Pending closes' rows still live in this window's unit; they keep trailing ordinals until
     // their retry demotes or discards them.
@@ -1784,6 +1833,8 @@ SessionStore::WindowMetadataWrite SessionStore::window_metadata_write(SessionWin
             write.pinned_tabs.set(pending.tab_id);
         if (pending.tab.island.has_value())
             write.tab_islands.set(pending.tab_id, *pending.tab.island);
+        if (pending.tab.split.has_value())
+            write.tab_splits.set(pending.tab_id, *pending.tab.split);
     }
     write.active_tab_index = index_as_i64(window.tabs.find_first_index(window.active_tab).value_or(0));
     return write;
@@ -1810,6 +1861,8 @@ Optional<SessionStore::WindowMetadataWrite> SessionStore::remaining_window_write
                 write.pinned_tabs.set(member.tab_id);
             if (member.tab.island.has_value())
                 write.tab_islands.set(member.tab_id, *member.tab.island);
+            if (member.tab.split.has_value())
+                write.tab_splits.set(member.tab_id, *member.tab.split);
         }
         for (auto const& tab_pending : m_pending_tab_closes) {
             if (tab_pending.tab.window_id != window_id || tab_pending.tab_id == closing_tab || write.tabs_in_order.contains_slow(tab_pending.tab_id))
@@ -1819,6 +1872,8 @@ Optional<SessionStore::WindowMetadataWrite> SessionStore::remaining_window_write
                 write.pinned_tabs.set(tab_pending.tab_id);
             if (tab_pending.tab.island.has_value())
                 write.tab_islands.set(tab_pending.tab_id, *tab_pending.tab.island);
+            if (tab_pending.tab.split.has_value())
+                write.tab_splits.set(tab_pending.tab_id, *tab_pending.tab.split);
         }
         auto last_index = write.tabs_in_order.is_empty() ? 0 : index_as_i64(write.tabs_in_order.size() - 1);
         write.active_tab_index = min(pending.active_tab_index, last_index);
@@ -1840,6 +1895,7 @@ SessionStore::TabWrite SessionStore::tab_write_for(SessionTabId tab_id, OpenTab 
         .snapshot = nullptr,
         .pinned = tab.pinned,
         .island = tab.island,
+        .split = tab.split,
     };
     if (tab.dirty) {
         if (is_storable(tab.history)) {
@@ -2050,6 +2106,13 @@ ErrorOr<void> SessionStore::tab_island_changed(SessionTabId tab_id, Optional<Ses
     return drain_window_metadata();
 }
 
+ErrorOr<void> SessionStore::tab_split_changed(SessionTabId tab_id, Optional<SessionTabSplit> split)
+{
+    if (!m_transient_storage.set_tab_split(tab_id, split))
+        return {};
+    return drain_window_metadata();
+}
+
 ErrorOr<void> SessionStore::tab_pinned_changed(SessionTabId tab_id, bool pinned)
 {
     if (!m_transient_storage.set_tab_pinned(tab_id, pinned))
@@ -2106,6 +2169,7 @@ void SessionStore::append_closed_tab_unit(PendingTabClose const& pending)
         .history = m_persisted_storage.has_value() ? Optional<WebView::SessionHistorySnapshot> {} : pending.tab.history,
         .pinned = pending.tab.pinned,
         .island = pending.tab.island,
+        .split = pending.tab.split,
     });
     m_transient_storage.append_closed_unit(move(unit));
 }
@@ -2135,6 +2199,7 @@ void SessionStore::append_closed_window_unit(PendingWindowClose const& pending)
             .history = m_persisted_storage.has_value() ? Optional<WebView::SessionHistorySnapshot> {} : member.tab.history,
             .pinned = member.tab.pinned,
             .island = member.tab.island,
+            .split = member.tab.split,
         });
     }
     m_transient_storage.append_closed_unit(move(unit));
@@ -2577,7 +2642,7 @@ ErrorOr<Optional<ClosedSessionUnit>> SessionStore::take_closed_unit(SessionWindo
     } else {
         auto taken = m_transient_storage.take_closed_unit(unit_id).release_value();
         for (auto& tab : taken.tabs)
-            result.tabs.append({ .active_url = move(tab.active_url), .history = move(tab.history), .pinned = tab.pinned, .tab_id = {}, .current_used_step_index = 0, .island = move(tab.island) });
+            result.tabs.append({ .active_url = move(tab.active_url), .history = move(tab.history), .pinned = tab.pinned, .tab_id = {}, .current_used_step_index = 0, .island = move(tab.island), .split = tab.split });
     }
 
     if (result.tabs.is_empty())

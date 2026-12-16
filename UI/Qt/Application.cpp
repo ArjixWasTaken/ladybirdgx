@@ -2012,6 +2012,7 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
     i64 restored_tab_index = 0;
     Vector<Tab*> reopened_tabs;
     Vector<Optional<SessionTabIsland>> reopened_islands;
+    Vector<Optional<SessionTabSplit>> reopened_splits;
     for (auto& closed_tab : unit.tabs) {
         auto location = next_insertion_index.has_value() ? BrowserWindow::TabLocation::at_index(*next_insertion_index) : BrowserWindow::TabLocation::end();
         Optional<SessionStore::ReopenedTab> reopened;
@@ -2036,11 +2037,15 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
         }
         reopened_tabs.append(&tab);
         reopened_islands.append(closed_tab.island);
+        reopened_splits.append(closed_tab.split);
         ++restored_tab_index;
     }
 
     // A closed window comes back with its islands, and a closed tab rejoins its island if its window still has it.
     window->restore_islands(reopened_tabs, reopened_islands, unit.was_window ? BrowserWindow::MayRecreateIslands::Yes : BrowserWindow::MayRecreateIslands::No);
+    // A split needs both of its tabs, which only a closed window brings back together.
+    if (unit.was_window)
+        window->restore_splits(reopened_tabs, reopened_splits);
 
     // Pinning a reopened tab can move it, so its index is resolved only now.
     if (tab_to_activate) {

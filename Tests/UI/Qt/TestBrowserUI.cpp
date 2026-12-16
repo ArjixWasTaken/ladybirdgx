@@ -838,6 +838,25 @@ TEST_CASE(a_tab_dragged_onto_the_page_shows_where_it_would_split_the_screen)
     EXPECT_EQ(window.tab_index(dragged) + 1, window.tab_index(shown));
 }
 
+TEST_CASE(a_restored_window_comes_back_with_its_split_screens)
+{
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
+    window.resize(1200, 700);
+    Vector<Tab*> tabs { window.tab_at(0), window.tab_at(1), window.tab_at(2) };
+    Vector<Optional<SessionTabSplit>> saved { SessionTabSplit { .id = 7, .fraction = 300 }, SessionTabSplit { .id = 7, .fraction = 300 }, {} };
+    window.restore_splits(tabs, saved);
+
+    VERIFY(tabs[0]->split_id().has_value());
+    EXPECT_EQ(tabs[1]->split_id(), tabs[0]->split_id());
+    EXPECT(!tabs[2]->split_id().has_value());
+    window.activate_tab(1);
+    auto const& split = window.tab_widget().shown_split();
+    VERIFY(split.has_value());
+    EXPECT_EQ(split->left, tabs[0]);
+    EXPECT_EQ(split->right, tabs[1]);
+    EXPECT(abs(split->fraction - 0.3f) < 0.001f);
+}
+
 static bool shows_shared_new_tab(BrowserWindow& window, Tab& tab)
 {
     auto& shared = window.shared_new_tab();

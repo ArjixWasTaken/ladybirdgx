@@ -76,9 +76,12 @@ static SessionTabId open_tab(SessionStore& store, SessionWindowId window, String
     return MUST(store.tab_opened({ .window_id = window, .initial_url = parse_url(url), .insertion_index = {}, .is_active = SessionStore::IsActive::No }));
 }
 
-// Undoes SESSIONS_SCHEMA_TAB_ISLANDS_VERSION, so a test can set an older version for the migrations after it to run.
+// Undoes SESSIONS_SCHEMA_TAB_ISLANDS_VERSION and the migrations after it, so a test can set an older version for them to
+// run.
 static void rewind_sessions_schema_before_tab_islands(Database::Database& database)
 {
+    MUST(database.execute_raw("ALTER TABLE SessionTabs DROP COLUMN split_fraction;"sv));
+    MUST(database.execute_raw("ALTER TABLE SessionTabs DROP COLUMN split_id;"sv));
     MUST(database.execute_raw("ALTER TABLE SessionTabs DROP COLUMN island_collapsed;"sv));
     MUST(database.execute_raw("ALTER TABLE SessionTabs DROP COLUMN island_colour;"sv));
     MUST(database.execute_raw("ALTER TABLE SessionTabs DROP COLUMN island_name;"sv));
@@ -121,7 +124,7 @@ TEST_CASE(fresh_database_migrates_to_the_latest_schema)
     for (auto table : { "Sessions"sv, "SessionTabs"sv, "SessionUsedSteps"sv, "SessionHistories"sv, "SessionNestedHistories"sv, "SessionEntries"sv, "SessionUpgradeInsecureNavigations"sv })
         EXPECT(TRY_OR_FAIL(database->table_exists(table)));
 
-    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 15u });
+    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 16u });
 }
 
 TEST_CASE(deleting_a_session_cascades_through_its_tabs)
@@ -168,7 +171,7 @@ TEST_CASE(version_4_database_migrates_to_the_latest_schema)
     rewind_sessions_schema_to_version_4(*database);
 
     EXPECT_EQ(TRY_OR_FAIL(SessionStore::migrate_schema(*database)), Database::MigrationOutcome::Success);
-    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 15u });
+    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 16u });
     EXPECT(TRY_OR_FAIL(database->table_exists("SessionUpgradeInsecureNavigations"sv)));
     EXPECT_EQ(select_i64(*database, "SELECT pinned FROM SessionTabs WHERE id = 2;"_string), 0);
     EXPECT_EQ(select_i64(*database, "SELECT COUNT(*) FROM Sessions WHERE id = 1 AND width IS NULL;"_string), 1);
@@ -194,7 +197,7 @@ TEST_CASE(version_12_local_file_roots_migrate_to_held_local_file_content)
     TRY_OR_FAIL(database->execute_raw("UPDATE SchemaVersions SET version = 12 WHERE store = 'Sessions';"sv));
 
     EXPECT_EQ(TRY_OR_FAIL(SessionStore::migrate_schema(*database)), Database::MigrationOutcome::Success);
-    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 15u });
+    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 16u });
     EXPECT_EQ(select_i64(*database, "SELECT held_local_file_content FROM SessionEntries WHERE url = 'file:///tmp/a.html';"_string), 1);
     EXPECT_EQ(select_i64(*database, "SELECT held_local_file_content FROM SessionEntries WHERE url = 'https://b.example/';"_string), 0);
 }
@@ -220,7 +223,7 @@ TEST_CASE(version_13_file_entries_migrate_to_held_local_file_content)
     TRY_OR_FAIL(database->execute_raw("UPDATE SchemaVersions SET version = 13 WHERE store = 'Sessions';"sv));
 
     EXPECT_EQ(TRY_OR_FAIL(SessionStore::migrate_schema(*database)), Database::MigrationOutcome::Success);
-    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 15u });
+    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 16u });
     EXPECT_EQ(select_i64(*database, "SELECT held_local_file_content FROM SessionEntries WHERE url = 'file:///tmp/a.html';"_string), 1);
     EXPECT_EQ(select_i64(*database, "SELECT held_local_file_content FROM SessionEntries WHERE url = 'file:///tmp/b.pdf';"_string), 1);
     EXPECT_EQ(select_i64(*database, "SELECT held_local_file_content FROM SessionEntries WHERE url = 'file:///tmp/c.html';"_string), 1);
@@ -680,6 +683,62 @@ TEST_CASE(closed_tabs_and_windows_keep_their_islands)
         EXPECT_EQ(window_unit->tabs.size(), 2uz);
         EXPECT(window_unit->tabs[0].island == Optional<SessionTabIsland> { island });
         EXPECT(!window_unit->tabs[1].island.has_value());
+    };
+
+    auto database = create_session_database();
+    check(*TRY_OR_FAIL(SessionStore::create(*database)));
+    check(*SessionStore::create());
+}
+
+TEST_CASE(a_split_screen_writes_through_and_survives_restart)
+{
+    auto database = create_session_database();
+    SessionTabSplit split { .id = 4, .fraction = 350 };
+    {
+        auto store = TRY_OR_FAIL(SessionStore::create(*database));
+        auto window = TRY_OR_FAIL(store->window_opened());
+        auto first = open_tab(*store, window, "https://a.example/"sv);
+        auto second = open_tab(*store, window, "https://b.example/"sv);
+        (void)open_tab(*store, window, "https://c.example/"sv);
+
+        TRY_OR_FAIL(store->tab_split_changed(first, split));
+        TRY_OR_FAIL(store->tab_split_changed(second, split));
+
+        // No flush: The split must already be in the rows.
+        EXPECT_EQ(select_i64(*database, MUST(String::formatted("SELECT split_id FROM SessionTabs WHERE id = {};", second))), 4);
+        EXPECT_EQ(select_i64(*database, MUST(String::formatted("SELECT split_fraction FROM SessionTabs WHERE id = {};", first))), 350);
+    }
+
+    auto reopened_store = TRY_OR_FAIL(SessionStore::create(*database, SessionLaunchPolicy::Everything));
+    auto plan = reopened_store->take_launch_plan();
+    EXPECT_EQ(plan.size(), 1uz);
+    EXPECT_EQ(plan[0].tabs.size(), 3uz);
+    EXPECT(plan[0].tabs[0].split == Optional<SessionTabSplit> { split });
+    EXPECT(plan[0].tabs[1].split == Optional<SessionTabSplit> { split });
+    EXPECT(!plan[0].tabs[2].split.has_value());
+}
+
+TEST_CASE(closed_windows_keep_their_split_screens)
+{
+    SessionTabSplit split { .id = 1, .fraction = 500 };
+    auto check = [&](SessionStore& store) {
+        auto window = TRY_OR_FAIL(store.window_opened());
+        auto first = open_tab(store, window, "https://a.example/"sv);
+        auto second = open_tab(store, window, "https://b.example/"sv);
+        (void)open_tab(store, window, "https://c.example/"sv);
+        TRY_OR_FAIL(store.tab_split_changed(first, split));
+        TRY_OR_FAIL(store.tab_split_changed(second, split));
+        // A tab that leaves the split is saved in none.
+        TRY_OR_FAIL(store.tab_split_changed(second, {}));
+        TRY_OR_FAIL(store.tab_split_changed(second, split));
+
+        TRY_OR_FAIL(store.window_closing({ .window_id = window, .active_tab_index = 0, .closed_at = UnixDateTime::now() }));
+        auto window_unit = TRY_OR_FAIL(store.take_most_recently_closed());
+        EXPECT(window_unit.has_value());
+        EXPECT_EQ(window_unit->tabs.size(), 3uz);
+        EXPECT(window_unit->tabs[0].split == Optional<SessionTabSplit> { split });
+        EXPECT(window_unit->tabs[1].split == Optional<SessionTabSplit> { split });
+        EXPECT(!window_unit->tabs[2].split.has_value());
     };
 
     auto database = create_session_database();

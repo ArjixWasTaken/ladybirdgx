@@ -927,14 +927,18 @@ void BrowserWindow::restore_tabs(Vector<RestoredSessionTab> const& tabs, i64 act
     Vector<Tab*> restored_tabs;
     Vector<Optional<SessionTabIsland>> islands;
     restored_tabs.append(&create_restored_tab(tabs[active_index], 0, false));
+    Vector<Optional<SessionTabSplit>> splits;
     islands.append(tabs[active_index].island);
+    splits.append(tabs[active_index].split);
     for (size_t i = 0; i < tabs.size(); ++i) {
         if (i == active_index)
             continue;
         restored_tabs.append(&create_restored_tab(tabs[i], static_cast<int>(i), !tabs[i].pinned));
         islands.append(tabs[i].island);
+        splits.append(tabs[i].split);
     }
     restore_islands(restored_tabs, islands, MayRecreateIslands::Yes);
+    restore_splits(restored_tabs, splits);
 }
 
 void BrowserWindow::restore_islands(Vector<Tab*> const& tabs, Vector<Optional<SessionTabIsland>> const& saved_islands, MayRecreateIslands may_recreate)
@@ -956,6 +960,39 @@ void BrowserWindow::restore_islands(Vector<Tab*> const& tabs, Vector<Optional<Se
     }
     if (changed)
         islands_changed();
+}
+
+void BrowserWindow::restore_splits(Vector<Tab*> const& tabs, Vector<Optional<SessionTabSplit>> const& saved_splits)
+{
+    // NB: Each saved split becomes one of the window's own, as the window may have splits already.
+    HashMap<u64, u64> split_ids;
+    auto& splits = m_tabs_container->splits();
+    for (size_t i = 0; i < tabs.size() && i < saved_splits.size(); ++i) {
+        auto const& saved = saved_splits[i];
+        if (!saved.has_value() || saved->id == 0 || tabs[i]->is_pinned())
+            continue;
+        auto id = split_ids.ensure(saved->id, [&] { return m_next_split_id++; });
+        splits.set(id, clamp(saved->fraction / 1000.0f, SPLIT_SCREEN_MINIMUM_FRACTION, SPLIT_SCREEN_MAXIMUM_FRACTION));
+        tabs[i]->set_split_id(id);
+    }
+    if (!split_ids.is_empty())
+        splits_changed();
+}
+
+void BrowserWindow::write_splits_to_session()
+{
+    for (int index = 0; index < m_tabs_container->count(); ++index) {
+        auto* tab = m_tabs_container->tab(index);
+        if (!tab || !tab->session_tab_id().has_value())
+            continue;
+        Optional<SessionTabSplit> saved_split;
+        if (auto split_id = tab->split_id(); split_id.has_value()) {
+            if (auto fraction = m_tabs_container->splits().get(*split_id); fraction.has_value())
+                saved_split = SessionTabSplit { .id = *split_id, .fraction = static_cast<u16>(clamp(qRound(*fraction * 1000), 0, 1000)) };
+        }
+        if (auto result = session().tab_split_changed(*tab->session_tab_id(), saved_split); result.is_error())
+            dbgln("Unable to record the tab's split screen in the session store: {}", result.error());
+    }
 }
 
 SessionStore& BrowserWindow::session() const
@@ -2162,6 +2199,13 @@ void BrowserWindow::set_split_fraction(u64 split_id, float fraction)
         return;
     m_tabs_container->splits().set(split_id, clamp(fraction, SPLIT_SCREEN_MINIMUM_FRACTION, SPLIT_SCREEN_MAXIMUM_FRACTION));
     m_tabs_container->update_split();
+    if (!m_split_session_write_timer) {
+        m_split_session_write_timer = new QTimer(this);
+        m_split_session_write_timer->setSingleShot(true);
+        m_split_session_write_timer->setInterval(300);
+        QObject::connect(m_split_session_write_timer, &QTimer::timeout, this, [this] { write_splits_to_session(); });
+    }
+    m_split_session_write_timer->start();
 }
 
 Tab* BrowserWindow::other_tab_in_split(Tab const& tab) const
@@ -2186,6 +2230,8 @@ void BrowserWindow::schedule_splits_change()
 void BrowserWindow::splits_changed()
 {
     normalize_splits();
+    // NB: The store keeps each tab's split with the tab, and writes only what changed.
+    write_splits_to_session();
     m_tabs_container->update_split();
     show_page_of_current_tab();
     update_visibility_of_shown_tabs();

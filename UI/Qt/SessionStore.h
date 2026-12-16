@@ -46,6 +46,15 @@ struct SessionTabIsland {
     bool operator==(SessionTabIsland const&) const = default;
 };
 
+// The split screen that a tab is in, kept with the tab so that it comes back beside the other tab of it. The fraction is
+// how much of the page area the left tab takes, in thousandths.
+struct SessionTabSplit {
+    u64 id { 0 };
+    u16 fraction { 500 };
+
+    bool operator==(SessionTabSplit const&) const = default;
+};
+
 struct ClosedSessionTab {
     URL::URL active_url;
     Optional<WebView::SessionHistorySnapshot> history;
@@ -54,6 +63,7 @@ struct ClosedSessionTab {
     Optional<SessionTabId> tab_id;
     size_t current_used_step_index { 0 };
     Optional<SessionTabIsland> island {};
+    Optional<SessionTabSplit> split {};
 };
 
 struct ClosedSessionUnit {
@@ -98,6 +108,7 @@ struct RestoredSessionTab {
     URL::URL url;
     bool pinned { false };
     Optional<SessionTabIsland> island {};
+    Optional<SessionTabSplit> split {};
 };
 
 // A window that startup recovery kept open for the frontend to show, with its tabs in order.
@@ -196,6 +207,8 @@ public:
     ErrorOr<void> tab_pinned_changed(SessionTabId, bool pinned);
     // An island goes out with the window's tab order too, which gathering tabs into it changes.
     ErrorOr<void> tab_island_changed(SessionTabId, Optional<SessionTabIsland>);
+    // A split screen goes out with the window's tab order too, which splitting tabs changes.
+    ErrorOr<void> tab_split_changed(SessionTabId, Optional<SessionTabSplit>);
     void active_tab_changed(SessionTabId);
     void application_quitting();
     void application_quit_aborted();
@@ -311,6 +324,7 @@ private:
         bool dirty { false };
         bool pinned { false };
         Optional<SessionTabIsland> island {};
+        Optional<SessionTabSplit> split {};
     };
 
     struct OpenWindow {
@@ -329,6 +343,7 @@ private:
         Optional<WebView::SessionHistorySnapshot> history;
         bool pinned { false };
         Optional<SessionTabIsland> island {};
+        Optional<SessionTabSplit> split {};
     };
 
     struct ClosedUnit {
@@ -360,6 +375,7 @@ private:
         WebView::SessionHistorySnapshot const* snapshot { nullptr };
         bool pinned { false };
         Optional<SessionTabIsland> island {};
+        Optional<SessionTabSplit> split {};
     };
 
     // Always the complete live-plus-pending order, so persisted units stay contiguous while failed
@@ -372,6 +388,7 @@ private:
         i64 activation_sequence { 0 };
         Optional<SessionWindowGeometry> geometry;
         HashMap<SessionTabId, SessionTabIsland> tab_islands {};
+        HashMap<SessionTabId, SessionTabSplit> tab_splits {};
     };
 
     struct OpenTabWrite {
@@ -438,6 +455,7 @@ private:
         size_t current_used_step_index { 0 };
         bool pinned { false };
         Optional<SessionTabIsland> island {};
+        Optional<SessionTabSplit> split {};
     };
 
     struct RecoveredWindow {
@@ -540,6 +558,7 @@ private:
         void set_tab_state(SessionTabId, Optional<WebView::SessionHistorySnapshot>, URL::URL, bool dirty);
         bool set_tab_pinned(SessionTabId, bool pinned);
         bool set_tab_island(SessionTabId, Optional<SessionTabIsland>);
+        bool set_tab_split(SessionTabId, Optional<SessionTabSplit>);
         void mark_tab_flushed(SessionTabId, size_t current_used_step_index);
         void set_active_tab(SessionTabId);
         void set_activation_sequence(SessionWindowId, i64);

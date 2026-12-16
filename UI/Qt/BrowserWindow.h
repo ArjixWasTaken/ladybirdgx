@@ -242,6 +242,8 @@ public:
         Yes,
     };
     void restore_islands(Vector<Tab*> const&, Vector<Optional<SessionTabIsland>> const&, MayRecreateIslands);
+    // Puts the tabs of a window that comes back whole back in the split screens they were saved in.
+    void restore_splits(Vector<Tab*> const&, Vector<Optional<SessionTabSplit>> const&);
 
     // Split screens, as GX's: two tabs next to each other in the strip whose pages show side by side while either is
     // current. Each change keeps them whole: a split has two unpinned tabs, side by side and in the same island, or it
@@ -453,6 +455,9 @@ private:
     Vector<QPointer<Tab>> m_shown_tabs;
     u64 m_next_split_id { 1 };
     bool m_splits_change_is_pending { false };
+    // The store hears of a split's new size once the grip rests, rather than at each step of a drag.
+    QTimer* m_split_session_write_timer { nullptr };
+    void write_splits_to_session();
     // A tab that moves takes the island of the tabs it lands between.
     void update_island_of_moved_tab(Tab&);
     void join_island_of_opener(Tab&, Tab& opener);
