@@ -127,16 +127,20 @@ jobs:
         run: sudo -E ./Meta/Docker/ci/install-build-dependencies.sh
 
       # NB: Ubuntu 24.04 has Qt 6.4, and Ladybird needs 6.10 or newer. Qt's own binaries take its place, rather than a
-      #     Qt that vcpkg builds from source.
+      #     Qt that vcpkg builds from source. The base package has Qt Svg and Qt's Wayland client.
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4.5.0
-        with:
-          version: '6.10.*'
-          host: ${{ matrix.qt_host }}
-          target: 'desktop'
-          arch: ${{ matrix.qt_arch }}
-          modules: 'qtpositioning qtwaylandcompositor'
-          cache: true
+        env:
+          QT_VERSION: '6.10.3'
+          QT_HOST: ${{ matrix.qt_host }}
+          QT_ARCH: ${{ matrix.qt_arch }}
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/aqt"
+          "${RUNNER_TEMP}/aqt/bin/pip" install --quiet 'aqtinstall==3.3.0'
+          "${RUNNER_TEMP}/aqt/bin/aqt" install-qt "$QT_HOST" desktop "$QT_VERSION" "$QT_ARCH" \
+            --outputdir "${RUNNER_TEMP}/Qt" --modules qtpositioning
+          qt_root=$(dirname "$(dirname "$(find "${RUNNER_TEMP}/Qt/${QT_VERSION}" -path '*/bin/qmake' -print -quit)")")
+          echo "QT_ROOT_DIR=${qt_root}" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=${qt_root}${CMAKE_PREFIX_PATH:+:${CMAKE_PREFIX_PATH}}" >> "$GITHUB_ENV"
 
       - name: Build
         uses: ./.github/actions/build
