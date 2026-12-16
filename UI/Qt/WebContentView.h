@@ -93,6 +93,8 @@ struct WebContentViewInitialState {
     // The page host that the Hub makes the view in, which is the one that the view is added to afterwards.
     Optional<u64> id_of_page_host_in_hub;
     bool is_tab { true };
+    // A site in the panel of the GX sidebar. See Hub::View::InitialState::is_sidebar_panel.
+    bool is_sidebar_panel { false };
 };
 
 class WebContentView final

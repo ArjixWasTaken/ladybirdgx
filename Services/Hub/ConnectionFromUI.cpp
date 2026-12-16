@@ -836,6 +836,7 @@ Messages::HubServer::CreateViewResponse ConnectionFromUI::create_view(Hub::NewVi
         .page_host_id = request.page_host_id,
         .websites_prefer_dark = request.websites_prefer_dark,
         .is_tab = request.is_tab,
+        .is_sidebar_panel = request.is_sidebar_panel,
     });
     if (!view) {
         Hub::ViewState state {};

@@ -139,6 +139,7 @@ struct Hub::NewViewRequest {
     Optional<u64> page_host_id;
     bool websites_prefer_dark;
     bool is_tab;
+    bool is_sidebar_panel;
 }
 
 // What the UI asks of the Hub.

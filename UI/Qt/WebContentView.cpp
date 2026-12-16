@@ -159,6 +159,7 @@ WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebCo
               .page_host_id = initial_state.id_of_page_host_in_hub,
               .websites_prefer_dark = websites_prefer_dark(),
               .is_tab = initial_state.is_tab,
+              .is_sidebar_panel = initial_state.is_sidebar_panel,
           })
 {
 #if defined(LADYBIRD_QT_USE_IOSURFACE_LAYER)
