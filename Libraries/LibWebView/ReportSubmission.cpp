@@ -11,6 +11,7 @@
 #include <AK/JsonArray.h>
 #include <AK/JsonObject.h>
 #include <AK/LexicalPath.h>
+#include <AK/NeverDestroyed.h>
 #include <AK/NumericLimits.h>
 #include <AK/Random.h>
 #include <AK/StdLibExtras.h>
@@ -332,8 +333,8 @@ void ReportSubmission::begin_attempt()
 
 static ReportSubmission::ExportHandler& export_handler()
 {
-    static ReportSubmission::ExportHandler s_handler;
-    return s_handler;
+    static NeverDestroyed<ReportSubmission::ExportHandler> s_handler;
+    return *s_handler;
 }
 
 bool ReportSubmission::sends_to_server()

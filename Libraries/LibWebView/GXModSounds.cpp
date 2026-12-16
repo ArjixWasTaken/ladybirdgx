@@ -6,6 +6,7 @@
 
 #include <AK/JsonObject.h>
 #include <AK/LexicalPath.h>
+#include <AK/NeverDestroyed.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/Timer.h>
 #include <LibGfx/SystemTheme.h>
@@ -46,7 +47,11 @@ private:
     }
 };
 
-static OwnPtr<GXModSounds> s_the;
+static OwnPtr<GXModSounds>& the_sounds()
+{
+    static NeverDestroyed<OwnPtr<GXModSounds>> sounds;
+    return *sounds;
+}
 
 // NB: A page that crashes again and again is not started again, as it would only crash again.
 static constexpr int maximum_restarts_after_crashes = 3;
@@ -63,7 +68,7 @@ static constexpr float maximum_activity = 1.2f;
 
 GXModSounds* GXModSounds::the()
 {
-    return s_the.ptr();
+    return the_sounds().ptr();
 }
 
 static bool plays_anything(JsonValue const& sounds)
@@ -80,20 +85,20 @@ static bool plays_anything(JsonValue const& sounds)
 void GXModSounds::update(JsonValue const& sounds)
 {
     if (!plays_anything(sounds)) {
-        s_the = nullptr;
+        the_sounds() = nullptr;
         return;
     }
-    if (!s_the) {
-        s_the = adopt_own(*new GXModSounds());
+    if (!the_sounds()) {
+        the_sounds() = adopt_own(*new GXModSounds());
         // NB: The page starts once the browser has started, as the first tabs do.
         Core::deferred_invoke([] {
-            if (s_the)
-                s_the->start();
+            if (the_sounds())
+                the_sounds()->start();
         });
     }
-    s_the->m_config = sounds;
-    s_the->send("config"sv, sounds);
-    s_the->update_meter();
+    the_sounds()->m_config = sounds;
+    the_sounds()->send("config"sv, sounds);
+    the_sounds()->update_meter();
 }
 
 GXModSounds::GXModSounds()
@@ -131,8 +136,8 @@ void GXModSounds::start()
         // NB: The view is not destroyed while it reports the crash, and only the view that still runs the page may
         //     restart it.
         Core::deferred_invoke([view_id] {
-            if (s_the && s_the->m_view && s_the->m_view->view_id() == view_id)
-                s_the->did_crash();
+            if (the_sounds() && the_sounds()->m_view && the_sounds()->m_view->view_id() == view_id)
+                the_sounds()->did_crash();
         });
     };
     m_view->load_from_browser_ui(URL::Parser::basic_parse("about:mod-sounds"sv).release_value());
@@ -179,8 +184,8 @@ void GXModSounds::page_reported_status(JsonValue status)
 void GXModSounds::set_music_meter_wanted(bool wanted)
 {
     s_music_meter_wanted = wanted;
-    if (s_the)
-        s_the->update_meter();
+    if (the_sounds())
+        the_sounds()->update_meter();
 }
 
 // NB: The page measures the music only while someone sees it: a window of the UI shows the meter, the music plays, and
@@ -264,13 +269,13 @@ void GXModSounds::set_context(bool focused, bool private_focused)
 
 void GXModSounds::view_audibility_did_change()
 {
-    if (!s_the)
+    if (!the_sounds())
         return;
-    auto playing = s_the->media_is_playing();
-    if (playing == s_the->m_media_playing)
+    auto playing = the_sounds()->media_is_playing();
+    if (playing == the_sounds()->m_media_playing)
         return;
-    s_the->m_media_playing = playing;
-    s_the->send_state();
+    the_sounds()->m_media_playing = playing;
+    the_sounds()->send_state();
 }
 
 // NB: The page's own sound is not what the music makes room for.

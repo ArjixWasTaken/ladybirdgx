@@ -166,7 +166,7 @@ void ExtensionsUI::register_mods_hub_interfaces()
     register_interface("loadHub"sv, [this](auto const&) {
         load_mods_hub();
     });
-    register_interface("changeSelection"sv, [this](auto const& data) {
+    register_interface("changeSelection"sv, [](auto const& data) {
         if (!data.is_object())
             return;
         if (auto result = Application::extension_registry().change_gx_mod_selection(data.serialized()); result.is_error())
