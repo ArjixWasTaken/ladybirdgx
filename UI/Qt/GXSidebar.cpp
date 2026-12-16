@@ -5,7 +5,6 @@
  */
 
 #include <AK/AnyOf.h>
-#include <AK/TemporaryChange.h>
 #include <QEvent>
 #include <QGridLayout>
 #include <QLabel>
@@ -205,47 +204,6 @@ GXSidebar::GXSidebar(QWidget* parent, bool is_private)
         update_shaders_button();
     });
     update_shaders_button();
-
-    m_appearance_timer.setSingleShot(true);
-    m_appearance_timer.setInterval(0);
-    QObject::connect(&m_appearance_timer, &QTimer::timeout, this, [this] { emit appearance_over_page_changed(); });
-    for (auto* child : findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
-        if (!child->isWindow())
-            child->installEventFilter(this);
-    }
-}
-
-void GXSidebar::set_floats_over_page(bool floats, int page_top)
-{
-    if (m_floats_over_page == floats && m_page_top == page_top)
-        return;
-    m_floats_over_page = floats;
-    m_page_top = page_top;
-    update();
-    appearance_may_have_changed();
-}
-
-// NB: Every painting of the sidebar or of its buttons can change how it looks, as a button that the pointer is over does,
-//     and the picture of it over the page follows once the event loop is next idle.
-void GXSidebar::appearance_may_have_changed()
-{
-    if (m_floats_over_page && !m_renders_image_over_page)
-        m_appearance_timer.start();
-}
-
-// The part of the sidebar over the page, with nothing behind its buttons.
-QImage GXSidebar::image_over_page()
-{
-    auto source = QRect(0, m_page_top, QWidget::width(), max(0, height() - m_page_top));
-    if (!m_floats_over_page || source.isEmpty())
-        return {};
-    auto device_pixel_ratio = devicePixelRatioF();
-    QImage image(source.size() * device_pixel_ratio, QImage::Format_ARGB32_Premultiplied);
-    image.setDevicePixelRatio(device_pixel_ratio);
-    image.fill(Qt::transparent);
-    TemporaryChange rendering { m_renders_image_over_page, true };
-    render(&image, QPoint(), QRegion(source), QWidget::DrawChildren);
-    return image;
 }
 
 // NB: The button picks among the shaders of mods, so it does nothing while none has one.
@@ -326,13 +284,10 @@ void GXSidebar::show_features()
 
 void GXSidebar::paintEvent(QPaintEvent*)
 {
-    appearance_may_have_changed();
     QPainter painter(this);
-    // NB: Over the page, the buttons stand on the page itself, as GX's do on its new tab page.
-    auto background = m_floats_over_page ? QRect(0, 0, width, m_page_top) : rect();
-    painter.fillRect(background, Theme::chrome(*this).sidebar);
+    painter.fillRect(rect(), Theme::chrome(*this).sidebar);
     // NB: A line parts the sidebar from the page, as it does the toolbar.
-    painter.fillRect(QRect(width - 1, 0, 1, background.height()), Theme::chrome(*this).divider);
+    painter.fillRect(QRect(width - 1, 0, 1, height()), Theme::chrome(*this).divider);
 }
 
 void GXSidebar::changeEvent(QEvent* event)
@@ -362,8 +317,6 @@ void GXSidebar::hideEvent(QHideEvent* event)
 
 bool GXSidebar::eventFilter(QObject* watched, QEvent* event)
 {
-    if (event->type() == QEvent::Paint && watched != m_watched_window)
-        appearance_may_have_changed();
     if (watched == m_watched_window && (event->type() == QEvent::WindowActivate || event->type() == QEvent::WindowDeactivate))
         update_music_meter_wanted();
     return QWidget::eventFilter(watched, event);

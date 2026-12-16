@@ -1485,7 +1485,6 @@ bool PageHost::create_page_surface()
     m_page_surface->on_ready_to_present = [this] {
         present_frame_of_shown_view();
     };
-    update_rail_over_page();
     return true;
 }
 
@@ -1667,44 +1666,6 @@ bool PageHost::show_image_over_page(QImage const& image, QPoint position)
     // NB: The overlay changes on screen when the browser window commits next, so have Qt repaint a pixel of it.
     m_shown_view->update(0, 0, 1, 1);
     return true;
-}
-
-bool PageHost::can_show_rail_over_page() const
-{
-    // NB: On X11, the page is in a window of its own. On Wayland, the page surface shows the rail over the page, and
-    //     elsewhere Qt paints the page itself, under the rail.
-    if (QGuiApplication::platformName() == "xcb")
-        return false;
-    return !m_page_surface_failed;
-}
-
-void PageHost::show_rail_over_page(QImage const& image, QPoint position)
-{
-    m_rail_over_page = image;
-    m_rail_over_page_position = position;
-    update_rail_over_page();
-}
-
-void PageHost::hide_rail_over_page()
-{
-    if (m_rail_over_page.isNull())
-        return;
-    m_rail_over_page = {};
-    update_rail_over_page();
-}
-
-// NB: The rail stays over the page whichever view the host shows, and comes back with a new page surface.
-void PageHost::update_rail_over_page()
-{
-    if (!m_page_surface)
-        return;
-    auto* parent = m_covered_widget->window()->windowHandle();
-    if (m_rail_over_page.isNull() || !parent)
-        m_page_surface->hide_overlay(WaylandPageSurface::Overlay::Rail);
-    else if (!m_page_surface->show_overlay(*parent, m_rail_over_page, position_in_surface_of(*parent, m_rail_over_page_position), WaylandPageSurface::Overlay::Rail))
-        return;
-    // NB: The overlay changes on screen when the browser window commits next, so have Qt repaint a pixel of it.
-    m_covered_widget->update(0, 0, 1, 1);
 }
 
 void PageHost::hide_image_over_page()

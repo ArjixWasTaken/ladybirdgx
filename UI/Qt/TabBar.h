@@ -370,10 +370,6 @@ public:
     // A column of the window's own, such as the GX sidebar, beside the page and below the tab strip. It hides with the
     // rest of the chrome, as when the page is fullscreen.
     void set_leading_rail(QWidget*);
-    // Whether the page reaches under the leading rail, which then shows over it, as the new tab page does in GX. Only a
-    // page host that can show the rail over the page lets it, and only with horizontal tabs.
-    void set_leading_rail_floats_over_page(bool);
-    bool leading_rail_floats_over_page() const { return m_leading_rail_floats; }
 
     enum class NotificationBarSlot : u8 {
         SandboxOff,
@@ -530,10 +526,6 @@ private:
     Array<NotificationBar*, 2> m_notification_bars {};
     QWidget* m_page_column { nullptr };
     QPointer<QWidget> m_leading_rail;
-    bool m_leading_rail_wants_to_float { false };
-    bool m_leading_rail_floats { false };
-    void place_floating_leading_rail();
-    void update_leading_rail_over_page();
     QWidget* m_toolbar_placeholder { nullptr };
     bool m_toolbar_follows_page_column { false };
     QWidget* m_tab_bar_row { nullptr };

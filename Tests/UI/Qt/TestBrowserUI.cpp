@@ -20,7 +20,6 @@
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/TabBar.h>
 #include <UI/Qt/WebContentView.h>
-#include <UI/Qt/WindowToolbar.h>
 
 #include <AK/JsonObject.h>
 #include <QAbstractButton>
@@ -321,37 +320,6 @@ static bool shows_shared_new_tab(BrowserWindow& window, Tab& tab)
 static bool shows_own_page(BrowserWindow& window, Tab& tab)
 {
     return window.shared_new_tab().shown_in() != &tab && window.tab_widget().page_host().shows(tab.view()) && tab.view().isVisible();
-}
-
-// NB: As in GX, the new tab page reaches under the sidebar, whose buttons stand on its wallpaper, while a site stays
-//     beside it.
-TEST_CASE(new_tab_page_reaches_under_the_gx_sidebar)
-{
-    auto& window = Application::the().new_window({ URL::about_newtab() });
-    auto* tab = window.current_tab();
-    auto* sidebar = window.gx_sidebar();
-    EXPECT(QTest::qWaitFor([&] { return shows_shared_new_tab(window, *tab) && sidebar->isVisible(); }));
-    auto& tab_widget = window.tab_widget();
-    auto* shared_view = window.shared_new_tab().view();
-    auto left_in_window = [&](QWidget& widget) { return widget.mapTo(&window, QPoint()).x(); };
-    EXPECT(QTest::qWaitFor([&] { return tab_widget.leading_rail_floats_over_page() && left_in_window(*shared_view) == left_in_window(*sidebar); }));
-    EXPECT(sidebar->floats_over_page());
-    // NB: The buttons stay over the page, and the toolbar beside the sidebar.
-    auto* mods = sidebar->findChild<QWidget*>("LadybirdGXSidebarModsButton");
-    VERIFY(mods);
-    EXPECT(mods->isVisible());
-    auto* toolbar = window.findChild<WindowToolbar*>();
-    VERIFY(toolbar);
-    EXPECT(left_in_window(*toolbar) >= left_in_window(*sidebar) + GXSidebar::width);
-    EXPECT(!sidebar->image_over_page().isNull());
-    if (auto path = qgetenv("LADYBIRD_GX_NEW_TAB_SCREENSHOT"); !path.isEmpty())
-        window.grab().save(QString::fromUtf8(path));
-
-    auto page = URL::Parser::basic_parse("data:text/html,<title>Site</title>"sv).release_value();
-    window.shared_new_tab().open(page, false);
-    EXPECT(QTest::qWaitFor([&] { return shows_own_page(window, *tab) && !tab_widget.leading_rail_floats_over_page(); }));
-    EXPECT(!sidebar->floats_over_page());
-    EXPECT(QTest::qWaitFor([&] { return left_in_window(tab->view()) >= left_in_window(*sidebar) + GXSidebar::width; }));
 }
 
 TEST_CASE(new_tabs_of_a_window_show_one_new_tab_page)
