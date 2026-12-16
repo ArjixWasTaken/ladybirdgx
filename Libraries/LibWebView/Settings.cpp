@@ -71,6 +71,7 @@ static constexpr auto EVERYTHING_IN_SIDEBAR_KEY = "everythingInSidebar"sv;
 static constexpr auto DISCARD_HIDDEN_TABS_AFTER_MINUTES_KEY = "discardHiddenTabsAfterMinutes"sv;
 static constexpr auto TAB_PROCESSES_KEY = "tabProcesses"sv;
 static constexpr auto KEEP_SPARE_WEB_CONTENT_PROCESS_KEY = "keepSpareWebContentProcess"sv;
+static constexpr auto AUTO_CREATE_TAB_ISLANDS_KEY = "autoCreateTabIslands"sv;
 
 static constexpr auto BROWSING_BEHAVIOR_KEY = "browsingBehavior"sv;
 static constexpr auto ENABLE_AUTOSCROLL_KEY = "enableAutoscroll"sv;
@@ -943,6 +944,7 @@ JsonValue Settings::serialize_json() const
     tab_settings.set(DISCARD_HIDDEN_TABS_AFTER_MINUTES_KEY, m_tab_settings.discard_hidden_tabs_after_minutes);
     tab_settings.set(TAB_PROCESSES_KEY, tab_processes_to_string(m_tab_settings.tab_processes));
     tab_settings.set(KEEP_SPARE_WEB_CONTENT_PROCESS_KEY, m_tab_settings.keep_spare_web_content_process);
+    tab_settings.set(AUTO_CREATE_TAB_ISLANDS_KEY, m_tab_settings.auto_create_tab_islands);
     settings.set(TAB_SETTINGS_KEY, move(tab_settings));
 
     JsonObject browsing_behavior;
@@ -1492,6 +1494,8 @@ TabSettings Settings::parse_tab_settings(JsonValue const& settings)
     }
     if (auto keep_spare_web_content_process = settings.as_object().get_bool(KEEP_SPARE_WEB_CONTENT_PROCESS_KEY); keep_spare_web_content_process.has_value())
         tab_settings.keep_spare_web_content_process = *keep_spare_web_content_process;
+    if (auto auto_create_tab_islands = settings.as_object().get_bool(AUTO_CREATE_TAB_ISLANDS_KEY); auto_create_tab_islands.has_value())
+        tab_settings.auto_create_tab_islands = *auto_create_tab_islands;
 
     return tab_settings;
 }

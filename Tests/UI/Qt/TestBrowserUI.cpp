@@ -187,6 +187,42 @@ TEST_CASE(island_menu_names_colours_and_closes_the_island)
     EXPECT(!window.island(island_id));
 }
 
+TEST_CASE(tabs_opened_from_a_page_join_the_island_of_their_opener)
+{
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank() });
+    auto* opener = window.tab_at(0);
+    auto* other = window.tab_at(1);
+    EXPECT(QTest::qWaitFor([&] { return opener->is_loaded() && other->is_loaded(); }));
+    auto open_from = [&](Tab& tab) {
+        window.new_tab_from_url(URL::about_blank(), Web::HTML::ActivateTab::No, window.location_opened_from(tab.view().view_id()));
+    };
+
+    // The first tab opened from a page starts an island with the page's tab, right after it, and the next joins it.
+    open_from(*opener);
+    EXPECT_EQ(window.tab_count(), 3);
+    auto island_id = opener->island_id();
+    VERIFY(island_id.has_value());
+    EXPECT_EQ(window.tab_at(1)->island_id(), island_id);
+    open_from(*opener);
+    EXPECT_EQ(window.tabs_of_island(*island_id).size(), 3u);
+    EXPECT_EQ(window.tab_at(2)->island_id(), island_id);
+    EXPECT(!other->island_id().has_value());
+
+    // A new tab of the user's own is in no island.
+    window.open_new_tab(BrowserWindow::TabLocation::end());
+    EXPECT(!window.current_tab()->island_id().has_value());
+
+    // NB: With the setting off, a page's tabs open as any other.
+    auto tab_settings = Application::settings().tab_settings();
+    auto changed_settings = tab_settings;
+    changed_settings.auto_create_tab_islands = false;
+    Application::settings().set_tab_settings(changed_settings);
+    open_from(*other);
+    EXPECT(!other->island_id().has_value());
+    EXPECT(!window.tab_at(window.tab_index(other) + 1)->island_id().has_value());
+    Application::settings().set_tab_settings(tab_settings);
+}
+
 TEST_CASE(web_content_does_not_override_tab_selection_shortcuts)
 {
     BrowserWindow window({ URL::about_blank() });

@@ -130,6 +130,9 @@ struct TabSettings {
     TabProcesses tab_processes { TabProcesses::PerOrigin };
     // A WebContent process is launched ahead of time, so the next new tab opens faster. The waiting process uses memory.
     bool keep_spare_web_content_process { false };
+    // A tab opened from a page joins the tab island of the tab it was opened from, as in GX, which starts one if it is
+    // in none.
+    bool auto_create_tab_islands { true };
 };
 
 struct SearchEngineSettings {

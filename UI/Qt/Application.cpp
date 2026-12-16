@@ -2617,7 +2617,7 @@ void Application::open_url_in_new_tab(URL::URL const& url, Web::HTML::ActivateTa
         return;
     }
 
-    window->new_tab_from_url(url, activate_tab, BrowserWindow::TabLocation::after_current_tab());
+    window->new_tab_from_url(url, activate_tab, window->location_opened_from(source_view_id));
 }
 
 void Application::open_urls_in_new_tabs(ReadonlySpan<URL::URL> urls) const
@@ -2663,11 +2663,11 @@ void Application::open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescri
     //     document, and a session restore or a duplicated tab could not repeat a POST.
     auto can_wait_to_load = navigation.url.scheme().is_one_of("http"sv, "https"sv) && navigation.document_resource.has<Empty>();
     if (activate_tab == Web::HTML::ActivateTab::No && can_wait_to_load) {
-        background_tab_loader().enqueue(window->create_deferred_tab(move(navigation), BrowserWindow::TabLocation::after_current_tab()));
+        background_tab_loader().enqueue(window->create_deferred_tab(move(navigation), window->location_opened_from(source_view_id)));
         return;
     }
 
-    auto& tab = window->create_new_tab(activate_tab, BrowserWindow::TabLocation::after_current_tab());
+    auto& tab = window->create_new_tab(activate_tab, window->location_opened_from(source_view_id));
     tab.view().load(move(navigation));
 }
 

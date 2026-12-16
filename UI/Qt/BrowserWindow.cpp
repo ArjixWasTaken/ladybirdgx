@@ -10,8 +10,8 @@
  */
 
 #include <AK/NeverDestroyed.h>
-#include <AK/QuickSort.h>
 #include <AK/Platform.h>
+#include <AK/QuickSort.h>
 #include <AK/StdLibExtras.h>
 #include <AK/TypeCasts.h>
 #include <AK/Vector.h>
@@ -883,6 +883,11 @@ void BrowserWindow::duplicate_tab(Tab& source_tab, Web::HTML::ActivateTab activa
     }
 
     auto& duplicate = create_new_tab(activate_tab, TabLocation::after_tab(source_tab));
+    // NB: A duplicate stays in the island of its tab.
+    if (auto island_id = source_tab.island_id(); island_id.has_value()) {
+        duplicate.set_island_id(island_id);
+        islands_changed();
+    }
     if (!history.has_value() || duplicate.view().restore_session_history_from_snapshot(history.release_value()).is_error())
         duplicate.navigate(fallback_url);
 }
@@ -972,7 +977,7 @@ Tab& BrowserWindow::create_restored_tab(RestoredSessionTab const& restored, int 
     return *tab;
 }
 
-Tab& BrowserWindow::create_new_tab(Web::HTML::ActivateTab activate_tab, Optional<u64> hub_view_id)
+Tab& BrowserWindow::create_new_tab(Web::HTML::ActivateTab activate_tab, Optional<u64> hub_view_id, Tab* opener)
 {
     cancel_window_close_preflight();
     if (!hub_view_id.has_value())
@@ -980,18 +985,32 @@ Tab& BrowserWindow::create_new_tab(Web::HTML::ActivateTab activate_tab, Optional
     ModSounds::the().tab_opened();
 
     auto* tab = new Tab(this, hub_view_id);
+    auto location = opener && tab_index(opener) >= 0 ? TabLocation::opened_from(*opener) : TabLocation::end();
+    return insert_new_tab(*tab, activate_tab, location, {});
+}
 
-    // FIXME: Merge with other overload
-    if (m_current_tab == nullptr) {
-        set_current_tab(tab);
+BrowserWindow::TabLocation BrowserWindow::location_opened_from(Optional<u64> source_view_id)
+{
+    if (source_view_id.has_value()) {
+        if (auto* view = RemoteView::find(*source_view_id)) {
+            if (auto* opener = tab_for_view(*view); opener && tab_index(opener) >= 0)
+                return TabLocation::opened_from(*opener);
+        }
     }
+    return TabLocation::after_current_tab();
+}
 
-    m_tabs_container->add_tab(tab, "New Tab");
-    if (activate_tab == Web::HTML::ActivateTab::Yes)
-        m_tabs_container->set_current_tab(tab);
-
-    initialize_tab(tab);
-    return *tab;
+// NB: As in GX, a tab opened from a page joins the island of the tab it was opened from, or starts one with it.
+void BrowserWindow::join_island_of_opener(Tab& tab, Tab& opener)
+{
+    if (!Application::settings().tab_settings().auto_create_tab_islands || opener.is_pinned() || tab_index(&opener) < 0)
+        return;
+    if (auto island_id = opener.island_id(); island_id.has_value()) {
+        tab.set_island_id(island_id);
+        islands_changed();
+        return;
+    }
+    create_island({ &opener, &tab });
 }
 
 FullscreenMode& BrowserWindow::fullscreen_mode()
@@ -1111,6 +1130,17 @@ Tab& BrowserWindow::insert_new_tab(Tab& new_tab, Web::HTML::ActivateTab activate
                 insertion_index = source_tab_index + 1;
         }
         break;
+    case TabLocation::Kind::OpenedFrom:
+        if (auto* opener = location.tab(); opener) {
+            if (auto opener_index = tab_index(opener); opener_index != -1)
+                insertion_index = opener_index + 1;
+            // Tabs opened in the background from the current tab line up after it in the order they were opened.
+            if (opener == m_current_tab && activate_tab == Web::HTML::ActivateTab::No) {
+                while (insertion_index < m_tabs_container->count() && m_background_tabs_from_current_tab.contains([&](auto const& background_tab) { return background_tab == m_tabs_container->tab(insertion_index); }))
+                    ++insertion_index;
+            }
+        }
+        break;
     case TabLocation::Kind::AtIndex:
         insertion_index = location.index();
         break;
@@ -1120,10 +1150,12 @@ Tab& BrowserWindow::insert_new_tab(Tab& new_tab, Web::HTML::ActivateTab activate
 
     if (activate_tab == Web::HTML::ActivateTab::Yes)
         m_tabs_container->set_current_tab(tab);
-    else if (location.kind() == TabLocation::Kind::AfterCurrentTab)
+    else if (location.kind() == TabLocation::Kind::AfterCurrentTab || (location.kind() == TabLocation::Kind::OpenedFrom && location.tab() == m_current_tab))
         m_background_tabs_from_current_tab.append(tab);
 
     initialize_tab(tab, AK::move(reopened));
+    if (location.kind() == TabLocation::Kind::OpenedFrom && location.tab())
+        join_island_of_opener(*tab, *location.tab());
 
     return *tab;
 }
@@ -1206,7 +1238,7 @@ void BrowserWindow::initialize_tab_view(Tab* tab)
         }
     });
 
-    tab->view().on_open_new_view = [this](auto activate_tab, Web::HTML::WebViewHints hints, u64 hub_view_id) {
+    tab->view().on_open_new_view = [this, tab = QPointer { tab }](auto activate_tab, Web::HTML::WebViewHints hints, u64 hub_view_id) {
         if (hints.popup) {
             auto cascaded_configuration = Application::the().configuration_for_new_window();
             WindowConfiguration configuration {
@@ -1218,7 +1250,7 @@ void BrowserWindow::initialize_tab_view(Tab* tab)
             });
             return;
         }
-        create_new_tab(activate_tab, hub_view_id);
+        create_new_tab(activate_tab, hub_view_id, tab.data());
     };
 }
 

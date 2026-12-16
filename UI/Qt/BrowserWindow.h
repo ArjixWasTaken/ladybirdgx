@@ -152,6 +152,7 @@ public:
             End,
             AfterCurrentTab,
             AfterTab,
+            OpenedFrom,
             AtIndex,
         };
 
@@ -159,6 +160,8 @@ public:
         static TabLocation end() { return { Kind::End, nullptr }; }
         static TabLocation after_current_tab() { return { Kind::AfterCurrentTab, nullptr }; }
         static TabLocation after_tab(Tab& tab) { return { Kind::AfterTab, &tab }; }
+        // After the tab that a page opened the new one from, in the island of that tab (see TabIsland).
+        static TabLocation opened_from(Tab& tab) { return { Kind::OpenedFrom, &tab }; }
         static TabLocation at_index(int index) { return { Kind::AtIndex, nullptr, index }; }
 
     private:
@@ -258,7 +261,9 @@ public:
     void bring_to_front();
     // The tab showing this view, if it's one of this window's.
     Tab* tab_for_view(RemoteView const&) const;
-    Tab& create_new_tab(Web::HTML::ActivateTab, Optional<u64> hub_view_id);
+    Tab& create_new_tab(Web::HTML::ActivateTab, Optional<u64> hub_view_id, Tab* opener = nullptr);
+    // Where a tab that the view of this window opened goes: after the view's tab, or after the current tab.
+    TabLocation location_opened_from(Optional<u64> source_view_id);
     bool is_window_close_approved() const { return m_window_close_approved; }
     void report_activation_to_session_store();
     void cancel_window_close_preflight();
@@ -417,6 +422,7 @@ private:
     void normalize_islands();
     // A tab that moves takes the island of the tabs it lands between.
     void update_island_of_moved_tab(Tab&);
+    void join_island_of_opener(Tab&, Tab& opener);
     void pinned_state_changed(Tab&);
 
     void initialize_tab_buttons(Tab*);
