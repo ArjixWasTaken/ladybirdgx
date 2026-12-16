@@ -680,3 +680,50 @@ TEST_CASE(close_action_closes_the_active_extension_window)
     EXPECT(QTest::qWaitFor([&] { return !window; }));
     EXPECT_EQ(browser_window.tab_count(), 1);
 }
+
+// A window that is closed goes away, whether or not its page has finished loading.
+static bool window_has_closed(QPointer<BrowserWindow> const& window)
+{
+    return !window || !window->isVisible();
+}
+
+static void wait_until_loaded(BrowserWindow& window, URL::URL const& url)
+{
+    EXPECT(QTest::qWaitFor([&] { return window.current_tab()->view().url() == url && !window.current_tab()->view().is_loading(); }));
+}
+
+TEST_CASE(window_closed_after_its_page_loaded_closes)
+{
+    auto& other_window = Application::the().new_window({ URL::about_blank() });
+    wait_until_loaded(other_window, URL::about_blank());
+
+    auto page = URL::Parser::basic_parse("data:text/html,<title>Loaded</title>"sv).release_value();
+    QPointer<BrowserWindow> window = &Application::the().new_window({ page });
+    wait_until_loaded(*window, page);
+    window->close();
+    EXPECT(QTest::qWaitFor([&] { return window_has_closed(window); }, 10000));
+}
+
+// FIXME: This fails: the window stays open for good. Its close check asks the page whether it may unload while the
+//        page still loads, and that question is never answered, even once the page has loaded.
+TEST_CASE(window_closed_while_its_first_page_loads_closes)
+{
+    auto& other_window = Application::the().new_window({ URL::about_blank() });
+    wait_until_loaded(other_window, URL::about_blank());
+
+    auto page = URL::Parser::basic_parse("data:text/html,<title>Loading</title>"sv).release_value();
+    QPointer<BrowserWindow> window = &Application::the().new_window({ page });
+    window->close();
+    EXPECT(QTest::qWaitFor([&] { return window_has_closed(window); }, 10000));
+}
+
+// FIXME: As above, for a page that loads at once.
+TEST_CASE(window_closed_while_about_blank_loads_closes)
+{
+    auto& other_window = Application::the().new_window({ URL::about_blank() });
+    wait_until_loaded(other_window, URL::about_blank());
+
+    QPointer<BrowserWindow> window = &Application::the().new_window({ URL::about_blank() });
+    window->close();
+    EXPECT(QTest::qWaitFor([&] { return window_has_closed(window); }, 10000));
+}
