@@ -1586,8 +1586,10 @@ void TabBar::paintEvent(QPaintEvent*)
                 QRectF mark = is_vertical
                     ? QRectF(bounds.left() + 1, bounds.top() + bounds.height() * 0.25, 3, bounds.height() * 0.5)
                     : QRectF(bounds.left() + 8, bounds.top(), max(0.0, bounds.width() - 16), 2);
+                // NB: A tab in an island takes the island's colour, so the mark matches the frame around it.
+                auto const* tab_island = shows_islands() ? island_of_tab(index) : nullptr;
                 painter.setPen(Qt::NoPen);
-                painter.setBrush(ChromeStyle::chrome_accent());
+                painter.setBrush(tab_island ? tab_island_colour(tab_island->colour, Theme::is_dark(Theme::chrome_palette(*this))) : ChromeStyle::chrome_accent());
                 painter.drawRoundedRect(mark, 1, 1);
             }
             painter.restore();
