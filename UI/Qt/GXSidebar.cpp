@@ -257,6 +257,16 @@ GXSidebar::GXSidebar(QWidget* parent, bool is_private)
     QObject::connect(m_gx_button, &QToolButton::clicked, this, [this] { show_features(); });
     add(m_gx_button);
 
+    m_setup_button = new SidebarButton(this);
+    m_setup_button->setObjectName("LadybirdGXSidebarSetupButton");
+    m_setup_button->setToolTip("Sidebar setup");
+    m_setup_button->setAccessibleName("Sidebar setup");
+    QObject::connect(m_setup_button, &QToolButton::clicked, this, [this] {
+        if (on_setup)
+            on_setup();
+    });
+    add(m_setup_button);
+
     QObject::connect(&GXModState::the(), &GXModState::features_changed, this, [this] {
         update_music_meter_state();
         update_shaders_button();
@@ -344,7 +354,41 @@ void GXSidebar::set_shown_item(Optional<String> const& id)
     m_shown_item = id;
     for (auto const& [item_id, button] : m_item_buttons)
         static_cast<SidebarButton*>(button)->set_marked(id == item_id);
+    if (m_setup_button)
+        static_cast<SidebarButton*>(m_setup_button)->set_marked(id == "setup"sv);
     update_icons();
+}
+
+static Optional<ChromeIcon> chrome_icon_of_item(StringView id)
+{
+    if (id == "mods"sv)
+        return ChromeIcon::Mods;
+    if (id == "shaders"sv)
+        return ChromeIcon::Shaders;
+    if (id == "downloads"sv)
+        return ChromeIcon::Download;
+    if (id == "extensions"sv)
+        return ChromeIcon::Extensions;
+    if (id == "history"sv)
+        return ChromeIcon::History;
+    if (id == "bookmarks"sv)
+        return ChromeIcon::Bookmarks;
+    if (id == "settings"sv)
+        return ChromeIcon::Settings;
+    return {};
+}
+
+QIcon gx_sidebar_item_icon(StringView id, QColor const& color, int logical_size, QIcon const& favicon)
+{
+    if (auto icon = chrome_icon_of_item(id); icon.has_value())
+        return create_chrome_icon(*icon, color);
+    for (auto const& glyph : SIDEBAR_SITE_GLYPHS) {
+        if (glyph.item_id == id)
+            return create_filled_svg_path_icon(glyph.path, 24, color, logical_size);
+    }
+    if (!favicon.isNull())
+        return favicon;
+    return create_chrome_icon(ChromeIcon::Globe, color);
 }
 
 void GXSidebar::item_appearance_changed(StringView id)
@@ -360,16 +404,7 @@ void GXSidebar::update_site_icon(StringView id)
     if (!button)
         return;
     auto color = button->is_marked() ? QColor(Qt::white) : Theme::accent();
-    QIcon icon;
-    for (auto const& glyph : SIDEBAR_SITE_GLYPHS) {
-        if (glyph.item_id == id)
-            icon = create_filled_svg_path_icon(glyph.path, 24, color, ICON_SIZE);
-    }
-    if (icon.isNull() && favicon_of_item)
-        icon = favicon_of_item(id);
-    if (icon.isNull())
-        icon = create_chrome_icon(ChromeIcon::Globe, color);
-    button->setIcon(icon);
+    button->setIcon(gx_sidebar_item_icon(id, color, ICON_SIZE, favicon_of_item ? favicon_of_item(id) : QIcon {}));
     button->set_badge(unread_count_of_item ? unread_count_of_item(id) : Optional<u32> {});
 }
 
@@ -431,6 +466,10 @@ void GXSidebar::update_icons()
     for (auto const& [id, button] : m_item_buttons) {
         if (!WebView::sidebar_catalogue_item(id).has_value() || WebView::sidebar_catalogue_item(id)->is_web_panel())
             update_site_icon(id);
+    }
+    if (m_setup_button) {
+        auto setup_marked = static_cast<SidebarButton*>(m_setup_button)->is_marked();
+        m_setup_button->setIcon(create_chrome_icon(ChromeIcon::More, setup_marked ? QColor(Qt::white) : accent));
     }
 
     auto font = m_gx_button->font();

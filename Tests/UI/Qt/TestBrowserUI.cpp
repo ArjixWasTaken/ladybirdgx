@@ -610,6 +610,95 @@ TEST_CASE(gx_sidebar_shows_its_sites_in_a_panel_one_at_a_time)
     private_window.close();
 }
 
+TEST_CASE(gx_sidebar_setup_switches_items_and_adds_websites)
+{
+    auto saved_sidebar = Application::settings().sidebar();
+    ScopeGuard restore_sidebar = [&] { Application::settings().set_sidebar(saved_sidebar); };
+    Application::settings().set_sidebar(WebView::Settings::default_sidebar());
+
+    auto& window = Application::the().new_window({ URL::about_blank() });
+    window.resize(1200, 800);
+    auto& sidebar = *window.gx_sidebar();
+    auto& panel = *window.sidebar_panel();
+    EXPECT(QTest::qWaitFor([&] { return window.isVisible(); }));
+
+    // The three dots at the bottom of the sidebar open its setup in the panel, which stands out as GX's do.
+    sidebar.setup_button().click();
+    EXPECT_EQ(panel.shown_item(), Optional<String> { "setup"_string });
+    auto* setup = panel.findChild<QWidget*>("LadybirdSidebarSetup");
+    VERIFY(setup);
+    EXPECT(setup->isVisible());
+    EXPECT(sidebar.setup_button().property("ladybirdSidebarItemShown").toBool());
+    if (auto path = qgetenv("LADYBIRD_SIDEBAR_PANEL_SCREENSHOT"); !path.isEmpty())
+        window.grab().save(QString::fromUtf8(path) + "-setup.png");
+
+    // A site's switch puts it in the sidebar, which doesn't load it yet.
+    auto* discord_switch = setup->findChild<QCheckBox*>("LadybirdSidebarSetupSwitch_discord");
+    VERIFY(discord_switch);
+    EXPECT(!discord_switch->isChecked());
+    EXPECT(!sidebar.button_for_item("discord"sv) || !sidebar.button_for_item("discord"sv)->isVisibleTo(&sidebar));
+    discord_switch->click();
+    EXPECT(Application::settings().sidebar().is_enabled("discord"sv));
+    VERIFY(sidebar.button_for_item("discord"sv));
+    EXPECT(sidebar.button_for_item("discord"sv)->isVisibleTo(&sidebar));
+    EXPECT(!panel.view_of("discord"sv));
+    // NB: The setup stays as it was, with its switch, as the user flips it.
+    EXPECT(QTest::qWaitFor([&] { return setup->findChild<QCheckBox*>("LadybirdSidebarSetupSwitch_discord") == discord_switch; }));
+
+    // The browser's own items can leave the sidebar too.
+    auto* history_switch = setup->findChild<QCheckBox*>("LadybirdSidebarSetupSwitch_history");
+    VERIFY(history_switch);
+    history_switch->click();
+    EXPECT(!sidebar.button_for_item("history"sv)->isVisibleTo(&sidebar));
+
+    // The messengers past the first three show once the user asks for more.
+    EXPECT(!setup->findChild<QCheckBox*>("LadybirdSidebarSetupSwitch_telegram"));
+    auto* more = setup->findChild<QPushButton*>("LadybirdSidebarSetupShowMore");
+    VERIFY(more);
+    more->click();
+    EXPECT(QTest::qWaitFor([&] { return setup->findChild<QCheckBox*>("LadybirdSidebarSetupSwitch_telegram"); }));
+
+    // A website that the user adds joins the sidebar, switched on.
+    auto* add_website = setup->findChild<QPushButton*>("LadybirdSidebarSetupAddWebsite");
+    VERIFY(add_website);
+    add_website->click();
+    QLineEdit* url_field = nullptr;
+    EXPECT(QTest::qWaitFor([&] { return (url_field = setup->findChild<QLineEdit*>("LadybirdSidebarSetupURL")); }));
+    VERIFY(url_field);
+    url_field->setText("example.org");
+    setup->findChild<QPushButton*>("LadybirdSidebarSetupAdd")->click();
+    auto const& custom_sites = Application::settings().sidebar().custom_sites;
+    VERIFY(custom_sites.size() == 1);
+    auto added = custom_sites.first().id;
+    EXPECT_EQ(custom_sites.first().name, "example.org"sv);
+    EXPECT_EQ(custom_sites.first().url.serialize(), "https://example.org/"sv);
+    VERIFY(sidebar.button_for_item(added));
+    EXPECT(sidebar.button_for_item(added)->isVisibleTo(&sidebar));
+    QToolButton* remove = nullptr;
+    EXPECT(QTest::qWaitFor([&] { return (remove = setup->findChild<QToolButton*>(QStringLiteral("LadybirdSidebarSetupRemove_%1").arg(qstring_from_ak_string(added)))); }));
+    if (auto path = qgetenv("LADYBIRD_SIDEBAR_PANEL_SCREENSHOT"); !path.isEmpty())
+        window.grab().save(QString::fromUtf8(path) + "-setup-added.png");
+    // The setup shows what it lists anew.
+    auto* site_name = setup->findChild<QWidget*>(QStringLiteral("LadybirdSidebarSetupSwitch_%1").arg(qstring_from_ak_string(added)));
+    VERIFY(site_name);
+    EXPECT(site_name->isVisible());
+
+    // Removing it takes it out of the sidebar.
+    VERIFY(remove);
+    remove->click();
+    EXPECT(Application::settings().sidebar().custom_sites.is_empty());
+    EXPECT(QTest::qWaitFor([&] { return !sidebar.button_for_item(added); }));
+
+    // The setup is one of the panel's items, so a site's panel takes its place.
+    auto settings = Application::settings().sidebar();
+    auto local = settings.add_custom_site("Local"_string, URL::Parser::basic_parse("http://127.0.0.1:9/"sv).release_value());
+    Application::settings().set_sidebar(settings);
+    sidebar.button_for_item(local)->click();
+    EXPECT_EQ(panel.shown_item(), Optional<String> { local });
+    EXPECT(!setup->isVisible());
+    EXPECT(!sidebar.setup_button().property("ladybirdSidebarItemShown").toBool());
+}
+
 TEST_CASE(gx_features_popover_has_a_switch_for_each_feature)
 {
     auto features = MUST(JsonValue::from_string(R"([

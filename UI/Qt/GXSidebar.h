@@ -27,6 +27,10 @@ namespace Ladybird {
 class GXFeaturesPopover;
 class GXShaderPopover;
 
+// The icon of an item of the GX sidebar in the color: the browser's own icon, a site's glyph, or else its favicon, or
+// a globe.
+QIcon gx_sidebar_item_icon(StringView id, QColor const&, int logical_size, QIcon const& favicon = {});
+
 // How loud the music of GX mods is, as bars that move with it. A click turns the music on or off.
 class MusicMeterButton final : public QAbstractButton {
 public:
@@ -80,6 +84,9 @@ public:
     void set_shown_item(Optional<String> const&);
     void item_appearance_changed(StringView id);
     QToolButton* button_for_item(StringView id) const;
+    // The button at the bottom that opens the setup of the sidebar, as GX's three dots do.
+    QToolButton& setup_button() const { return *m_setup_button; }
+    Function<void()> on_setup;
 
     MusicMeterButton& music_meter() { return *m_music_meter; }
     GXFeaturesPopover* features_popover() { return m_features_popover; }
@@ -123,6 +130,7 @@ private:
     Optional<String> m_shown_item;
     MusicMeterButton* m_music_meter { nullptr };
     QToolButton* m_gx_button { nullptr };
+    QToolButton* m_setup_button { nullptr };
     QPointer<GXFeaturesPopover> m_features_popover;
     QPointer<GXShaderPopover> m_shader_popover;
     QPointer<QWidget> m_watched_window;

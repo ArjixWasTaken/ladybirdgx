@@ -39,6 +39,7 @@
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/SessionStore.h>
 #include <UI/Qt/SharedNewTab.h>
+#include <UI/Qt/SidebarSetupPanel.h>
 #include <UI/Qt/SplitScreen.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SystemAppearance.h>
@@ -596,6 +597,9 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     QObject::connect(m_sidebar_panel, &SidebarPanel::site_appearance_changed, this, [this](QString const& id) {
         m_gx_sidebar->item_appearance_changed(ak_string_from_qstring(id));
     });
+    // The setup of the sidebar is one of the panel's items too, so it shows instead of any site.
+    m_sidebar_panel->set_native_item("setup"_string, QStringLiteral("Sidebar setup"), *new SidebarSetupPanel(m_sidebar_panel));
+    m_gx_sidebar->on_setup = [this] { m_sidebar_panel->toggle("setup"_string); };
     m_tabs_container->set_sidebar_panel(m_sidebar_panel);
     m_tabs_container->set_leading_rail(m_gx_sidebar);
 
