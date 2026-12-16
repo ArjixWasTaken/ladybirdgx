@@ -133,7 +133,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends ccache
 
       # NB: Ubuntu 24.04 has Qt 6.4, and Ladybird needs 6.10 or newer. Qt's own binaries take its place, rather than a
-      #     Qt that vcpkg builds from source. The base package has Qt Svg and Qt's Wayland client.
+      #     Qt that vcpkg builds from source. The base package has Qt Svg and Qt's Wayland client, and Qt Serial Port
+      #     is what the NMEA plugin of Qt Positioning needs to be deployed.
       - name: Install Qt
         env:
           QT_VERSION: '6.10.3'
@@ -147,7 +148,7 @@ jobs:
           for base in https://qt.mirror.constant.com/ https://download.qt.io/; do
             rm -rf "${RUNNER_TEMP}/Qt"
             if "${RUNNER_TEMP}/aqt/bin/aqt" install-qt "$QT_HOST" desktop "$QT_VERSION" "$QT_ARCH" \
-              --outputdir "${RUNNER_TEMP}/Qt" --modules qtpositioning --base "$base"; then
+              --outputdir "${RUNNER_TEMP}/Qt" --modules qtpositioning qtserialport --base "$base"; then
               break
             fi
           done
@@ -157,9 +158,6 @@ jobs:
             exit 1
           fi
           qt_root=$(dirname "$(dirname "$qmake")")
-          # NB: Ladybird finds where it is through GeoClue. The NMEA plugin needs Qt Serial Port, which isn't installed,
-          #     and would keep the plugin from deploying the rest.
-          rm -f "${qt_root}"/plugins/position/libqtposition_nmea.so
           echo "QT_ROOT_DIR=${qt_root}" >> "$GITHUB_ENV"
           echo "CMAKE_PREFIX_PATH=${qt_root}${CMAKE_PREFIX_PATH:+:${CMAKE_PREFIX_PATH}}" >> "$GITHUB_ENV"
 
