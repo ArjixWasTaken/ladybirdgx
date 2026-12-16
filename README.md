@@ -25,7 +25,7 @@ hub, as in GX: pick which installed mod provides each feature, mix them, and kee
 
 ![The Interface section of about:mods](Documentation/Screenshots/mods.png)
 
-![A page drawn through the Cozy Sunlights shader, picked from the sidebar](Documentation/Screenshots/shaders.png)
+![A page drawn through the LoFi shader, picked from the sidebar](Documentation/Screenshots/shaders.png)
 
 ### The GX sidebar
 
