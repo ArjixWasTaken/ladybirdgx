@@ -24,6 +24,7 @@
 #include <UI/Qt/PageHost.h>
 #include <UI/Qt/PlainText.h>
 #include <UI/Qt/Tab.h>
+#include <UI/Qt/TabIsland.h>
 #include <UI/Qt/WindowToolbar.h>
 
 #include <QHash>
@@ -110,6 +111,16 @@ public:
     void recreate_icons();
     int pinned_tab_count() const;
 
+    // Islands are drawn in the horizontal strip alone. Elsewhere, their tabs show as any others.
+    bool shows_islands() const;
+    // The island that the tab is in, if any.
+    TabIsland const* island_of_tab(int index) const;
+    // Whether the tab is hidden in a collapsed island, of which only the handle shows.
+    bool is_hidden_in_collapsed_island(int index) const;
+    // Where the handle of the island is drawn, in the tab bar's coordinates, if the strip shows it.
+    Optional<QRect> island_handle_rect(u64 island_id) const;
+    Optional<u64> island_handle_at(QPoint) const;
+
     TabBarButton* tab_close_button(int index) const;
     void set_tab_close_button(int index, TabBarButton*);
     TabBarButton* tab_audio_button(int index) const;
@@ -118,6 +129,8 @@ public:
     void update_loading_ring_animation();
     void update_capture_indicators();
     int horizontal_pinned_tabs_width() const;
+    // The width that the horizontal tabs take at most, with the handles of the islands among them.
+    int horizontal_tabs_max_width() const;
     // How far the end of the horizontal tabs is from where it settles, while tabs open and close.
     int horizontal_tabs_end_offset() const;
     // A horizontal tab that closes shrinks away as the others close the gap.
@@ -197,6 +210,7 @@ private:
     void update_layout_animation();
     QRect animated_tab_rect(int index, QRect const& target) const;
     HorizontalTabEndRoom horizontal_tab_end_room(int index) const;
+    HorizontalTabEndRoom settled_horizontal_tab_end_room(int index) const;
 
     // Where the pinned tabs sit in vertical tabs: a grid of tiles when expanded, one icon column when collapsed, and a
     // separator below. Its height is 0 when there's no pinned tab.
@@ -307,6 +321,13 @@ private:
     QFont m_tab_title_texts_font;
     int m_tab_title_texts_dpi { 0 };
     QPointer<Tab> m_pressed_tab;
+    Optional<u64> m_pressed_island;
+    HorizontalTabEndRoom horizontal_island_room(int index) const;
+    int collapsed_island_width(TabIsland const&) const;
+    // The run of tabs of the island that starts at the index, and the frame drawn around it, in the tab bar's
+    // coordinates.
+    int last_index_of_island_run(int first_index) const;
+    Optional<QRectF> island_frame_rect(int first_index, int last_index) const;
     QPoint m_position_in_selected_tab_while_dragging;
     QPoint m_drag_start_position;
     // NB: A tab is dragged within its strip without a drag and drop session. It is drawn as a card that slides along the
@@ -388,6 +409,14 @@ public:
     void set_vertical_tabs_expanded(bool);
     void set_vertical_tabs_expand_on_hover(bool);
     Function<void()> on_vertical_tabs_toggle_requested;
+
+    // The islands of the window's tabs, which its window keeps together. See TabIsland.
+    HashMap<u64, TabIsland>& islands() { return m_islands; }
+    TabIsland const* island(u64 id) const;
+    // A click on an island's handle, and a request for its menu below the handle, which is given in the tab bar's
+    // coordinates.
+    Function<void(u64)> on_island_handle_clicked;
+    Function<void(u64, QRect)> on_island_menu_requested;
     // How strongly the vertical tabs' titles show, which they don't for long once the sidebar starts to collapse.
     qreal vertical_tab_title_opacity() const;
     bool vertical_tabs_are_toggling() const { return m_vertical_tabs_toggling; }
@@ -526,6 +555,7 @@ private:
     Array<NotificationBar*, 2> m_notification_bars {};
     QWidget* m_page_column { nullptr };
     QPointer<QWidget> m_leading_rail;
+    HashMap<u64, TabIsland> m_islands;
     QWidget* m_toolbar_placeholder { nullptr };
     bool m_toolbar_follows_page_column { false };
     QWidget* m_tab_bar_row { nullptr };

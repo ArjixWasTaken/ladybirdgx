@@ -79,6 +79,8 @@ add_library(ladybird_impl STATIC
     SystemAppearance.cpp
     Tab.cpp
     TabBar.cpp
+    TabIsland.cpp
+    TabIslandPopover.cpp
     Theme.cpp
     VersionPage.cpp
     WaylandPointerLock.cpp

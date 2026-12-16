@@ -28,8 +28,10 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPushButton>
 #include <QRadioButton>
 #include <QTemporaryDir>
 #include <QToolButton>
@@ -71,6 +73,118 @@ TEST_CASE(new_tab_from_tab_menu_focuses_the_address_bar)
     EXPECT_EQ(window.current_tab(), window.tab_at(1));
     EXPECT_EQ(window.focusWidget(), &window.current_tab()->location_edit());
     EXPECT(window.current_tab()->url_is_hidden());
+}
+
+static QAction* island_action_of(Tab& tab)
+{
+    auto* menu = tab.context_menu();
+    emit menu->aboutToShow();
+    for (auto* action : menu->actions()) {
+        if (action->objectName() == "LadybirdTabIslandAction")
+            return action;
+    }
+    return nullptr;
+}
+
+TEST_CASE(tabs_gather_into_islands_with_a_handle_that_collapses_them)
+{
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank(), URL::about_blank() });
+    window.resize(1000, 600);
+    auto* tab_bar = window.tab_widget().tab_bar();
+    auto* first = window.tab_at(1);
+    auto* second = window.tab_at(3);
+
+    // NB: A new island takes the tab alone, and so is gone until another tab joins it.
+    auto island_id = window.create_island({ first, second });
+    EXPECT(island_id != 0);
+    EXPECT_EQ(window.tab_index(first), 1);
+    EXPECT_EQ(window.tab_index(second), 2);
+    EXPECT_EQ(first->island_id(), island_id);
+    EXPECT(!window.tab_at(0)->island_id().has_value());
+
+    // The handle stands before the island's first tab, where a click doesn't select the tab.
+    EXPECT(QTest::qWaitFor([&] { return window.isVisible() && tab_bar->island_handle_rect(island_id).has_value(); }));
+    auto handle = *tab_bar->island_handle_rect(island_id);
+    EXPECT(handle.right() <= tab_bar->tabRect(1).right());
+    EXPECT_EQ(tab_bar->island_handle_at(handle.center()), island_id);
+    if (auto path = qgetenv("LADYBIRD_TAB_ISLANDS_SCREENSHOT"); !path.isEmpty())
+        window.grab().save(QString::fromUtf8(path) + "-expanded.png");
+
+    // Clicking it collapses the island to its handle, and selects a tab outside it.
+    window.activate_tab(1);
+    auto click = [&](QEvent::Type type) {
+        QMouseEvent event(type, QPointF(handle.center()), QPointF(tab_bar->mapToGlobal(handle.center())), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(tab_bar, &event);
+    };
+    click(QEvent::MouseButtonPress);
+    click(QEvent::MouseButtonRelease);
+    EXPECT(window.island(island_id)->collapsed);
+    EXPECT(window.current_tab() != first && window.current_tab() != second);
+    EXPECT(tab_bar->is_hidden_in_collapsed_island(2));
+    EXPECT(QTest::qWaitFor([&] { return tab_bar->tabRect(2).width() <= 8; }));
+    if (auto path = qgetenv("LADYBIRD_TAB_ISLANDS_SCREENSHOT"); !path.isEmpty())
+        window.grab().save(QString::fromUtf8(path) + "-collapsed.png");
+    // NB: A tab selected inside it shows it again.
+    window.activate_tab(window.tab_index(second));
+    EXPECT(!window.island(island_id)->collapsed);
+
+    // A tab moved between two of the island's tabs joins it, and one moved out leaves it.
+    auto* outsider = window.tab_at(3);
+    window.move_tab(3, 2);
+    EXPECT_EQ(outsider->island_id(), island_id);
+    window.move_tab(window.tab_index(outsider), 0);
+    EXPECT(!outsider->island_id().has_value());
+
+    // The tab's menu takes a tab out of its island, which goes away with one tab left.
+    auto* action = island_action_of(*first);
+    VERIFY(action);
+    EXPECT_EQ(action->text(), "Remove from Is&land");
+    action->trigger();
+    EXPECT(!first->island_id().has_value());
+    EXPECT(!second->island_id().has_value());
+    EXPECT(!window.island(island_id));
+
+    // A pinned tab is in no island.
+    auto pinned_island = window.create_island({ window.tab_at(0), window.tab_at(1) });
+    window.pin_tab(*window.tab_at(0));
+    EXPECT(!window.island(pinned_island));
+}
+
+TEST_CASE(island_menu_names_colours_and_closes_the_island)
+{
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
+    auto island_id = window.create_island({ window.tab_at(0), window.tab_at(1) });
+    EXPECT(QTest::qWaitFor([&] { return window.isVisible() && window.tab_widget().tab_bar()->island_handle_rect(island_id).has_value(); }));
+    window.show_island_menu(island_id);
+    auto* popover = window.findChild<QWidget*>("LadybirdTabIslandPopover");
+    VERIFY(popover);
+    EXPECT(QTest::qWaitFor([&] { return popover->isVisible(); }));
+
+    auto* name = popover->findChild<QLineEdit*>("LadybirdTabIslandName");
+    VERIFY(name);
+    for (auto character : QString("Work")) {
+        QKeyEvent key(QEvent::KeyPress, 0, Qt::NoModifier, QString(character));
+        QApplication::sendEvent(name, &key);
+    }
+    EXPECT_EQ(window.island(island_id)->name, "Work"sv);
+    auto* swatch = popover->findChild<QAbstractButton*>("LadybirdTabIslandColour_6");
+    VERIFY(swatch);
+    swatch->click();
+    EXPECT_EQ(window.island(island_id)->colour, 6);
+
+    auto* new_tab = popover->findChild<QPushButton*>("LadybirdTabIslandNewTab");
+    VERIFY(new_tab);
+    new_tab->click();
+    EXPECT_EQ(window.tabs_of_island(island_id).size(), 3u);
+    EXPECT_EQ(window.current_tab()->island_id(), island_id);
+
+    window.show_island_menu(island_id);
+    EXPECT(QTest::qWaitFor([&] { return popover->isVisible(); }));
+    auto* close = popover->findChild<QPushButton*>("LadybirdTabIslandClose");
+    VERIFY(close);
+    close->click();
+    EXPECT(QTest::qWaitFor([&] { return window.tab_count() == 1; }));
+    EXPECT(!window.island(island_id));
 }
 
 TEST_CASE(web_content_does_not_override_tab_selection_shortcuts)

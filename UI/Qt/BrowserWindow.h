@@ -49,6 +49,8 @@ class BrowserWindow;
 class DevToolsBanner;
 class GXSidebar;
 class SharedNewTab;
+class TabIslandPopover;
+struct TabIsland;
 
 // A toast at the top of the page that says which site went full screen or has control of the pointer, and how to take
 // it back.
@@ -209,6 +211,22 @@ public:
     // The tab joins the start of the unpinned group.
     void unpin_tab(Tab&);
     void activate_first_unpinned_tab();
+
+    // The islands of the window's tabs, as GX's tab islands (see TabIsland). Each change keeps them whole: an island's
+    // tabs stay together, no pinned tab is in one, an island of fewer than two tabs goes away, and the current tab is
+    // never hidden in a collapsed one.
+    u64 create_island(Vector<Tab*> const&);
+    void add_tab_to_island(Tab&, u64 island_id);
+    void remove_tab_from_island(Tab&);
+    void set_island_name(u64 island_id, String);
+    void set_island_colour(u64 island_id, u8 colour);
+    void set_island_collapsed(u64 island_id, bool);
+    void close_island(u64 island_id);
+    void open_new_tab_in_island(u64 island_id);
+    Vector<Tab*> tabs_of_island(u64 island_id) const;
+    TabIsland const* island(u64 island_id) const;
+    Vector<TabIsland const*> islands_in_order() const;
+    void show_island_menu(u64 island_id);
 
     Tab& create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocation, Optional<SessionStore::ReopenedTab> = {});
     // A tab opened in the background waits to load until it's selected, or until the background tab loader gets to it.
@@ -395,6 +413,10 @@ private:
     void update_chrome_style();
 
     int constrain_insertion_index(int index, bool pinned) const;
+    void islands_changed();
+    void normalize_islands();
+    // A tab that moves takes the island of the tabs it lands between.
+    void update_island_of_moved_tab(Tab&);
     void pinned_state_changed(Tab&);
 
     void initialize_tab_buttons(Tab*);
@@ -438,6 +460,9 @@ private:
     Array<QPointer<PageCard>, 2> m_page_cards;
     QPointer<WebContentView> m_page_cards_view;
     Vector<QPointer<Tab>> m_background_tabs_from_current_tab;
+    u64 m_next_island_id { 1 };
+    bool m_islands_change_is_pending { false };
+    QPointer<TabIslandPopover> m_island_popover;
     DevToolsBanner* m_devtools_banner { nullptr };
     GXSidebar* m_gx_sidebar { nullptr };
 

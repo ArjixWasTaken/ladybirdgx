@@ -194,6 +194,15 @@ static constexpr qreal CLOSING_TAB_FADE_PORTION = 0.4;
 // The first and last tabs are this much wider, on the outer side, to make room for their feet at the ends of the tab bar.
 static constexpr int HORIZONTAL_TAB_END_ROOM = 8;
 static_assert(HORIZONTAL_TAB_END_ROOM >= HORIZONTAL_TAB_FOOT_RADIUS);
+// An island's handle stands before its first tab, apart from the tab before it, and its last tab is apart from the tab
+// after it. A collapsed island shows its handle alone, with its name.
+static constexpr int TAB_ISLAND_LEADING_GAP = 4;
+static constexpr int TAB_ISLAND_HANDLE_WIDTH = 14;
+static constexpr int TAB_ISLAND_TRAILING_GAP = 4;
+static constexpr int TAB_ISLAND_HANDLE_BAR_WIDTH = 4;
+static constexpr int TAB_ISLAND_NAME_PADDING = 8;
+static constexpr int TAB_ISLAND_NAME_MAX_WIDTH = 120;
+static constexpr qreal TAB_ISLAND_FRAME_WIDTH = 1.5;
 // Each end of a tab's content is about as far from the tab's side as it is from the tab's top: the favicon 7 px in from
 // the left, and the close button's glyph 11 px in from the right.
 static constexpr int HORIZONTAL_TAB_CONTENT_LEFT_PADDING = 4;
@@ -369,7 +378,7 @@ static QRectF tab_card_shape_rect(QRectF const& rect)
     return rect.adjusted(TAB_CARD_SHAPE_HORIZONTAL_INSET, TAB_CARD_SHAPE_TOP_INSET, -TAB_CARD_SHAPE_HORIZONTAL_INSET, -TAB_CARD_SHAPE_BOTTOM_INSET);
 }
 
-static HorizontalTabEndRoom settled_horizontal_tab_end_room(int index, int count)
+static HorizontalTabEndRoom base_horizontal_tab_end_room(int index, int count)
 {
     return { index == 0 ? static_cast<qreal>(HORIZONTAL_TAB_END_ROOM) : 0, index == count - 1 ? static_cast<qreal>(HORIZONTAL_TAB_END_ROOM) : 0 };
 }
@@ -1136,6 +1145,15 @@ QSize TabBar::tabSizeHint(int index) const
         auto pinned_count = pinned_tab_count();
         // The first and last tabs also take room for their feet at the ends of the tab bar.
         auto end_room = (index == 0 ? HORIZONTAL_TAB_END_ROOM : 0) + (index == count - 1 ? HORIZONTAL_TAB_END_ROOM : 0);
+        // NB: A collapsed island is its handle alone, which its first tab takes the room of.
+        if (auto const* island = shows_islands() ? island_of_tab(index) : nullptr; island && island->collapsed) {
+            auto is_first = index == 0 || island_of_tab(index - 1) != island;
+            hint.setWidth((is_first ? collapsed_island_width(*island) : 0) + end_room);
+            hint.setHeight(HORIZONTAL_TAB_HEIGHT);
+            return hint;
+        }
+        auto island_room = horizontal_island_room(index);
+        end_room += qRound(island_room.left + island_room.right);
         if (index < pinned_count) {
             hint.setWidth(horizontal_pinned_tab_width(index) + end_room);
             hint.setHeight(HORIZONTAL_TAB_HEIGHT);
@@ -1190,11 +1208,24 @@ int TabBar::horizontal_tab_share() const
     auto remaining_width = available_width - horizontal_pinned_tabs_width();
     auto configured_min_width = horizontal_tab_min_width_from_preset(available_width);
     auto sharing_count = count() - pinned_count;
+    // NB: The handles of the islands take their room first, and the tabs of collapsed islands share none.
+    for (int index = pinned_count; index < count(); ++index) {
+        if (is_hidden_in_collapsed_island(index)) {
+            if (index == pinned_count || island_of_tab(index - 1) != island_of_tab(index))
+                remaining_width -= collapsed_island_width(*island_of_tab(index));
+            --sharing_count;
+            continue;
+        }
+        auto island_room = horizontal_island_room(index);
+        remaining_width -= qRound(island_room.left + island_room.right);
+    }
     if (sharing_count <= 0 || remaining_width / sharing_count <= configured_min_width)
         return configured_min_width;
 
     Vector<int, 8> larger_min_widths;
     for (int index = pinned_count; index < count(); ++index) {
+        if (is_hidden_in_collapsed_island(index))
+            continue;
         if (auto min_width = horizontal_tab_min_width(index); min_width > configured_min_width)
             larger_min_widths.append(min_width);
     }
@@ -1274,6 +1305,15 @@ bool TabBar::event(QEvent* event)
 
 Optional<ToolTipContent> TabBar::tooltip_at(QPoint position) const
 {
+    if (auto island_id = island_handle_at(position); island_id.has_value()) {
+        auto const* island = m_tab_widget->island(*island_id);
+        auto tab_count = 0;
+        for (int index = 0; index < count(); ++index)
+            tab_count += island_of_tab(index) == island ? 1 : 0;
+        auto text = island->name.is_empty() ? QString("Island (%1 tabs)").arg(tab_count) : QString("%1 (%2 tabs)").arg(QString::fromUtf8(island->name.bytes_as_string_view().characters_without_null_termination(), island->name.bytes_as_string_view().length())).arg(tab_count);
+        return ToolTipContent { text, *island_handle_rect(*island_id) };
+    }
+
     auto hovered_tab = tab_index_at(position);
     if (hovered_tab < 0)
         return {};
@@ -1371,10 +1411,56 @@ void TabBar::paintEvent(QPaintEvent*)
             paint_hover_shape(m_hovered_tab_index);
     }
 
+    // NB: The islands are framed under their tabs, so the selected tab of one opens out of its frame into the toolbar.
+    if (shows_islands()) {
+        auto is_dark = Theme::is_dark(Theme::chrome_palette(*this));
+        for (int index = 0; index < count(); ++index) {
+            auto const* island = island_of_tab(index);
+            if (!island || island_of_tab(index - 1) == island)
+                continue;
+            auto last = last_index_of_island_run(index);
+            auto frame = island_frame_rect(index, last);
+            if (!frame.has_value() || frame->right() < 0 || frame->left() > width())
+                continue;
+            auto colour = tab_island_colour(island->colour, is_dark);
+            auto radius = static_cast<qreal>(HORIZONTAL_SELECTED_TAB_RADIUS);
+            painter.save();
+            auto fill = colour;
+            fill.setAlphaF(0.12);
+            painter.setBrush(fill);
+            auto glow = colour;
+            glow.setAlphaF(0.25);
+            painter.setPen(QPen(glow, TAB_ISLAND_FRAME_WIDTH * 3));
+            auto inset = TAB_ISLAND_FRAME_WIDTH / 2;
+            painter.drawRoundedRect(frame->adjusted(inset, inset, -inset, -inset), radius, radius);
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(colour, TAB_ISLAND_FRAME_WIDTH));
+            painter.drawRoundedRect(frame->adjusted(inset, inset, -inset, -inset), radius, radius);
+
+            // The handle is a bar of the island's colour, with the name of a collapsed island after it.
+            QRectF bar { frame->left() + ((TAB_ISLAND_HANDLE_WIDTH - TAB_ISLAND_HANDLE_BAR_WIDTH) / 2.0), frame->top() + 6, static_cast<qreal>(TAB_ISLAND_HANDLE_BAR_WIDTH), max(0.0, frame->height() - 12) };
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(colour);
+            painter.drawRoundedRect(bar, TAB_ISLAND_HANDLE_BAR_WIDTH / 2.0, TAB_ISLAND_HANDLE_BAR_WIDTH / 2.0);
+            if (island->collapsed && !island->name.is_empty()) {
+                auto name = QString::fromUtf8(island->name.bytes_as_string_view().characters_without_null_termination(), island->name.bytes_as_string_view().length());
+                QRectF name_rect { frame->left() + TAB_ISLAND_HANDLE_WIDTH, frame->top(), frame->width() - TAB_ISLAND_HANDLE_WIDTH - (TAB_ISLAND_NAME_PADDING / 2.0), frame->height() };
+                painter.setFont(title_font);
+                painter.setPen(tab_text_color);
+                painter.drawText(name_rect, Qt::AlignVCenter | Qt::AlignLeft, QFontMetrics(title_font).elidedText(name, Qt::ElideRight, qFloor(name_rect.width())));
+            }
+            painter.restore();
+            index = last;
+        }
+    }
+
     auto previously_selected_index = m_previously_selected_tab && m_tab_widget ? m_tab_widget->index_of(m_previously_selected_tab) : -1;
     for (int index = 0; index < count(); ++index) {
         // The tab being dragged follows the cursor as the drag's image, leaving a gap where it would be dropped.
         if (index == dragged_index)
+            continue;
+        // NB: A collapsed island shows its handle alone.
+        if (is_hidden_in_collapsed_island(index))
             continue;
 
         // Unpinned tabs scroll under the pinned ones, so they never paint over them. The clips that each tab's title sets
@@ -1433,7 +1519,9 @@ void TabBar::paintEvent(QPaintEvent*)
             auto selection_is_settling = m_selection_animation->state() == QAbstractAnimation::Running || m_layout_animation_progress < 1.0;
             auto beside_selection_change = selection > 0.0 || selection_of(next_index) > 0.0 || index == previously_selected_index || next_index == previously_selected_index;
             auto separator_opacity = selection_is_settling && beside_selection_change ? 0.0 : 1.0 - max(hover_progress, hover_progress_of(next_index));
-            if (next_index < count() && index != currentIndex() && next_index != currentIndex() && !next_is_pinned && separator_opacity > 0.0) {
+            // NB: Islands are apart from the tabs beside them, which need no line.
+            auto at_island_edge = shows_islands() && island_of_tab(index) != island_of_tab(next_index);
+            if (next_index < count() && index != currentIndex() && next_index != currentIndex() && !next_is_pinned && !at_island_edge && separator_opacity > 0.0) {
                 auto separator_center_y = shape_rect.center().y();
                 // NB: The separator sits just inside the edge between two tabs. This keeps it on whole device pixels.
                 auto separator_x = horizontal_body_rect.right() - 1;
@@ -1722,6 +1810,12 @@ void TabBar::contextMenuEvent(QContextMenuEvent* event)
     if (!m_tab_widget)
         return;
 
+    if (auto island = island_handle_at(event->pos()); island.has_value()) {
+        if (auto rect = island_handle_rect(*island); rect.has_value() && m_tab_widget->on_island_menu_requested)
+            m_tab_widget->on_island_menu_requested(*island, *rect);
+        return;
+    }
+
     auto tab_index = tab_index_at(event->pos());
     if (tab_index < 0) {
         show_window_context_menu(*this, event->globalPos());
@@ -1810,6 +1904,15 @@ bool TabBar::eventFilter(QObject* watched, QEvent* event)
 void TabBar::mousePressEvent(QMouseEvent* event)
 {
     m_wheel_scroll_animation->stop();
+    // NB: A click on an island's handle collapses or expands the island once the button is released over it.
+    m_pressed_island = {};
+    if (event->button() == Qt::LeftButton) {
+        if (auto island = island_handle_at(event->pos()); island.has_value()) {
+            m_pressed_island = island;
+            event->accept();
+            return;
+        }
+    }
     auto pressed_tab = tab_index_at(event->pos());
     m_pressed_tab = (m_tab_widget && pressed_tab >= 0) ? m_tab_widget->tab(pressed_tab) : nullptr;
 
@@ -1883,6 +1986,12 @@ void TabBar::leaveEvent(QEvent* event)
 
 void TabBar::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (auto pressed_island = exchange(m_pressed_island, {}); pressed_island.has_value() && event->button() == Qt::LeftButton) {
+        if (island_handle_at(event->pos()) == pressed_island && m_tab_widget && m_tab_widget->on_island_handle_clicked)
+            m_tab_widget->on_island_handle_clicked(*pressed_island);
+        event->accept();
+        return;
+    }
     if (m_strip_drag_card && event->button() == Qt::LeftButton) {
         auto dragged_tab = s_active_tab_dragged_tab;
         auto drop_index = drop_index_at(event->pos());
@@ -2156,12 +2265,12 @@ TabBar::DropPreview TabBar::drop_preview_for_slot(Optional<int> slot) const
 
         // Horizontal tabs differ in width, so each keeps its own and moves by the width of the dragged tab.
         auto body_rect = [&](int index) {
-            auto end_room = settled_horizontal_tab_end_room(index, count());
+            auto end_room = settled_horizontal_tab_end_room(index);
             return QRectF(visual_tab_rect(index)).adjusted(end_room.left, 0, -end_room.right, 0);
         };
         auto dragged_tab_width = body_rect(*dragged_index).width();
         auto move_by_dragged_tab_width = [&](int index, int place) {
-            auto end_room = settled_horizontal_tab_end_room(place, count());
+            auto end_room = settled_horizontal_tab_end_room(place);
             auto offset = place < index ? -dragged_tab_width : dragged_tab_width;
             move_to(index, body_rect(index).translated(offset, 0).adjusted(-end_room.left, 0, end_room.right, 0).toRect());
         };
@@ -2238,7 +2347,7 @@ void TabBar::update_layout_animation()
     for (int index = 0; index < count(); ++index) {
         if (auto* tab = m_tab_widget->tab(index)) {
             targets.set(tab, horizontal_tab_rect_in_strip(*this, index));
-            target_end_rooms.set(tab, settled_horizontal_tab_end_room(index, count()));
+            target_end_rooms.set(tab, settled_horizontal_tab_end_room(index));
         }
     }
 
@@ -2316,9 +2425,146 @@ QRect TabBar::animated_tab_rect(int index, QRect const& target) const
     return { mix(from.left(), target.left()), mix(from.top(), target.top()), mix(from.width(), target.width()), mix(from.height(), target.height()) };
 }
 
+// The room at the ends of the strip, and that of the island the tab begins or ends.
+HorizontalTabEndRoom TabBar::settled_horizontal_tab_end_room(int index) const
+{
+    auto room = base_horizontal_tab_end_room(index, count());
+    auto island_room = horizontal_island_room(index);
+    return { room.left + island_room.left, room.right + island_room.right };
+}
+
+bool TabBar::shows_islands() const
+{
+    return m_tab_widget && tab_layout() == TabLayout::Horizontal;
+}
+
+TabIsland const* TabBar::island_of_tab(int index) const
+{
+    if (!m_tab_widget || index < 0 || index >= count())
+        return nullptr;
+    auto* tab = m_tab_widget->tab(index);
+    if (!tab || !tab->island_id().has_value())
+        return nullptr;
+    return m_tab_widget->island(*tab->island_id());
+}
+
+bool TabBar::is_hidden_in_collapsed_island(int index) const
+{
+    if (!shows_islands())
+        return false;
+    auto const* island = island_of_tab(index);
+    return island && island->collapsed;
+}
+
+HorizontalTabEndRoom TabBar::horizontal_island_room(int index) const
+{
+    if (!shows_islands())
+        return {};
+    auto const* island = island_of_tab(index);
+    if (!island || island->collapsed)
+        return {};
+    auto is_first = island_of_tab(index - 1) != island;
+    auto is_last = island_of_tab(index + 1) != island;
+    return { is_first ? static_cast<qreal>(TAB_ISLAND_LEADING_GAP + TAB_ISLAND_HANDLE_WIDTH) : 0, is_last ? static_cast<qreal>(TAB_ISLAND_TRAILING_GAP) : 0 };
+}
+
+int TabBar::collapsed_island_width(TabIsland const& island) const
+{
+    auto width = TAB_ISLAND_LEADING_GAP + TAB_ISLAND_HANDLE_WIDTH + TAB_ISLAND_TRAILING_GAP;
+    if (!island.name.is_empty()) {
+        auto name = QString::fromUtf8(island.name.bytes_as_string_view().characters_without_null_termination(), island.name.bytes_as_string_view().length());
+        auto name_width = QFontMetrics(ChromeStyle::chrome_title_font()).horizontalAdvance(name);
+        width += min(name_width, TAB_ISLAND_NAME_MAX_WIDTH) + TAB_ISLAND_NAME_PADDING;
+    }
+    return width;
+}
+
+int TabBar::last_index_of_island_run(int first_index) const
+{
+    auto const* island = island_of_tab(first_index);
+    auto last = first_index;
+    while (island && island_of_tab(last + 1) == island)
+        ++last;
+    return last;
+}
+
+// NB: The frame follows the tabs as they open, close and make way for a dragged tab, and it ends where the selected
+//     tab's body ends, so that the selected tab opens out of it into the toolbar.
+Optional<QRectF> TabBar::island_frame_rect(int first_index, int last_index) const
+{
+    auto const* island = island_of_tab(first_index);
+    if (!island)
+        return {};
+    auto first_rect = shifted_tab_rect(first_index);
+    if (!first_rect.isValid())
+        return {};
+    auto base_first = base_horizontal_tab_end_room(first_index, count());
+    auto body = horizontal_selected_tab_body_rect(QRectF(first_rect), horizontal_tab_end_room(first_index));
+    auto left = first_rect.left() + base_first.left + TAB_ISLAND_LEADING_GAP;
+    qreal right;
+    if (island->collapsed) {
+        right = left + collapsed_island_width(*island) - TAB_ISLAND_LEADING_GAP - TAB_ISLAND_TRAILING_GAP;
+    } else {
+        auto last_rect = shifted_tab_rect(last_index);
+        auto base_last = base_horizontal_tab_end_room(last_index, count());
+        right = last_rect.left() + last_rect.width() - base_last.right - TAB_ISLAND_TRAILING_GAP;
+    }
+    if (right <= left)
+        return {};
+    return QRectF { left, body.top(), right - left, body.height() };
+}
+
+Optional<QRect> TabBar::island_handle_rect(u64 island_id) const
+{
+    if (!shows_islands())
+        return {};
+    for (int index = 0; index < count(); ++index) {
+        auto const* island = island_of_tab(index);
+        if (!island || island->id != island_id || island_of_tab(index - 1) == island)
+            continue;
+        auto frame = island_frame_rect(index, last_index_of_island_run(index));
+        if (!frame.has_value())
+            return {};
+        if (island->collapsed)
+            return frame->toAlignedRect();
+        return QRectF { frame->left(), frame->top(), static_cast<qreal>(TAB_ISLAND_HANDLE_WIDTH), frame->height() }.toAlignedRect();
+    }
+    return {};
+}
+
+Optional<u64> TabBar::island_handle_at(QPoint position) const
+{
+    if (!shows_islands())
+        return {};
+    for (int index = 0; index < count(); ++index) {
+        auto const* island = island_of_tab(index);
+        if (!island || island_of_tab(index - 1) == island)
+            continue;
+        if (auto rect = island_handle_rect(island->id); rect.has_value() && rect->contains(position))
+            return island->id;
+    }
+    return {};
+}
+
+int TabBar::horizontal_tabs_max_width() const
+{
+    auto pinned_count = pinned_tab_count();
+    auto width = horizontal_pinned_tabs_width() + (2 * HORIZONTAL_TAB_END_ROOM);
+    for (int index = pinned_count; index < count(); ++index) {
+        if (is_hidden_in_collapsed_island(index)) {
+            if (island_of_tab(index - 1) != island_of_tab(index))
+                width += collapsed_island_width(*island_of_tab(index));
+            continue;
+        }
+        auto island_room = horizontal_island_room(index);
+        width += HORIZONTAL_TAB_MAX_WIDTH + qRound(island_room.left + island_room.right);
+    }
+    return width;
+}
+
 HorizontalTabEndRoom TabBar::horizontal_tab_end_room(int index) const
 {
-    auto settled = settled_horizontal_tab_end_room(index, count());
+    auto settled = settled_horizontal_tab_end_room(index);
     if (m_layout_animation_progress >= 1.0 || !m_tab_widget)
         return settled;
     auto* tab = m_tab_widget->tab(index);
@@ -3031,6 +3277,9 @@ int TabBar::tab_index_at(QPoint const& position) const
         auto index = horizontal_tab_at_strip_position(*this, position + QPoint(m_scroll_offset, 0));
         // NB: The room for the selected tab's foot at either end of the strip is not part of the tab, so a press there
         //     drags the window, as one elsewhere on the empty strip does.
+        // NB: The tabs of a collapsed island are hidden behind its handle.
+        if (index >= 0 && is_hidden_in_collapsed_island(index))
+            return -1;
         if (index >= 0) {
             auto body = horizontal_selected_tab_body_rect(QRectF(visual_tab_rect(index)), horizontal_tab_end_room(index));
             if (position.x() < body.left() || position.x() >= body.right())
@@ -4756,6 +5005,12 @@ TabLayout TabWidget::current_tab_layout() const
 
 // A tab dragged a little way off the strip, onto the toolbar for example, still lands in it. Only one dragged further
 // away is detached into a window of its own.
+TabIsland const* TabWidget::island(u64 id) const
+{
+    auto it = m_islands.find(id);
+    return it == m_islands.end() ? nullptr : &it->value;
+}
+
 bool TabWidget::tab_drop_area_contains(QWidget const& widget, QPoint position) const
 {
     auto* drag_area = tab_drag_area_widget();
@@ -5894,7 +6149,6 @@ void TabWidget::update_tab_layout()
         controls_width += m_all_tabs_button->sizeHint().width() + (window_controls_on_left() ? 0 : ALL_TABS_BUTTON_TRAILING_GAP);
 
     auto available_for_tabs = width() - controls_width;
-    auto pinned_count = m_tab_bar->pinned_tab_count();
 
     // NB: The tab strip has no minimum width from its contents (see the constructor), so it keeps the window wide enough
     //     for its controls and one narrow tab with a minimum of its own.
@@ -5902,7 +6156,7 @@ void TabWidget::update_tab_layout()
 
     m_tab_bar->set_available_width(available_for_tabs);
 
-    auto tabs_width = m_tab_bar->horizontal_pinned_tabs_width() + ((m_tab_bar->count() - pinned_count) * HORIZONTAL_TAB_MAX_WIDTH) + (2 * HORIZONTAL_TAB_END_ROOM);
+    auto tabs_width = m_tab_bar->horizontal_tabs_max_width();
     auto tab_bar_width = min(available_for_tabs, tabs_width + max(0, m_tab_bar->horizontal_tabs_end_offset()));
     m_tab_bar->setFixedWidth(max(0, tab_bar_width));
     place_horizontal_new_tab_button();

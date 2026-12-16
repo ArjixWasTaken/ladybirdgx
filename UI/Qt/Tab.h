@@ -177,6 +177,11 @@ public:
     // BrowserWindow pins and unpins tabs, since it keeps each window's pinned tabs at the start of its strip.
     void set_pinned(bool);
 
+    // The island of the window that the tab is in, if any. BrowserWindow puts tabs in islands and takes them out, since it
+    // keeps each island's tabs together.
+    Optional<u64> island_id() const { return m_island_id; }
+    void set_island_id(Optional<u64> island_id) { m_island_id = island_id; }
+
     bool url_is_hidden() const { return m_location_edit->url_is_hidden(); }
     void set_url_is_hidden(bool url_is_hidden) { m_location_edit->set_url_is_hidden(url_is_hidden); }
 
@@ -307,6 +312,7 @@ private:
     bool m_preserve_close_retry_state_on_dialog_dismissal { false };
     bool m_window_is_closing { false };
     bool m_is_pinned { false };
+    Optional<u64> m_island_id;
 
     Optional<SessionTabId> m_session_tab_id;
     Optional<DeferredTab> m_deferred_tab;

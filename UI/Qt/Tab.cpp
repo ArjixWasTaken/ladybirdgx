@@ -43,6 +43,7 @@
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SuggestionProvider.h>
 #include <UI/Qt/SystemAppearance.h>
+#include <UI/Qt/TabIsland.h>
 #include <UI/Qt/Theme.h>
 
 #include <QAction>
@@ -1002,6 +1003,18 @@ void Tab::create_tab_context_menu()
             m_window->pin_tab(*this);
     });
 
+    // NB: Islands show in the horizontal tab strip alone, so their actions do too.
+    auto* island_action = new QAction(this);
+    island_action->setObjectName("LadybirdTabIslandAction");
+    QObject::connect(island_action, &QAction::triggered, this, [this]() {
+        if (m_island_id.has_value())
+            m_window->remove_tab_from_island(*this);
+        else
+            m_window->create_island({ this });
+    });
+    auto* add_to_island_menu = new QMenu("Add Tab to &Island", this);
+    add_to_island_menu->setObjectName("LadybirdAddTabToIslandMenu");
+
     auto* new_tab_action = new QAction(this);
     QObject::connect(new_tab_action, &QAction::triggered, this, [this]() {
         m_window->open_new_tab(BrowserWindow::TabLocation::after_tab(*this));
@@ -1068,6 +1081,8 @@ void Tab::create_tab_context_menu()
     m_context_menu->addAction(reload_tab_action);
     m_context_menu->addAction(duplicate_tab_action);
     m_context_menu->addAction(m_pin_tab_action);
+    m_context_menu->addAction(island_action);
+    m_context_menu->addMenu(add_to_island_menu);
     m_context_menu->addAction(mute_tab_action);
     m_context_menu->addAction(unload_tab_action);
     m_context_menu->addSeparator();
@@ -1080,8 +1095,27 @@ void Tab::create_tab_context_menu()
     m_context_menu->addSeparator();
     m_context_menu->addAction(Application::the().reopen_recently_closed_tab_action());
 
-    QObject::connect(m_context_menu, &QMenu::aboutToShow, this, [this, new_tab_action, reload_tab_action, close_following_tabs_action, mute_tab_action, unload_tab_action, move_to_new_window_action]() {
+    QObject::connect(m_context_menu, &QMenu::aboutToShow, this, [this, new_tab_action, reload_tab_action, close_following_tabs_action, mute_tab_action, unload_tab_action, move_to_new_window_action, island_action, add_to_island_menu]() {
         auto is_horizontal = m_window->tab_widget().tab_bar()->tab_layout() == TabLayout::Horizontal;
+
+        // A pinned tab is in no island. The others can start one, leave theirs, or join another of the window's.
+        island_action->setVisible(is_horizontal && !m_is_pinned);
+        island_action->setText(m_island_id.has_value() ? "Remove from Is&land" : "Add Tab to New Is&land");
+        add_to_island_menu->clear();
+        for (auto const* island : m_window->islands_in_order()) {
+            if (island->id == m_island_id)
+                continue;
+            auto colour_name = tab_island_colour_name(island->colour);
+            auto name = island->name.is_empty()
+                ? QString("%1 Island").arg(QString::fromUtf8(colour_name.characters_without_null_termination(), colour_name.length()))
+                : qstring_from_ak_string(island->name);
+            auto* action = add_to_island_menu->addAction(name);
+            QPixmap swatch(12, 12);
+            swatch.fill(tab_island_colour(island->colour, Theme::is_dark(*this)));
+            action->setIcon(QIcon(swatch));
+            QObject::connect(action, &QAction::triggered, this, [this, island_id = island->id] { m_window->add_tab_to_island(*this, island_id); });
+        }
+        add_to_island_menu->menuAction()->setVisible(is_horizontal && !m_is_pinned && !add_to_island_menu->isEmpty());
         new_tab_action->setText(is_horizontal ? "New Tab to the &Right" : "New Tab &Below");
         close_following_tabs_action->setText(is_horizontal ? "Close Tabs to the R&ight" : "Close Tabs B&elow");
 

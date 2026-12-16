@@ -10,6 +10,7 @@
  */
 
 #include <AK/NeverDestroyed.h>
+#include <AK/QuickSort.h>
 #include <AK/Platform.h>
 #include <AK/StdLibExtras.h>
 #include <AK/TypeCasts.h>
@@ -43,6 +44,8 @@
 #    include <UI/Qt/MacWindow.h>
 #endif
 #include <UI/Qt/TabBar.h>
+#include <UI/Qt/TabIsland.h>
+#include <UI/Qt/TabIslandPopover.h>
 #include <UI/Qt/Theme.h>
 #include <UI/Qt/WebContentView.h>
 #include <UI/Qt/WheelInput.h>
@@ -467,6 +470,11 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     qApp->installEventFilter(this);
     update_window_border();
 
+    m_tabs_container->on_island_handle_clicked = [this](u64 island_id) {
+        if (auto const* tab_island = island(island_id))
+            set_island_collapsed(island_id, !tab_island->collapsed);
+    };
+    m_tabs_container->on_island_menu_requested = [this](u64 island_id, QRect) { show_island_menu(island_id); };
     m_tabs_container->on_vertical_tabs_toggle_requested = [this] {
         toggle_sidebar();
     };
@@ -527,6 +535,15 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     });
     QObject::connect(m_tabs_container, &TabWidget::tabs_changed, this, [this] {
         report_window_to_hub();
+        // NB: A tab that opens or closes can split an island or leave it with one tab, which is mended once the tab
+        //     widget has settled.
+        if (!m_tabs_container->islands().is_empty() && !m_islands_change_is_pending) {
+            m_islands_change_is_pending = true;
+            QTimer::singleShot(0, this, [this] {
+                m_islands_change_is_pending = false;
+                islands_changed();
+            });
+        }
     });
 
     if (hub_view_id.has_value()) {
@@ -1216,6 +1233,8 @@ void BrowserWindow::uninitialize_tab(Tab* tab)
 void BrowserWindow::adopt_tab(Tab& tab, int index, Web::HTML::ActivateTab activate_tab)
 {
     auto batch = batch_reports_to_hub();
+    // NB: The islands are the other window's, so the tab comes in none.
+    tab.set_island_id({});
     cancel_window_close_preflight();
 
     // A tab keeps its pin in its new window, inside that window's matching group.
@@ -1354,6 +1373,11 @@ void BrowserWindow::set_current_tab(Tab* tab)
 
     m_current_tab = tab;
     m_background_tabs_from_current_tab.clear();
+    // NB: A tab selected in a collapsed island, as from the list of all tabs, shows its island.
+    if (tab && tab->island_id().has_value()) {
+        if (auto const* tab_island = island(*tab->island_id()); tab_island && tab_island->collapsed)
+            set_island_collapsed(tab_island->id, false);
+    }
     show_page_of_current_tab();
 
     if (m_current_tab) {
@@ -1575,6 +1599,7 @@ void BrowserWindow::discard_tab(Tab& tab)
     };
     auto* discarded_tab = new Tab(this, AK::move(deferred_tab));
     discarded_tab->set_needs_attention(tab.needs_attention());
+    discarded_tab->set_island_id(tab.island_id());
     // NB: The tab that stands in for the discarded one takes its place among the tabs that the window and other tabs
     //     refer to, such as the background tabs opened from the current tab, which new ones open after.
     for (auto& background_tab : m_background_tabs_from_current_tab) {
@@ -1675,6 +1700,7 @@ void BrowserWindow::move_tab(int old_index, int new_index)
         new_index = clamp(new_index, pinned_count, m_tabs_container->count() - 1);
     if (new_index != old_index)
         m_tabs_container->tab_bar()->moveTab(old_index, new_index);
+    update_island_of_moved_tab(*tab);
 }
 
 int BrowserWindow::pinned_tab_count() const
@@ -1698,6 +1724,12 @@ void BrowserWindow::pin_tab(Tab& tab, Optional<int> pinned_index)
 
     auto pinned_count = pinned_tab_count();
     auto destination = clamp(pinned_index.value_or(pinned_count), 0, pinned_count);
+    // NB: A pinned tab is in no island.
+    if (tab.island_id().has_value()) {
+        tab.set_island_id({});
+        islands_changed();
+        index = tab_index(&tab);
+    }
     tab.set_pinned(true);
     if (index != destination)
         m_tabs_container->tab_bar()->moveTab(index, destination);
@@ -1726,6 +1758,272 @@ void BrowserWindow::pinned_state_changed(Tab& tab)
     }
     update_tab_close_button(tab);
     m_tabs_container->update_tab_layout();
+}
+
+u64 BrowserWindow::create_island(Vector<Tab*> const& tabs_to_group)
+{
+    Vector<Tab*> tabs;
+    for (auto* tab : tabs_to_group) {
+        if (tab && !tab->is_pinned() && tab_index(tab) >= 0)
+            tabs.append(tab);
+    }
+    quick_sort(tabs, [this](Tab* a, Tab* b) { return tab_index(a) < tab_index(b); });
+    if (tabs.is_empty())
+        return 0;
+
+    // NB: A new island takes the first colour that no other island of the window has.
+    auto& islands = m_tabs_container->islands();
+    u8 colour = 0;
+    for (u8 candidate = 0; candidate < TAB_ISLAND_COLOUR_COUNT; ++candidate) {
+        auto taken = any_of(islands, [&](auto const& entry) { return entry.value.colour == candidate; });
+        if (!taken) {
+            colour = candidate;
+            break;
+        }
+    }
+    auto id = m_next_island_id++;
+    islands.set(id, TabIsland { .id = id, .name = {}, .colour = colour, .collapsed = false });
+
+    // The tabs gather after the first of them.
+    auto anchor = tab_index(tabs.first());
+    for (size_t i = 0; i < tabs.size(); ++i) {
+        auto index = tab_index(tabs[i]);
+        auto destination = anchor + static_cast<int>(i);
+        if (index != destination)
+            m_tabs_container->tab_bar()->moveTab(index, destination);
+        tabs[i]->set_island_id(id);
+    }
+    islands_changed();
+    return id;
+}
+
+void BrowserWindow::add_tab_to_island(Tab& tab, u64 island_id)
+{
+    auto island_tabs = tabs_of_island(island_id);
+    if (island_tabs.is_empty() || tab.island_id() == island_id)
+        return;
+    if (tab.is_pinned())
+        unpin_tab(tab);
+    auto index = tab_index(&tab);
+    auto last = tab_index(island_tabs.last());
+    auto destination = index > last ? last + 1 : last;
+    if (index != destination)
+        m_tabs_container->tab_bar()->moveTab(index, destination);
+    tab.set_island_id(island_id);
+    islands_changed();
+}
+
+void BrowserWindow::remove_tab_from_island(Tab& tab)
+{
+    auto island_id = tab.island_id();
+    if (!island_id.has_value())
+        return;
+    // NB: A tab from the middle of an island leaves it for the place after it.
+    auto island_tabs = tabs_of_island(*island_id);
+    auto index = tab_index(&tab);
+    auto last = tab_index(island_tabs.last());
+    tab.set_island_id({});
+    if (index != last)
+        m_tabs_container->tab_bar()->moveTab(index, last);
+    islands_changed();
+}
+
+void BrowserWindow::set_island_name(u64 island_id, String name)
+{
+    auto it = m_tabs_container->islands().find(island_id);
+    if (it == m_tabs_container->islands().end() || it->value.name == name)
+        return;
+    it->value.name = AK::move(name);
+    islands_changed();
+}
+
+void BrowserWindow::set_island_colour(u64 island_id, u8 colour)
+{
+    auto it = m_tabs_container->islands().find(island_id);
+    if (it == m_tabs_container->islands().end() || it->value.colour == colour)
+        return;
+    it->value.colour = colour % TAB_ISLAND_COLOUR_COUNT;
+    islands_changed();
+}
+
+void BrowserWindow::set_island_collapsed(u64 island_id, bool collapsed)
+{
+    auto it = m_tabs_container->islands().find(island_id);
+    if (it == m_tabs_container->islands().end() || it->value.collapsed == collapsed)
+        return;
+    // NB: The current tab is never hidden, so a tab outside the island is selected first, if there is one.
+    if (collapsed && m_current_tab && m_current_tab->island_id() == island_id) {
+        auto island_tabs = tabs_of_island(island_id);
+        auto first = tab_index(island_tabs.first());
+        auto last = tab_index(island_tabs.last());
+        auto is_shown = [&](int index) {
+            auto* tab = m_tabs_container->tab(index);
+            auto const* other_island = tab && tab->island_id().has_value() ? island(*tab->island_id()) : nullptr;
+            return tab && !(other_island && other_island->collapsed);
+        };
+        Optional<int> replacement;
+        for (int index = last + 1; index < m_tabs_container->count() && !replacement.has_value(); ++index) {
+            if (is_shown(index))
+                replacement = index;
+        }
+        for (int index = first - 1; index >= 0 && !replacement.has_value(); --index) {
+            if (is_shown(index))
+                replacement = index;
+        }
+        if (!replacement.has_value())
+            return;
+        activate_tab(*replacement);
+    }
+    it->value.collapsed = collapsed;
+    islands_changed();
+}
+
+void BrowserWindow::close_island(u64 island_id)
+{
+    auto island_tabs = tabs_of_island(island_id);
+    // NB: Each tab is asked to close, as its close button would, so that a page can ask to stay.
+    for (auto it = island_tabs.rbegin(); it != island_tabs.rend(); ++it)
+        (*it)->request_close();
+}
+
+void BrowserWindow::open_new_tab_in_island(u64 island_id)
+{
+    auto island_tabs = tabs_of_island(island_id);
+    if (island_tabs.is_empty())
+        return;
+    open_new_tab(TabLocation::after_tab(*island_tabs.last()));
+    if (m_current_tab && !m_current_tab->island_id().has_value()) {
+        m_current_tab->set_island_id(island_id);
+        islands_changed();
+    }
+}
+
+Vector<Tab*> BrowserWindow::tabs_of_island(u64 island_id) const
+{
+    Vector<Tab*> tabs;
+    for (int index = 0; index < m_tabs_container->count(); ++index) {
+        if (auto* tab = m_tabs_container->tab(index); tab && tab->island_id() == island_id)
+            tabs.append(tab);
+    }
+    return tabs;
+}
+
+TabIsland const* BrowserWindow::island(u64 island_id) const
+{
+    return m_tabs_container->island(island_id);
+}
+
+Vector<TabIsland const*> BrowserWindow::islands_in_order() const
+{
+    Vector<TabIsland const*> islands;
+    for (int index = 0; index < m_tabs_container->count(); ++index) {
+        auto* tab = m_tabs_container->tab(index);
+        if (!tab || !tab->island_id().has_value())
+            continue;
+        auto const* tab_island = island(*tab->island_id());
+        if (tab_island && !islands.contains_slow(tab_island))
+            islands.append(tab_island);
+    }
+    return islands;
+}
+
+void BrowserWindow::show_island_menu(u64 island_id)
+{
+    auto* tab_bar = m_tabs_container->tab_bar();
+    auto handle = tab_bar->island_handle_rect(island_id);
+    auto const* tab_island = island(island_id);
+    if (!handle.has_value() || !tab_island)
+        return;
+    if (!m_island_popover) {
+        m_island_popover = new TabIslandPopover(this);
+        m_island_popover->on_name_changed = [this](String name) { set_island_name(m_island_popover->island_id(), AK::move(name)); };
+        m_island_popover->on_colour_chosen = [this](u8 colour) { set_island_colour(m_island_popover->island_id(), colour); };
+        m_island_popover->on_new_tab = [this] { open_new_tab_in_island(m_island_popover->island_id()); };
+        m_island_popover->on_close_island = [this] { close_island(m_island_popover->island_id()); };
+    }
+    m_island_popover->update_chrome_style(palette());
+    m_island_popover->set_island(*tab_island, static_cast<int>(tabs_of_island(island_id).size()));
+    m_island_popover->adjustSize();
+    move_popover_below(*m_island_popover, *tab_bar, PopoverAlignment::Leading, *handle);
+    m_island_popover->show();
+}
+
+// NB: Every change to the tabs or their islands comes here, which keeps the islands whole and redraws them.
+void BrowserWindow::islands_changed()
+{
+    normalize_islands();
+    auto* tab_bar = m_tabs_container->tab_bar();
+    tab_bar->refresh_tab_layout();
+    m_tabs_container->update_tab_layout();
+    tab_bar->update();
+}
+
+void BrowserWindow::normalize_islands()
+{
+    auto& islands = m_tabs_container->islands();
+    auto* tab_bar = m_tabs_container->tab_bar();
+
+    // No pinned tab is in an island, nor any in an island the window no longer has.
+    for (int index = 0; index < m_tabs_container->count(); ++index) {
+        auto* tab = m_tabs_container->tab(index);
+        if (tab && tab->island_id().has_value() && (tab->is_pinned() || !islands.contains(*tab->island_id())))
+            tab->set_island_id({});
+    }
+
+    // An island's tabs gather after its first one.
+    for (auto const& [island_id, island] : islands) {
+        auto island_tabs = tabs_of_island(island_id);
+        if (island_tabs.is_empty())
+            continue;
+        auto anchor = tab_index(island_tabs.first());
+        for (size_t i = 1; i < island_tabs.size(); ++i) {
+            auto index = tab_index(island_tabs[i]);
+            auto destination = anchor + static_cast<int>(i);
+            if (index != destination)
+                tab_bar->moveTab(index, destination);
+        }
+    }
+
+    // An island of fewer than two tabs goes away.
+    Vector<u64> dissolved;
+    for (auto const& [island_id, island] : islands) {
+        auto island_tabs = tabs_of_island(island_id);
+        if (island_tabs.size() >= 2)
+            continue;
+        for (auto* tab : island_tabs)
+            tab->set_island_id({});
+        dissolved.append(island_id);
+    }
+    for (auto island_id : dissolved)
+        islands.remove(island_id);
+
+    // The current tab shows.
+    if (m_current_tab && m_current_tab->island_id().has_value()) {
+        if (auto it = islands.find(*m_current_tab->island_id()); it != islands.end())
+            it->value.collapsed = false;
+    }
+}
+
+void BrowserWindow::update_island_of_moved_tab(Tab& tab)
+{
+    auto index = tab_index(&tab);
+    auto island_at = [&](int other) -> Optional<u64> {
+        auto* other_tab = m_tabs_container->tab(other);
+        return other_tab ? other_tab->island_id() : Optional<u64> {};
+    };
+    auto before = index > 0 ? island_at(index - 1) : Optional<u64> {};
+    auto after = index + 1 < m_tabs_container->count() ? island_at(index + 1) : Optional<u64> {};
+    // NB: A tab that stays beside its island's other tabs keeps its island, and one that lands inside another island
+    //     joins it.
+    Optional<u64> island_id;
+    if (tab.island_id().has_value() && (before == tab.island_id() || after == tab.island_id()))
+        island_id = tab.island_id();
+    else if (before.has_value() && before == after)
+        island_id = before;
+    if (island_id == tab.island_id())
+        return;
+    tab.set_island_id(island_id);
+    islands_changed();
 }
 
 void BrowserWindow::activate_first_unpinned_tab()
