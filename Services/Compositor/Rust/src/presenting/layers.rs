@@ -2277,6 +2277,8 @@ impl ContextPresenting {
             mouse_x: pointer.x,
             mouse_y: pointer.y,
             frame: shader.frame_at(env.now),
+            tick: shader.tick_at(env.now),
+            root_view_color: root_view_color(frame.surface_clear_color()),
         };
         let drew = env
             .raster
@@ -3153,4 +3155,12 @@ mod tests {
         assert_eq!(cells_one_layer_shows_at_most(VIEWPORT), 6);
         assert_eq!(cells_one_layer_shows_at_most(IntRect::new(0, 0, 2049, 513)), 6);
     }
+}
+
+// NB: A page without a background shows the canvas, which is white.
+fn root_view_color(color: Color) -> [f32; 4] {
+    if color.alpha() == 0 {
+        return [1.0; 4];
+    }
+    [color.red(), color.green(), color.blue(), color.alpha()].map(|channel| f32::from(channel) / 255.0)
 }

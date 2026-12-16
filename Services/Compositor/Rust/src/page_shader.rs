@@ -8,8 +8,9 @@
 //!
 //! A shader is a Skia runtime effect in SkSL, as Opera GX runs them. It reads the page as the child shader `iChunk`,
 //! and may read these uniforms, in device pixels: `iChunkSize`, the size of the viewport; `iChunkOffset`, how far the
-//! page is scrolled; `iContentSize`, the size of the document; `iMouse`, where the pointer is on the page; and `iFrame`,
-//! the counter of its animation.
+//! page is scrolled; `iContentSize`, the size of the document; `iMouse`, where the pointer is on the page; `iFrame`, the
+//! counter of its animation; `iTick`, the seconds since it was set; `iDate`, the local date and time; and, as newer GX
+//! shaders read, `iVisibleRect`, where the page shows of `iChunk`, and `iRootViewColor`, the colour behind it.
 
 use ak::time::MonotonicTime;
 
@@ -33,6 +34,8 @@ pub struct PageShader {
     /// What the raster host knows the compiled shader by.
     pub handle: u64,
     pub animation: Option<PageShaderAnimation>,
+    /// Whether the shader reads the time, as iTick or iDate, which then draws it differently each frame.
+    pub reads_time: bool,
     /// When the shader was set, which its animation starts at.
     pub started_at: MonotonicTime,
 }
@@ -40,7 +43,12 @@ pub struct PageShader {
 impl PageShader {
     /// Whether the shader draws differently from one frame to the next, which a page that changes nothing then needs.
     pub fn is_animated(&self) -> bool {
-        self.animation.is_some()
+        self.animation.is_some() || self.reads_time
+    }
+
+    /// Seconds since the shader was set, which iTick counts.
+    pub fn tick_at(&self, now: MonotonicTime) -> f32 {
+        (now.to_seconds_f64() - self.started_at.to_seconds_f64()).max(0.0) as f32
     }
 
     /// The counter of its animation, as of the time: it counts up to the steps of the animation over its duration, and
@@ -63,6 +71,7 @@ mod tests {
         PageShader {
             handle: 1,
             animation,
+            reads_time: false,
             started_at: MonotonicTime::from_nanoseconds(1_000_000_000),
         }
     }
@@ -83,8 +92,11 @@ mod tests {
     fn a_shader_without_an_animation_stays_still() {
         assert_eq!(PageShaderAnimation::new(0.0, 10.0), None);
         assert_eq!(PageShaderAnimation::new(10.0, f64::NAN), None);
-        let shader = shader(None);
+        let mut shader = shader(None);
         assert!(!shader.is_animated());
+        assert_eq!(shader.tick_at(MonotonicTime::from_nanoseconds(3_500_000_000)), 2.5);
+        shader.reads_time = true;
+        assert!(shader.is_animated());
         assert_eq!(shader.frame_at(MonotonicTime::from_nanoseconds(5_000_000_000)), 0.0);
     }
 }

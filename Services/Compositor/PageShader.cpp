@@ -14,6 +14,7 @@
 #include <core/SkShader.h>
 #include <core/SkTileMode.h>
 #include <effects/SkRuntimeEffect.h>
+#include <time.h>
 
 namespace Compositor {
 
@@ -28,6 +29,11 @@ static constexpr Array page_shader_uniforms {
     PageShaderUniform { "iContentSize"sv, SkRuntimeEffect::Uniform::Type::kFloat2 },
     PageShaderUniform { "iMouse"sv, SkRuntimeEffect::Uniform::Type::kFloat2 },
     PageShaderUniform { "iFrame"sv, SkRuntimeEffect::Uniform::Type::kFloat },
+    PageShaderUniform { "iTick"sv, SkRuntimeEffect::Uniform::Type::kFloat },
+    PageShaderUniform { "iDate"sv, SkRuntimeEffect::Uniform::Type::kFloat4 },
+    // NB: Newer shaders read where the page shows of iChunk, as x, y, width and height, and the colour behind it.
+    PageShaderUniform { "iVisibleRect"sv, SkRuntimeEffect::Uniform::Type::kFloat4 },
+    PageShaderUniform { "iRootViewColor"sv, SkRuntimeEffect::Uniform::Type::kFloat4 },
 };
 
 static constexpr auto page_child = "iChunk"sv;
@@ -58,6 +64,22 @@ PageShaderCompilation compile_page_shader(StringView source)
     return { move(result.effect), {} };
 }
 
+bool page_shader_reads_time(SkRuntimeEffect const& effect)
+{
+    return effect.findUniform("iTick") || effect.findUniform("iDate");
+}
+
+// NB: GX gives the date as the year, the month, the day, and the seconds since midnight, in local time.
+static SkV4 local_date()
+{
+    timespec now {};
+    clock_gettime(CLOCK_REALTIME, &now);
+    tm local {};
+    localtime_r(&now.tv_sec, &local);
+    auto seconds = (local.tm_hour * 3600) + (local.tm_min * 60) + local.tm_sec + (now.tv_nsec / 1e9);
+    return { static_cast<float>(local.tm_year + 1900), static_cast<float>(local.tm_mon + 1), static_cast<float>(local.tm_mday), static_cast<float>(seconds) };
+}
+
 sk_sp<SkShader> make_page_shader(SkRuntimeEffect& effect, sk_sp<SkImage> page, RustFFI::PageShaderUniforms const& uniforms)
 {
     SkRuntimeEffectBuilder builder(sk_ref_sp(&effect));
@@ -74,6 +96,17 @@ sk_sp<SkShader> make_page_shader(SkRuntimeEffect& effect, sk_sp<SkImage> page, R
     set_float2("iMouse", uniforms.mouse_x, uniforms.mouse_y);
     if (effect.findUniform("iFrame"))
         builder.uniform("iFrame") = uniforms.frame;
+    if (effect.findUniform("iTick"))
+        builder.uniform("iTick") = uniforms.tick;
+    if (effect.findUniform("iDate"))
+        builder.uniform("iDate") = local_date();
+    // NB: iChunk holds just what the page shows, so it is all visible.
+    if (effect.findUniform("iVisibleRect"))
+        builder.uniform("iVisibleRect") = SkV4 { 0, 0, uniforms.chunk_width, uniforms.chunk_height };
+    if (effect.findUniform("iRootViewColor")) {
+        auto const& color = uniforms.root_view_color;
+        builder.uniform("iRootViewColor") = SkV4 { color[0], color[1], color[2], color[3] };
+    }
     return builder.makeShader();
 }
 

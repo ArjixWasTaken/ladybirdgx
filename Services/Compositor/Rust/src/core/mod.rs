@@ -611,6 +611,7 @@ impl CompositorCore {
             .map(|handle| PageShader {
                 handle,
                 animation: PageShaderAnimation::new(animation_duration, animation_steps),
+                reads_time: self.raster.page_shader_reads_time(handle),
                 started_at: now,
             });
         if let Some(previous) = self.page_shader.replace(shader) {

@@ -1760,6 +1760,9 @@ RustFFI::FfiRasterHost CompositorState::raster_host(CompositorState& state)
         .release_page_shader = [](void* host, u64 handle) {
             if (auto effect = state_of(host).m_page_shaders.take(handle); effect.has_value())
                 (*effect)->unref(); },
+        .page_shader_reads_time = [](void* host, u64 handle) {
+            auto effect = state_of(host).m_page_shaders.get(handle);
+            return effect.has_value() && page_shader_reads_time(**effect); },
         .surface_draw_through_page_shader = [](void* host, Gfx::PaintingSurface const* target, RustFFI::TargetState const* target_state, Gfx::PaintingSurface const* source, u64 handle, RustFFI::PageShaderUniforms uniforms) {
             auto effect = state_of(host).m_page_shaders.get(handle);
             if (!effect.has_value())

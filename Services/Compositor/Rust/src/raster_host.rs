@@ -201,6 +201,10 @@ pub struct PageShaderUniforms {
     pub mouse_x: f32,
     pub mouse_y: f32,
     pub frame: f32,
+    /// Seconds since the shader was set.
+    pub tick: f32,
+    /// The colour behind the page, each channel from 0 to 1, unpremultiplied.
+    pub root_view_color: [f32; 4],
 }
 
 /// The entry points of the mechanism the core drives, and the object they are called on:
@@ -235,6 +239,8 @@ pub struct FfiRasterHost {
     /// it does not compile or reads more than a page shader may.
     pub compile_page_shader: unsafe extern "C" fn(*mut c_void, ak::Span<'_, u8>) -> u64,
     pub release_page_shader: unsafe extern "C" fn(*mut c_void, u64),
+    /// Whether the shader reads the time, as iTick or iDate, and so draws differently as it passes.
+    pub page_shader_reads_time: unsafe extern "C" fn(*mut c_void, u64) -> bool,
     /// Arguments: the host, the target, the state that the draw starts with, the source, the shader, and what it
     /// reads. Draws the whole source into the whole target through the shader. Answers false where the shader cannot be
     /// drawn, such as without a GPU, which then draws nothing.
@@ -625,6 +631,11 @@ impl RasterHost {
         // SAFETY: The host outlives this, and the source is lent during the call.
         let handle = unsafe { (self.0.compile_page_shader)(self.host(), ak::Span::new(source.as_bytes())) };
         (handle != 0).then_some(handle)
+    }
+
+    pub fn page_shader_reads_time(&self, handle: u64) -> bool {
+        // SAFETY: The host outlives this.
+        unsafe { (self.0.page_shader_reads_time)(self.host(), handle) }
     }
 
     pub fn release_page_shader(&self, handle: u64) {

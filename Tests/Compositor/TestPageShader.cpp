@@ -70,12 +70,52 @@ TEST_CASE(a_page_shader_reads_the_uniforms_that_gx_gives)
         .mouse_x = 0,
         .mouse_y = 0,
         .frame = 2,
+        .tick = 0,
+        .root_view_color = {},
     };
     auto color = draw_page_through(uniforms_to_color, SK_ColorWHITE, uniforms);
     EXPECT_EQ(SkColorGetR(color), 255u);
     EXPECT_EQ(SkColorGetG(color), 255u);
     EXPECT_EQ(SkColorGetB(color), 0u);
     EXPECT_EQ(SkColorGetA(color), 255u);
+}
+
+// NB: As LoFi Chill's does, a newer shader reads where the page shows of iChunk, and blends it over the colour behind it.
+TEST_CASE(a_page_shader_reads_the_visible_rect_and_the_color_behind_the_page)
+{
+    auto blend_over_root = R"(
+        uniform shader iChunk;
+        uniform float4 iVisibleRect;
+        uniform float4 iRootViewColor;
+        half4 main(float2 xy) {
+            half4 pixel = iChunk.eval(xy + iVisibleRect.xy);
+            if (iVisibleRect.zw != float2(4, 4))
+                return half4(0, 0, 1, 1);
+            return half4(mix(iRootViewColor.rgb, pixel.rgb, pixel.a), 1);
+        }
+    )"sv;
+    Compositor::RustFFI::PageShaderUniforms uniforms {};
+    uniforms.chunk_width = 4;
+    uniforms.chunk_height = 4;
+    uniforms.root_view_color[0] = 1;
+    uniforms.root_view_color[3] = 1;
+    EXPECT_EQ(draw_page_through(blend_over_root, SK_ColorTRANSPARENT, uniforms), SK_ColorRED);
+    EXPECT_EQ(draw_page_through(blend_over_root, SK_ColorGREEN, uniforms), SK_ColorGREEN);
+}
+
+TEST_CASE(a_page_shader_that_reads_the_time_is_known_to)
+{
+    auto clock = Compositor::compile_page_shader(R"(
+        uniform shader iChunk;
+        uniform float iTick;
+        uniform float4 iDate;
+        half4 main(float2 xy) { return half4(fract(iTick), iDate.y / 12, iDate.w / 86400, 1); }
+    )"sv);
+    VERIFY(clock.effect);
+    EXPECT(Compositor::page_shader_reads_time(*clock.effect));
+    auto still = Compositor::compile_page_shader("uniform shader iChunk; half4 main(float2 xy) { return iChunk.eval(xy); }"sv);
+    VERIFY(still.effect);
+    EXPECT(!Compositor::page_shader_reads_time(*still.effect));
 }
 
 TEST_CASE(a_page_shader_that_does_not_compile_is_refused)
