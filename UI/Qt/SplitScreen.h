@@ -50,6 +50,8 @@ public:
     void set_drop_preview(Optional<SplitSide>);
     Optional<SplitSide> drop_preview() const { return m_drop_preview; }
     SplitDropZone& drop_zone() const { return *m_drop_zone; }
+    // The widget in the room between the panes, which resizes them, as in GX.
+    void set_gap_widget(QWidget&);
 
     virtual QSize sizeHint() const override;
     virtual QSize minimumSizeHint() const override;
@@ -62,14 +64,20 @@ private:
     QPointer<QWidget> m_right;
     Optional<float> m_fraction;
     Optional<SplitSide> m_drop_preview;
+    QPointer<QWidget> m_gap_widget;
     SplitDropZone* m_drop_zone { nullptr };
 };
 
 // The grip between the toolbars of a split screen: dragging it resizes the panes, double-clicking it shares the page
-// area out evenly, and clicking it offers to swap the panes or end the split.
+// area out evenly, and clicking it offers to swap the panes or end the split. Between the pages, it is a bar that only
+// resizes them, as in GX.
 class SplitGrip final : public QWidget {
 public:
-    explicit SplitGrip(QWidget* parent);
+    enum class Style : u8 {
+        Dots,
+        Bar,
+    };
+    explicit SplitGrip(QWidget* parent, Style = Style::Dots);
 
     // The widget whose width the fraction is of, as the grip is dragged across it.
     void set_row(QWidget& row) { m_row = &row; }
@@ -90,6 +98,7 @@ private:
 
     void show_menu(QPoint global_position);
 
+    Style m_style { Style::Dots };
     QPointer<QWidget> m_row;
     Optional<QPoint> m_press_position;
     bool m_is_dragging { false };

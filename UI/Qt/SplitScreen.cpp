@@ -101,6 +101,13 @@ void SplitPageRow::set_split(Optional<float> fraction)
     lay_out();
 }
 
+void SplitPageRow::set_gap_widget(QWidget& widget)
+{
+    m_gap_widget = &widget;
+    widget.setParent(this);
+    lay_out();
+}
+
 void SplitPageRow::set_drop_preview(Optional<SplitSide> side)
 {
     if (m_drop_preview == side)
@@ -129,6 +136,16 @@ void SplitPageRow::lay_out()
 {
     if (!m_left || !m_right)
         return;
+    // The room between the panes holds the widget that resizes them, while there are two panes to resize.
+    if (m_gap_widget) {
+        auto shows_gap = m_fraction.has_value() && !m_drop_preview.has_value();
+        m_gap_widget->setVisible(shows_gap);
+        if (shows_gap) {
+            auto left_width = split_screen_left_width(width(), *m_fraction);
+            m_gap_widget->setGeometry(left_width, 0, SPLIT_SCREEN_GAP, height());
+            m_gap_widget->raise();
+        }
+    }
     if (!m_fraction.has_value() && !m_drop_preview.has_value()) {
         m_right->hide();
         m_drop_zone->hide();
@@ -165,10 +182,11 @@ void SplitPageRow::lay_out()
     }
 }
 
-SplitGrip::SplitGrip(QWidget* parent)
+SplitGrip::SplitGrip(QWidget* parent, Style style)
     : QWidget(parent)
+    , m_style(style)
 {
-    setObjectName("LadybirdSplitGrip");
+    setObjectName(style == Style::Bar ? "LadybirdSplitGapHandle" : "LadybirdSplitGrip");
     setCursor(Qt::SplitHCursor);
     setToolTip("Drag to resize the split screen");
     setAttribute(Qt::WA_Hover);
@@ -179,6 +197,18 @@ void SplitGrip::paintEvent(QPaintEvent*)
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     auto const& chrome = Theme::chrome(*this);
+    if (m_style == Style::Bar) {
+        // A short bar in the middle of the room between the pages, which brightens while the pointer is on it.
+        auto bar_color = m_is_hovered || m_is_dragging ? chrome.text : chrome.muted;
+        if (!m_is_hovered && !m_is_dragging)
+            bar_color.setAlphaF(0.6);
+        auto bar_height = min(40.0, height() / 3.0);
+        QRectF bar { (width() - 4) / 2.0, (height() - bar_height) / 2.0, 4, bar_height };
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(bar_color);
+        painter.drawRoundedRect(bar, 2, 2);
+        return;
+    }
     // NB: The grip lights up while the pointer is on it, as it can be dragged.
     if (m_is_hovered || m_is_dragging) {
         auto fill = chrome.hover;
@@ -227,7 +257,7 @@ void SplitGrip::mouseReleaseEvent(QMouseEvent* event)
     auto position = exchange(m_press_position, {});
     update();
     // A click that doesn't drag offers what else the grip does.
-    if (!was_dragging && position.has_value())
+    if (!was_dragging && position.has_value() && m_style == Style::Dots)
         show_menu(mapToGlobal(QPoint(width() / 2, height())));
 }
 
@@ -240,6 +270,8 @@ void SplitGrip::mouseDoubleClickEvent(QMouseEvent* event)
 
 void SplitGrip::contextMenuEvent(QContextMenuEvent* event)
 {
+    if (m_style == Style::Bar)
+        return;
     show_menu(event->globalPos());
 }
 

@@ -4509,6 +4509,14 @@ void TabWidget::ensure_split_toolbar()
         if (on_end_split)
             on_end_split();
     };
+    // NB: The bar between the pages resizes them too, as in GX.
+    m_split_gap_handle = new SplitGrip(m_page_row, SplitGrip::Style::Bar);
+    m_split_gap_handle->set_row(*m_page_row);
+    m_split_gap_handle->on_fraction_changed = [this](float fraction) {
+        if (on_split_fraction_changed)
+            on_split_fraction_changed(fraction);
+    };
+    m_page_row->set_gap_widget(*m_split_gap_handle);
 }
 
 void TabWidget::update_split()
@@ -4524,6 +4532,9 @@ void TabWidget::update_split()
             split.clear();
     }
     m_shown_split = split;
+    // NB: The bar between the pages resizes them in every layout, so it comes with the first split shown.
+    if (split.has_value())
+        ensure_split_toolbar();
 
     // Each pane has a toolbar of its own, which holds its address field: the right pane the window's, and the left one
     // a toolbar of its own pane alone. With everything in the sidebar, the sidebar's toolbar is the current pane's.

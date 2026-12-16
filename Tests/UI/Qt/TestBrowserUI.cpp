@@ -705,6 +705,29 @@ TEST_CASE(split_screen_shows_two_tabs_side_by_side)
     EXPECT(left->view().width() < right->view().width());
     window.set_split_fraction(split_id, 0.5f);
 
+    // So does dragging the bar between the pages, with the resize cursor: to the left, the left pane narrows.
+    auto* gap_handle = window.findChild<QWidget*>("LadybirdSplitGapHandle");
+    VERIFY(gap_handle);
+    EXPECT(gap_handle->isVisible());
+    EXPECT_EQ(gap_handle->cursor().shape(), Qt::SplitHCursor);
+    EXPECT(gap_handle->mapTo(&window, QPoint()).x() > left->view().mapTo(&window, QPoint()).x() + left->view().width() - 2);
+    auto drag_handle = [&](int dx) {
+        auto start = gap_handle->rect().center();
+        auto send = [&](QEvent::Type type, QPoint position, Qt::MouseButtons buttons) {
+            QMouseEvent event(type, QPointF(position), QPointF(gap_handle->mapToGlobal(position)), Qt::LeftButton, buttons, Qt::NoModifier);
+            QApplication::sendEvent(gap_handle, &event);
+        };
+        send(QEvent::MouseButtonPress, start, Qt::LeftButton);
+        send(QEvent::MouseMove, start + QPoint(dx / 2, 0), Qt::LeftButton);
+        send(QEvent::MouseMove, start + QPoint(dx, 0), Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, start + QPoint(dx, 0), Qt::NoButton);
+    };
+    drag_handle(-150);
+    EXPECT(left->view().width() < right->view().width() - 200);
+    drag_handle(300);
+    EXPECT(left->view().width() > right->view().width() + 200);
+    window.set_split_fraction(split_id, 0.5f);
+
     // Clicking in the other pane makes its tab current, and the split stays.
     click_at(left->view(), QPoint(20, 20));
     EXPECT_EQ(window.current_tab(), left);

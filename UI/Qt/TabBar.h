@@ -622,6 +622,7 @@ private:
     OwnPtr<PageHost> m_split_page_host;
     WindowToolbar* m_split_toolbar { nullptr };
     SplitGrip* m_split_grip { nullptr };
+    SplitGrip* m_split_gap_handle { nullptr };
     void show_split_pane_tab(Tab*);
     Tab* split_pane_tab_of(QObject*) const;
     void ensure_split_toolbar();
