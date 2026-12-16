@@ -1015,6 +1015,16 @@ void Tab::create_tab_context_menu()
     auto* add_to_island_menu = new QMenu("Add Tab to &Island", this);
     add_to_island_menu->setObjectName("LadybirdAddTabToIslandMenu");
 
+    // As in GX, an inactive tab splits the screen with the current one, and a tab of a split screen ends it.
+    auto* split_action = new QAction(this);
+    split_action->setObjectName("LadybirdSplitScreenAction");
+    QObject::connect(split_action, &QAction::triggered, this, [this]() {
+        if (m_split_id.has_value())
+            m_window->end_split(*m_split_id);
+        else
+            m_window->split_with_current_tab(*this);
+    });
+
     auto* new_tab_action = new QAction(this);
     QObject::connect(new_tab_action, &QAction::triggered, this, [this]() {
         m_window->open_new_tab(BrowserWindow::TabLocation::after_tab(*this));
@@ -1081,6 +1091,7 @@ void Tab::create_tab_context_menu()
     m_context_menu->addAction(reload_tab_action);
     m_context_menu->addAction(duplicate_tab_action);
     m_context_menu->addAction(m_pin_tab_action);
+    m_context_menu->addAction(split_action);
     m_context_menu->addAction(island_action);
     m_context_menu->addMenu(add_to_island_menu);
     m_context_menu->addAction(mute_tab_action);
@@ -1095,8 +1106,12 @@ void Tab::create_tab_context_menu()
     m_context_menu->addSeparator();
     m_context_menu->addAction(Application::the().reopen_recently_closed_tab_action());
 
-    QObject::connect(m_context_menu, &QMenu::aboutToShow, this, [this, new_tab_action, reload_tab_action, close_following_tabs_action, mute_tab_action, unload_tab_action, move_to_new_window_action, island_action, add_to_island_menu]() {
+    QObject::connect(m_context_menu, &QMenu::aboutToShow, this, [this, new_tab_action, reload_tab_action, close_following_tabs_action, mute_tab_action, unload_tab_action, move_to_new_window_action, island_action, add_to_island_menu, split_action]() {
         auto is_horizontal = m_window->tab_widget().tab_bar()->tab_layout() == TabLayout::Horizontal;
+
+        auto* current = m_window->current_tab();
+        split_action->setText(m_split_id.has_value() ? "Close &Split Screen" : "Create &Split Screen");
+        split_action->setVisible(m_split_id.has_value() || (!m_is_pinned && current && current != this && !current->is_pinned()));
 
         // A pinned tab is in no island. The others can start one, leave theirs, or join another of the window's.
         island_action->setVisible(is_horizontal && !m_is_pinned);

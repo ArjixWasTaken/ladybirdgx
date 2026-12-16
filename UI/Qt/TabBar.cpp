@@ -28,6 +28,7 @@
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
 #include <UI/Qt/SessionStore.h>
+#include <UI/Qt/SplitScreen.h>
 #if defined(AK_OS_MACOS)
 #    include <UI/Qt/MacWindow.h>
 #endif
@@ -90,6 +91,10 @@
 #include <QtMath>
 
 namespace Ladybird {
+
+// The divider pill between the tabs of a split screen in the strip.
+static constexpr int SPLIT_DIVIDER_WIDTH = 6;
+static constexpr int SPLIT_DIVIDER_HEIGHT = 22;
 
 static constexpr auto LADYBIRD_TAB_MIME_TYPE = "application/x-ladybird-tab";
 static constexpr int HORIZONTAL_TAB_STRIP_HEIGHT = 35;
@@ -1321,6 +1326,9 @@ bool TabBar::event(QEvent* event)
 
 Optional<ToolTipContent> TabBar::tooltip_at(QPoint position) const
 {
+    if (auto split_id = split_divider_at(position); split_id.has_value())
+        return ToolTipContent { "Close Split Screen", *split_divider_rect(*split_id) };
+
     if (auto island_id = island_handle_at(position); island_id.has_value()) {
         auto const* island = m_tab_widget->island(*island_id);
         auto tab_count = 0;
@@ -1570,6 +1578,24 @@ void TabBar::paintEvent(QPaintEvent*)
             painter.setPen(Qt::NoPen);
             painter.drawPath(tab_path);
         }
+        // The tabs of a split screen are filled with the accent, the one whose pane is current the more strongly, as in GX.
+        auto* split_tab = m_tab_widget ? m_tab_widget->tab(index) : nullptr;
+        auto const& shown_split = m_tab_widget ? m_tab_widget->shown_split() : Optional<TabWidget::SplitPanes> {};
+        auto is_in_shown_split = split_tab && shown_split.has_value() && (shown_split->left == split_tab || shown_split->right == split_tab);
+        auto split_accent = [&] {
+            auto const* tab_island = shows_islands() ? island_of_tab(index) : nullptr;
+            return tab_island ? tab_island_colour(tab_island->colour, Theme::is_dark(Theme::chrome_palette(*this))) : ChromeStyle::chrome_accent();
+        };
+        if (split_tab && split_tab->split_id().has_value() && selection < 1.0) {
+            auto fill = split_accent();
+            fill.setAlphaF(is_in_shown_split ? 0.45 : 0.22);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(fill);
+            if (is_vertical)
+                painter.drawPath(tab_path);
+            else
+                painter.drawRoundedRect(shape_rect, HORIZONTAL_SELECTED_TAB_RADIUS, HORIZONTAL_SELECTED_TAB_RADIUS);
+        }
         if (selection > 0.0) {
             painter.save();
             painter.setOpacity(selection);
@@ -1592,6 +1618,13 @@ void TabBar::paintEvent(QPaintEvent*)
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(tab_island ? tab_island_colour(tab_island->colour, Theme::is_dark(Theme::chrome_palette(*this))) : ChromeStyle::chrome_accent());
                 painter.drawRoundedRect(mark, 1, 1);
+            }
+            if (is_in_shown_split) {
+                auto tint = split_accent();
+                tint.setAlphaF(0.3);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(tint);
+                painter.drawPath(tab_path);
             }
             painter.restore();
         }
@@ -1807,6 +1840,16 @@ void TabBar::paintEvent(QPaintEvent*)
     m_tabs_with_cut_titles = AK::move(tabs_with_cut_titles);
 
     painter.setClipping(false);
+    // The divider between the tabs of a split screen shows as the pointer rests between them.
+    if (m_hovered_split_divider.has_value()) {
+        if (auto rect = split_divider_rect(*m_hovered_split_divider); rect.has_value()) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(chrome.text);
+            painter.drawRoundedRect(QRectF(*rect), SPLIT_DIVIDER_WIDTH / 2.0, SPLIT_DIVIDER_WIDTH / 2.0);
+            painter.setBrush(ChromeStyle::chrome_accent());
+            painter.drawRoundedRect(QRectF(*rect).adjusted(1.5, 1.5, -1.5, -1.5), (SPLIT_DIVIDER_WIDTH - 3) / 2.0, (SPLIT_DIVIDER_WIDTH - 3) / 2.0);
+        }
+    }
     // While the strip scrolls, it fades out at each end that has more tabs beyond it.
     if (!is_vertical) {
         auto strip = ChromeStyle::chrome_tab_strip_background(Theme::chrome_palette(*this));
@@ -1934,7 +1977,13 @@ void TabBar::mousePressEvent(QMouseEvent* event)
     m_island_hover_timer->stop();
     // NB: A click on an island's handle collapses or expands the island once the button is released over it.
     m_pressed_island = {};
+    m_pressed_split_divider = {};
     if (event->button() == Qt::LeftButton) {
+        if (auto split_id = split_divider_at(event->pos()); split_id.has_value()) {
+            m_pressed_split_divider = split_id;
+            event->accept();
+            return;
+        }
         if (auto island = island_handle_at(event->pos()); island.has_value()) {
             m_pressed_island = island;
             event->accept();
@@ -1973,6 +2022,10 @@ void TabBar::mouseMoveEvent(QMouseEvent* event)
     }
 
     set_hovered_tab_index(tab_index_at(event->pos()));
+    if (auto hovered_divider = event->buttons() == Qt::NoButton ? split_divider_at(event->pos()) : Optional<u64> {}; hovered_divider != m_hovered_split_divider) {
+        m_hovered_split_divider = hovered_divider;
+        update();
+    }
     if (auto hovered_island = event->buttons() == Qt::NoButton ? island_handle_at(event->pos()) : Optional<u64> {}; hovered_island != m_hovered_island) {
         m_hovered_island = hovered_island;
         if (hovered_island.has_value())
@@ -2017,12 +2070,22 @@ void TabBar::leaveEvent(QEvent* event)
 
     set_hovered_tab_index(-1);
     m_hovered_island = {};
+    if (exchange(m_hovered_split_divider, {}).has_value())
+        update();
     m_island_hover_timer->stop();
     QTabBar::leaveEvent(event);
 }
 
 void TabBar::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (auto pressed_divider = exchange(m_pressed_split_divider, {}); pressed_divider.has_value() && event->button() == Qt::LeftButton) {
+        if (split_divider_at(event->pos()) == pressed_divider && m_tab_widget && m_tab_widget->on_split_divider_clicked)
+            m_tab_widget->on_split_divider_clicked(*pressed_divider);
+        m_hovered_split_divider = {};
+        update();
+        event->accept();
+        return;
+    }
     if (auto pressed_island = exchange(m_pressed_island, {}); pressed_island.has_value() && event->button() == Qt::LeftButton) {
         if (island_handle_at(event->pos()) == pressed_island && m_tab_widget && m_tab_widget->on_island_handle_clicked)
             m_tab_widget->on_island_handle_clicked(*pressed_island);
@@ -2587,6 +2650,38 @@ Optional<QRect> TabBar::island_handle_rect(u64 island_id) const
         if (island->collapsed)
             return QRectF { frame->left(), frame->top(), static_cast<qreal>(collapsed_island_handle_width(*island)), frame->height() }.toAlignedRect();
         return QRectF { frame->left(), frame->top(), static_cast<qreal>(TAB_ISLAND_HANDLE_WIDTH), frame->height() }.toAlignedRect();
+    }
+    return {};
+}
+
+Optional<QRect> TabBar::split_divider_rect(u64 split_id) const
+{
+    if (tab_layout() != TabLayout::Horizontal || !m_tab_widget)
+        return {};
+    for (int index = 0; index + 1 < count(); ++index) {
+        auto* left = m_tab_widget->tab(index);
+        auto* right = m_tab_widget->tab(index + 1);
+        if (!left || !right || left->split_id() != split_id || right->split_id() != split_id)
+            continue;
+        auto left_rect = shifted_tab_rect(index);
+        auto right_rect = shifted_tab_rect(index + 1);
+        if (!left_rect.isValid() || !right_rect.isValid())
+            return {};
+        auto x = (left_rect.right() + 1 + right_rect.left()) / 2;
+        auto center_y = left_rect.center().y();
+        return QRect { x - (SPLIT_DIVIDER_WIDTH / 2), center_y - (SPLIT_DIVIDER_HEIGHT / 2), SPLIT_DIVIDER_WIDTH, SPLIT_DIVIDER_HEIGHT };
+    }
+    return {};
+}
+
+Optional<u64> TabBar::split_divider_at(QPoint position) const
+{
+    if (!m_tab_widget)
+        return {};
+    for (auto const& [split_id, fraction] : const_cast<TabWidget*>(m_tab_widget.data())->splits()) {
+        // NB: The pointer finds the divider a little beyond the pill, as the pill is narrow.
+        if (auto rect = split_divider_rect(split_id); rect.has_value() && rect->adjusted(-3, 0, 3, 0).contains(position))
+            return split_id;
     }
     return {};
 }
@@ -3787,6 +3882,7 @@ bool TabBar::start_window_move()
 
 TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     : QWidget(parent)
+    , m_is_private(is_private)
     , m_show_all_tabs_button(Application::settings().appearance().show_all_tabs_button)
     , m_show_sidebar_button(Application::settings().appearance().show_sidebar_button)
     , m_show_home_button(Application::settings().appearance().show_home_button)
@@ -3816,12 +3912,19 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     m_stacked_widget = new QStackedWidget(this);
     m_page_host = make<PageHost>(*m_stacked_widget);
     m_page_column = new QWidget(this);
+    // The page area shows the page of the current tab, or the pages of its split screen side by side.
+    m_split_pane = new QWidget(this);
+    m_split_pane->setObjectName("LadybirdSplitPane");
+    auto* split_pane_layout = new QVBoxLayout(m_split_pane);
+    split_pane_layout->setContentsMargins(0, 0, 0, 0);
+    split_pane_layout->setSpacing(0);
+    m_page_row = new SplitPageRow(*m_stacked_widget, *m_split_pane, m_page_column);
     m_page_column->installEventFilter(this);
     m_toolbar_placeholder = new QWidget(m_page_column);
     m_page_column_layout = new QVBoxLayout(m_page_column);
     m_page_column_layout->setSpacing(0);
     m_page_column_layout->setContentsMargins(0, 0, 0, 0);
-    m_bookmarks_bar = new BookmarksBarContainer(*m_toolbar, *m_stacked_widget, m_page_column);
+    m_bookmarks_bar = new BookmarksBarContainer(*m_toolbar, *m_page_row, m_page_column);
     m_bookmarks_bar->bar().installEventFilter(this);
     m_notification_bar_column = new QWidget(m_page_column);
     m_notification_bar_column->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -4027,11 +4130,8 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
             previous_tab->park_location_editing();
 
         // Showing a tab shows its waiting permission prompt, which is placed below the tab's location field, so the
-        // field moves into the toolbar first.
-        m_toolbar->bind(as_if<Tab>(m_stacked_widget->widget(index)));
-
-        if (index >= 0 && index < m_stacked_widget->count())
-            m_stacked_widget->setCurrentIndex(index);
+        // field moves into the toolbar first. A tab of a split screen shows beside the other.
+        update_split();
 
         m_bookmarks_bar->bind(as_if<Tab>(m_stacked_widget->widget(index)));
         emit current_tab_changed(index);
@@ -4150,9 +4250,16 @@ Tab* TabWidget::replace_tab(int index, Tab* widget)
 
     update_all_tabs_entries_soon();
 
+    if (m_shown_split.has_value() && (m_shown_split->left == old_widget || m_shown_split->right == old_widget)) {
+        m_shown_split.clear();
+        show_split_pane_tab(nullptr);
+    }
+    widget->set_split_id(old_widget->split_id());
     m_stacked_widget->removeWidget(old_widget);
     forget_view_of(*old_widget);
     m_toolbar->release_location_edit(*old_widget);
+    if (m_split_toolbar)
+        m_split_toolbar->release_location_edit(*old_widget);
 
     if (widget->is_loaded())
         did_get_view_of(*widget);
@@ -4165,9 +4272,11 @@ Tab* TabWidget::replace_tab(int index, Tab* widget)
 
     // NB: The selected tab stays at its index, so its replacement is shown as a tab that was selected would be.
     if (index == m_tab_bar->currentIndex()) {
-        m_toolbar->bind(widget);
+        update_split();
         m_bookmarks_bar->bind(widget);
         emit current_tab_changed(index);
+    } else if (auto* current = tab(m_tab_bar->currentIndex()); current && split_of(*current).has_value()) {
+        update_split();
     }
 
     m_tab_bar->update();
@@ -4189,9 +4298,20 @@ Tab* TabWidget::take_tab(int index)
     update_all_tabs_entries_soon();
 
     m_tab_bar->prepare_for_tab_removal(index);
+    // A tab of the split screen shown leaves it, and the page area shows the other tab alone until the window ends the
+    // split. See BrowserWindow::normalize_splits().
+    auto leaves_shown_split = m_shown_split.has_value() && (m_shown_split->left == widget || m_shown_split->right == widget);
+    if (leaves_shown_split) {
+        m_shown_split.clear();
+        show_split_pane_tab(nullptr);
+    }
+    // NB: The split screen stays in this window, so the tab takes no part of it to another.
+    as<Tab>(widget)->set_split_id({});
     m_stacked_widget->removeWidget(widget);
     forget_view_of(*as<Tab>(widget));
     m_toolbar->release_location_edit(*as<Tab>(widget));
+    if (m_split_toolbar)
+        m_split_toolbar->release_location_edit(*as<Tab>(widget));
 
     m_tab_bar->set_tab_close_button(index, nullptr);
     m_tab_bar->set_tab_audio_button(index, nullptr);
@@ -4202,6 +4322,8 @@ Tab* TabWidget::take_tab(int index)
 
     update_tab_layout();
     update_tab_button_visibility();
+    if (leaves_shown_split)
+        update_split();
     return as<Tab>(widget);
 }
 
@@ -4227,8 +4349,160 @@ void TabWidget::forget_view_of(Tab& tab)
     disconnect(&tab, &Tab::loaded, this, nullptr);
 }
 
+Optional<TabWidget::SplitPanes> TabWidget::split_of(Tab const& tab) const
+{
+    auto split_id = tab.split_id();
+    if (!split_id.has_value())
+        return {};
+    auto fraction = m_splits.get(*split_id);
+    auto index = index_of(const_cast<Tab*>(&tab));
+    if (!fraction.has_value() || index < 0)
+        return {};
+    // NB: The tabs of a split screen are next to each other, the left one first. See BrowserWindow::normalize_splits().
+    for (auto other_index : { index - 1, index + 1 }) {
+        if (other_index < 0 || other_index >= count())
+            continue;
+        auto* other = this->tab(other_index);
+        if (!other || other->split_id() != split_id)
+            continue;
+        auto* self = const_cast<Tab*>(&tab);
+        return SplitPanes { .left = other_index < index ? other : self, .right = other_index < index ? self : other, .fraction = *fraction };
+    }
+    return {};
+}
+
+Tab* TabWidget::split_pane_tab_of(QObject* object) const
+{
+    if (!m_shown_split.has_value())
+        return nullptr;
+    // NB: A pane's address field floats in a panel of the window's, outside of its toolbar.
+    for (auto* widget = qobject_cast<QWidget*>(object); widget; widget = widget->parentWidget()) {
+        for (auto* pane_tab : { m_shown_split->left, m_shown_split->right }) {
+            if (pane_tab->is_loaded() && (widget == &pane_tab->view() || widget == &pane_tab->location_edit()))
+                return pane_tab;
+        }
+        if (widget == m_split_toolbar)
+            return m_shown_split->left;
+    }
+    return nullptr;
+}
+
+bool TabWidget::shows_page_of(Tab const& tab) const
+{
+    if (m_shown_split.has_value())
+        return m_shown_split->left == &tab || m_shown_split->right == &tab;
+    return this->tab(m_tab_bar->currentIndex()) == &tab;
+}
+
+void TabWidget::ensure_split_toolbar()
+{
+    if (m_split_toolbar)
+        return;
+    m_split_toolbar = new WindowToolbar(m_is_private, this, WindowToolbar::Role::SplitPane);
+    m_split_toolbar->setObjectName("LadybirdSplitToolbar");
+    m_split_toolbar->hide();
+    // NB: Focus that moves into the left pane's address field makes its tab current.
+    connect(qApp, &QApplication::focusChanged, m_split_toolbar, [this](QWidget*, QWidget* now) {
+        if (!now || !m_shown_split.has_value())
+            return;
+        if (auto* pane_tab = split_pane_tab_of(now); pane_tab && pane_tab != tab(m_tab_bar->currentIndex()))
+            set_current_tab(pane_tab);
+    });
+    m_split_grip = new SplitGrip(this);
+    m_split_grip->set_row(*m_page_row);
+    m_split_grip->hide();
+    m_split_grip->on_fraction_changed = [this](float fraction) {
+        if (on_split_fraction_changed)
+            on_split_fraction_changed(fraction);
+    };
+    m_split_grip->on_swap = [this] {
+        if (on_swap_split)
+            on_swap_split();
+    };
+    m_split_grip->on_end = [this] {
+        if (on_end_split)
+            on_end_split();
+    };
+}
+
+void TabWidget::update_split()
+{
+    auto current_index = m_tab_bar->currentIndex();
+    auto* current = current_index >= 0 && current_index < m_stacked_widget->count() ? tab(current_index) : nullptr;
+    auto split = current ? split_of(*current) : Optional<SplitPanes> {};
+    if (split.has_value()) {
+        // NB: Both pages of a split screen show, so both load, as the current tab does.
+        split->left->ensure_loaded();
+        split->right->ensure_loaded();
+        if (!split->left->is_loaded() || !split->right->is_loaded())
+            split.clear();
+    }
+    m_shown_split = split;
+
+    // Each pane has a toolbar of its own, which holds its address field: the right pane the window's, and the left one
+    // a toolbar of its own pane alone. With everything in the sidebar, the sidebar's toolbar is the current pane's.
+    if (split.has_value() && !toolbar_is_in_sidebar()) {
+        ensure_split_toolbar();
+        m_toolbar->release_location_edit(*split->left);
+        m_split_toolbar->release_location_edit(*split->right);
+        m_toolbar->bind(split->right);
+        m_split_toolbar->bind(split->left);
+        m_split_toolbar->setVisible(m_tab_bar_visible);
+        m_split_grip->setVisible(m_tab_bar_visible);
+    } else {
+        if (m_split_toolbar) {
+            if (auto* bound = m_split_toolbar->tab())
+                m_split_toolbar->release_location_edit(*bound);
+            m_split_toolbar->bind(nullptr);
+            m_split_toolbar->hide();
+            m_split_grip->hide();
+        }
+        m_toolbar->bind(current);
+    }
+
+    // NB: The stack shows the left pane's tab, while the right pane shows the page of its tab, which goes back to its tab
+    //     once it shows alone again.
+    auto* stacked_tab = split.has_value() ? split->left : current;
+    if (stacked_tab && m_stacked_widget->currentWidget() != stacked_tab)
+        m_stacked_widget->setCurrentWidget(stacked_tab);
+    show_split_pane_tab(split.has_value() ? split->right : nullptr);
+    m_page_row->set_split(split.has_value() ? Optional<float> { split->fraction } : Optional<float> {});
+    place_toolbar_over_page_column();
+}
+
+void TabWidget::show_split_pane_tab(Tab* tab)
+{
+    if (m_split_pane_tab == tab) {
+        if (tab && m_split_page_host)
+            m_split_page_host->show_view(&tab->view());
+        return;
+    }
+    if (auto* previous = m_split_pane_tab.data()) {
+        auto& view = previous->view();
+        if (m_split_page_host)
+            m_split_page_host->remove_view(view);
+        // NB: The view goes back to the top of its tab's column, where its tab put it, and to the window's page host.
+        static_cast<QBoxLayout*>(previous->layout())->insertWidget(0, &view);
+        view.show();
+        m_page_host->add_view(view);
+    }
+    m_split_pane_tab = tab;
+    if (!tab)
+        return;
+    if (!m_split_page_host)
+        m_split_page_host = make<PageHost>(*m_split_pane);
+    auto& view = tab->view();
+    m_split_pane->layout()->addWidget(&view);
+    view.show();
+    m_split_page_host->add_view(view);
+    m_split_page_host->show_view(&view);
+}
+
 void TabWidget::show_page_of(Tab* tab)
 {
+    // NB: The window's page host shows the left pane of a split screen, whichever of its tabs is current.
+    if (m_shown_split.has_value() && (tab == m_shown_split->left || tab == m_shown_split->right))
+        tab = m_shown_split->left;
     if (!tab || !tab->is_loaded()) {
         m_page_host->show_view(nullptr);
         return;
@@ -4821,6 +5095,12 @@ void TabWidget::dropEvent(QDropEvent* event)
 
 bool TabWidget::eventFilter(QObject* watched, QEvent* event)
 {
+    // The pane of a split screen that the user clicks in or moves the focus into is the current tab's.
+    if (m_shown_split.has_value() && first_is_one_of(event->type(), QEvent::MouseButtonPress, QEvent::FocusIn)) {
+        if (auto* pane_tab = split_pane_tab_of(watched); pane_tab && pane_tab != tab(m_tab_bar->currentIndex()))
+            set_current_tab(pane_tab);
+    }
+
     if (watched == m_tab_bar && (event->type() == QEvent::Move || event->type() == QEvent::Resize))
         place_horizontal_new_tab_button();
 
@@ -5961,7 +6241,7 @@ void TabWidget::add_page_to_page_column()
     m_page_column_layout->addWidget(m_notification_bar_column);
     if (!m_bookmarks_bar->shows_over_page())
         m_page_column_layout->addWidget(m_bookmarks_bar);
-    m_page_column_layout->addWidget(m_stacked_widget, 1);
+    m_page_column_layout->addWidget(m_page_row, 1);
     m_page_column_layout->addWidget(&m_toolbar->performance_monitor_row());
 }
 
@@ -5973,7 +6253,7 @@ void TabWidget::update_bookmarks_bar_visibility()
     if (m_bookmarks_bar->shows_over_page() && index != -1)
         m_page_column_layout->removeWidget(m_bookmarks_bar);
     else if (!m_bookmarks_bar->shows_over_page() && index == -1)
-        m_page_column_layout->insertWidget(m_page_column_layout->indexOf(m_stacked_widget), m_bookmarks_bar);
+        m_page_column_layout->insertWidget(m_page_column_layout->indexOf(m_page_row), m_bookmarks_bar);
 
     m_bookmarks_bar->update_geometry();
 }
@@ -5995,7 +6275,19 @@ void TabWidget::place_toolbar_over_page_column()
     auto position = m_page_column->mapTo(this, QPoint());
     // NB: While the sidebar toggles, the page reaches past the window's edge, but the toolbar stays within the window.
     auto toolbar_width = min(m_page_column->width(), width() - position.x());
-    m_toolbar->setGeometry(position.x(), position.y(), toolbar_width, m_toolbar_placeholder->height());
+    // Over a split screen, each pane has its toolbar, with the grip between them over the room between the pages.
+    if (m_shown_split.has_value() && m_split_toolbar && m_split_toolbar->isVisibleTo(this)) {
+        auto row_x = m_page_row->mapTo(this, QPoint()).x();
+        auto left_width = split_screen_left_width(m_page_row->width(), m_shown_split->fraction) + (row_x - position.x());
+        auto height = m_toolbar_placeholder->height();
+        m_split_toolbar->setGeometry(position.x(), position.y(), left_width, height);
+        m_split_grip->setGeometry(position.x() + left_width, position.y(), SPLIT_SCREEN_GAP, height - 1);
+        m_toolbar->setGeometry(position.x() + left_width + SPLIT_SCREEN_GAP, position.y(), max(0, toolbar_width - left_width - SPLIT_SCREEN_GAP), height);
+        m_split_toolbar->stackUnder(m_vertical_tab_bar_column);
+        m_split_grip->stackUnder(m_vertical_tab_bar_column);
+    } else {
+        m_toolbar->setGeometry(position.x(), position.y(), toolbar_width, m_toolbar_placeholder->height());
+    }
     m_toolbar->stackUnder(m_vertical_tab_bar_column);
 
     // Reparenting the page column when switching tab layouts can put its placeholder above the toolbar.
@@ -6256,6 +6548,11 @@ void TabWidget::update_tab_chrome_visibility()
     auto show_top_row = m_tab_bar_visible && is_horizontal;
     m_tab_bar_row->setVisible(show_top_row);
     m_toolbar->setVisible(m_tab_bar_visible);
+    if (m_split_toolbar) {
+        auto shows_split_toolbar = m_tab_bar_visible && m_shown_split.has_value() && m_split_toolbar->tab();
+        m_split_toolbar->setVisible(shows_split_toolbar);
+        m_split_grip->setVisible(shows_split_toolbar);
+    }
     m_toolbar_placeholder->setVisible(m_tab_bar_visible && m_toolbar_follows_page_column);
     m_vertical_tab_bar_column->setVisible(m_tab_bar_visible && !is_horizontal);
     if (m_leading_rail)

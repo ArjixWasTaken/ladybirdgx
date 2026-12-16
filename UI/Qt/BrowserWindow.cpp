@@ -39,6 +39,7 @@
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/SessionStore.h>
 #include <UI/Qt/SharedNewTab.h>
+#include <UI/Qt/SplitScreen.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SystemAppearance.h>
 #if defined(AK_OS_MACOS)
@@ -531,12 +532,27 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     QObject::connect(m_tabs_container, &TabWidget::tab_close_requested, this, &BrowserWindow::request_to_close_tab);
     QObject::connect(m_tabs_container->tab_bar(), &QTabBar::tabMoved, this, [this](int, int to) {
         sync_session_tab_order();
+        schedule_splits_change();
         // NB: The tab widget moved the tab before this, as it connected first.
         auto* tab = m_tabs_container->tab(to);
         report_window_to_hub(tab && tab->is_loaded() ? Optional<u64> { tab->view().view_id() } : Optional<u64> {});
     });
+    m_tabs_container->on_split_fraction_changed = [this](float fraction) {
+        if (auto const& split = m_tabs_container->shown_split(); split.has_value() && split->left->split_id().has_value())
+            set_split_fraction(*split->left->split_id(), fraction);
+    };
+    m_tabs_container->on_swap_split = [this] {
+        if (auto const& split = m_tabs_container->shown_split(); split.has_value() && split->left->split_id().has_value())
+            swap_split(*split->left->split_id());
+    };
+    m_tabs_container->on_end_split = [this] {
+        if (auto const& split = m_tabs_container->shown_split(); split.has_value() && split->left->split_id().has_value())
+            end_split(*split->left->split_id());
+    };
+    m_tabs_container->on_split_divider_clicked = [this](u64 split_id) { end_split(split_id); };
     QObject::connect(m_tabs_container, &TabWidget::tabs_changed, this, [this] {
         report_window_to_hub();
+        schedule_splits_change();
         // NB: A tab that opens or closes can split an island or leave it with one tab, which is mended once the tab
         //     widget has settled.
         if (!m_tabs_container->islands().is_empty() && !m_islands_change_is_pending) {
@@ -1235,8 +1251,38 @@ void BrowserWindow::initialize_tab(Tab* tab, Optional<SessionStore::ReopenedTab>
     initialize_tab_buttons(tab);
 }
 
+void BrowserWindow::update_visibility_of_shown_tabs()
+{
+    Vector<QPointer<Tab>> shown_tabs;
+    if (auto const& split = m_tabs_container->shown_split(); split.has_value())
+        shown_tabs = { split->left, split->right };
+    else if (m_current_tab)
+        shown_tabs = { m_current_tab };
+
+    for (auto& tab : m_shown_tabs) {
+        if (tab && tab->is_loaded() && !shown_tabs.contains_slow(tab))
+            tab->view().set_system_visibility_state(Web::HTML::VisibilityState::Hidden);
+    }
+    for (auto& tab : shown_tabs) {
+        // NB: A tab that shows the shared new tab page keeps its own page out of sight.
+        if (tab && tab->is_loaded() && !(tab == m_current_tab && m_current_tab->shows_shared_new_tab() && !m_tabs_container->shown_split().has_value()))
+            tab->view().set_system_visibility_state(Web::HTML::VisibilityState::Visible);
+    }
+    m_shown_tabs = AK::move(shown_tabs);
+}
+
 void BrowserWindow::show_page_of_current_tab()
 {
+    // NB: The window has one shared new tab page, so a tab of a split screen shows the new tab page in its own view.
+    if (m_current_tab && m_tabs_container->shown_split().has_value()) {
+        m_shared_new_tab->withdraw();
+        for (auto* tab : { m_tabs_container->shown_split()->left, m_tabs_container->shown_split()->right }) {
+            if (tab->shows_shared_new_tab() && !SharedNewTab::is_shared_page_for(tab->view().url()))
+                tab->view().load(URL::about_newtab());
+        }
+        m_tabs_container->show_page_of(m_current_tab);
+        return;
+    }
     if (m_current_tab && m_current_tab->shows_shared_new_tab()) {
         m_shared_new_tab->show_in(*m_current_tab);
         return;
@@ -1428,7 +1474,6 @@ void BrowserWindow::set_current_tab(Tab* tab)
     // What a tab's toolbar showed belongs to that tab, so it goes away with it however another tab is selected.
     if (m_current_tab) {
         m_current_tab->close_popovers();
-        m_current_tab->view().set_system_visibility_state(Web::HTML::VisibilityState::Hidden);
         m_current_tab->view().set_current_tab_of_window(false);
     }
 
@@ -1444,12 +1489,10 @@ void BrowserWindow::set_current_tab(Tab* tab)
     if (is_in_collapsed_island(previous_tab) || is_in_collapsed_island(tab))
         islands_changed();
     show_page_of_current_tab();
+    update_visibility_of_shown_tabs();
 
     if (m_current_tab) {
         m_current_tab->clear_attention();
-        // NB: A tab that shows the shared new tab page keeps its own page out of sight.
-        if (!m_current_tab->shows_shared_new_tab())
-            m_current_tab->view().set_system_visibility_state(Web::HTML::VisibilityState::Visible);
         m_current_tab->view().set_current_tab_of_window(true);
 
         if (auto session_tab_id = m_current_tab->session_tab_id(); session_tab_id.has_value())
@@ -1637,7 +1680,7 @@ void BrowserWindow::discard_tab(Tab& tab)
     //     reviews a report would lose the report, which only its page holds, and one with an unfinished edit of its
     //     address would lose the edit.
     auto index = tab_index(&tab);
-    if (index < 0 || &tab == m_current_tab || tab.is_pinned() || tab.is_in_report_review() || tab.location_edit_with_parked_editing()) {
+    if (index < 0 || &tab == m_current_tab || m_tabs_container->shows_page_of(tab) || tab.is_pinned() || tab.is_in_report_review() || tab.location_edit_with_parked_editing()) {
         tab.view().decline_discard();
         return;
     }
@@ -1717,7 +1760,7 @@ static bool other_tab_may_be_unloaded(u64 view_id)
         if (!window)
             continue;
         if (auto* tab = window->tab_for_view(*view))
-            return tab != window->current_tab() && tab->may_be_discarded();
+            return tab != window->current_tab() && !window->tab_widget().shows_page_of(*tab) && tab->may_be_discarded();
     }
     return false;
 }
@@ -1725,7 +1768,8 @@ static bool other_tab_may_be_unloaded(u64 view_id)
 Optional<Vector<u64>> BrowserWindow::other_tabs_to_unload_with(Tab& tab)
 {
     auto index = tab_index(&tab);
-    if (index < 0 || !tab.may_be_discarded())
+    // NB: The other pane of a split screen stays on screen, so it stays loaded.
+    if (index < 0 || !tab.may_be_discarded() || (&tab != m_current_tab && m_tabs_container->shows_page_of(tab)))
         return {};
     auto other_view_ids = tab.view().other_tabs_to_unload_with();
     if (!other_view_ids.has_value())
@@ -1796,6 +1840,9 @@ void BrowserWindow::pin_tab(Tab& tab, Optional<int> pinned_index)
         index = tab_index(&tab);
     }
     tab.set_pinned(true);
+    // NB: A pinned tab is in no split screen.
+    if (auto split_id = tab.split_id(); split_id.has_value())
+        end_split(*split_id);
     if (index != destination)
         m_tabs_container->tab_bar()->moveTab(index, destination);
     pinned_state_changed(tab);
@@ -2026,6 +2073,137 @@ void BrowserWindow::islands_changed()
     tab_bar->refresh_tab_layout();
     m_tabs_container->update_tab_layout();
     tab_bar->update();
+}
+
+u64 BrowserWindow::create_split(Tab& left, Tab& right)
+{
+    if (&left == &right || left.is_pinned() || right.is_pinned() || tab_index(&left) < 0 || tab_index(&right) < 0)
+        return 0;
+    for (auto* tab : { &left, &right }) {
+        if (auto split_id = tab->split_id(); split_id.has_value())
+            end_split(*split_id);
+    }
+
+    // The right tab moves beside the left one, and into its island.
+    auto* tab_bar = m_tabs_container->tab_bar();
+    auto left_index = tab_index(&left);
+    auto right_index = tab_index(&right);
+    if (right_index > left_index + 1)
+        tab_bar->moveTab(right_index, left_index + 1);
+    else if (right_index < left_index)
+        tab_bar->moveTab(right_index, left_index);
+    if (right.island_id() != left.island_id()) {
+        right.set_island_id(left.island_id());
+        islands_changed();
+    }
+
+    auto id = m_next_split_id++;
+    m_tabs_container->splits().set(id, 0.5f);
+    left.set_split_id(id);
+    right.set_split_id(id);
+    splits_changed();
+    return id;
+}
+
+void BrowserWindow::split_with_current_tab(Tab& tab)
+{
+    if (!m_current_tab || &tab == m_current_tab)
+        return;
+    if (create_split(*m_current_tab, tab) != 0)
+        m_tabs_container->set_current_tab(&tab);
+}
+
+void BrowserWindow::end_split(u64 split_id)
+{
+    for (int index = 0; index < m_tabs_container->count(); ++index) {
+        if (auto* tab = m_tabs_container->tab(index); tab && tab->split_id() == split_id)
+            tab->set_split_id({});
+    }
+    m_tabs_container->splits().remove(split_id);
+    splits_changed();
+}
+
+void BrowserWindow::swap_split(u64 split_id)
+{
+    for (int index = 0; index + 1 < m_tabs_container->count(); ++index) {
+        auto* tab = m_tabs_container->tab(index);
+        if (!tab || tab->split_id() != split_id)
+            continue;
+        m_tabs_container->tab_bar()->moveTab(index, index + 1);
+        if (auto fraction = m_tabs_container->splits().get(split_id); fraction.has_value())
+            m_tabs_container->splits().set(split_id, 1 - *fraction);
+        break;
+    }
+    splits_changed();
+}
+
+void BrowserWindow::set_split_fraction(u64 split_id, float fraction)
+{
+    if (!m_tabs_container->splits().contains(split_id))
+        return;
+    m_tabs_container->splits().set(split_id, clamp(fraction, SPLIT_SCREEN_MINIMUM_FRACTION, SPLIT_SCREEN_MAXIMUM_FRACTION));
+    m_tabs_container->update_split();
+}
+
+Tab* BrowserWindow::other_tab_in_split(Tab const& tab) const
+{
+    auto split = m_tabs_container->split_of(tab);
+    if (!split.has_value())
+        return nullptr;
+    return split->left == &tab ? split->right : split->left;
+}
+
+void BrowserWindow::schedule_splits_change()
+{
+    if (m_tabs_container->splits().is_empty() || m_splits_change_is_pending)
+        return;
+    m_splits_change_is_pending = true;
+    QTimer::singleShot(0, this, [this] {
+        m_splits_change_is_pending = false;
+        splits_changed();
+    });
+}
+
+void BrowserWindow::splits_changed()
+{
+    normalize_splits();
+    m_tabs_container->update_split();
+    show_page_of_current_tab();
+    update_visibility_of_shown_tabs();
+    auto* tab_bar = m_tabs_container->tab_bar();
+    tab_bar->refresh_tab_layout();
+    m_tabs_container->update_tab_layout();
+    tab_bar->update();
+}
+
+// A split ends once it no longer has two unpinned tabs next to each other in the same island.
+void BrowserWindow::normalize_splits()
+{
+    auto& splits = m_tabs_container->splits();
+    HashMap<u64, Vector<int>> indices_of_split;
+    for (int index = 0; index < m_tabs_container->count(); ++index) {
+        auto* tab = m_tabs_container->tab(index);
+        if (!tab || !tab->split_id().has_value())
+            continue;
+        if (!splits.contains(*tab->split_id()) || tab->is_pinned()) {
+            tab->set_split_id({});
+            continue;
+        }
+        indices_of_split.ensure(*tab->split_id()).append(index);
+    }
+    Vector<u64> ended;
+    for (auto const& [split_id, fraction] : splits) {
+        auto indices = indices_of_split.get(split_id).value_or({});
+        auto whole = indices.size() == 2 && indices[1] == indices[0] + 1
+            && m_tabs_container->tab(indices[0])->island_id() == m_tabs_container->tab(indices[1])->island_id();
+        if (whole)
+            continue;
+        for (auto index : indices)
+            m_tabs_container->tab(index)->set_split_id({});
+        ended.append(split_id);
+    }
+    for (auto split_id : ended)
+        splits.remove(split_id);
 }
 
 void BrowserWindow::normalize_islands()

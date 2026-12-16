@@ -243,6 +243,18 @@ public:
     };
     void restore_islands(Vector<Tab*> const&, Vector<Optional<SessionTabIsland>> const&, MayRecreateIslands);
 
+    // Split screens, as GX's: two tabs next to each other in the strip whose pages show side by side while either is
+    // current. Each change keeps them whole: a split has two unpinned tabs, side by side and in the same island, or it
+    // ends.
+    u64 create_split(Tab& left, Tab& right);
+    // Splits the tab with the current one, beside it on its right, and makes it current, as GX's tab menu does.
+    void split_with_current_tab(Tab&);
+    void end_split(u64 split_id);
+    void swap_split(u64 split_id);
+    void set_split_fraction(u64 split_id, float);
+    Tab* other_tab_in_split(Tab const&) const;
+    void splits_changed();
+
     Tab& create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocation, Optional<SessionStore::ReopenedTab> = {});
     // A tab opened in the background waits to load until it's selected, or until the background tab loader gets to it.
     Tab& create_deferred_tab(Variant<URL::URL, Web::HTML::PreparedNavigationDescriptor> first_load, TabLocation);
@@ -432,6 +444,13 @@ private:
     int constrain_insertion_index(int index, bool pinned) const;
     void islands_changed();
     void normalize_islands();
+    void normalize_splits();
+    void schedule_splits_change();
+    // Marks the tabs whose pages the page area shows as visible, and those it stopped showing as hidden.
+    void update_visibility_of_shown_tabs();
+    Vector<QPointer<Tab>> m_shown_tabs;
+    u64 m_next_split_id { 1 };
+    bool m_splits_change_is_pending { false };
     // A tab that moves takes the island of the tabs it lands between.
     void update_island_of_moved_tab(Tab&);
     void join_island_of_opener(Tab&, Tab& opener);

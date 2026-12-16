@@ -66,6 +66,8 @@ class LadybirdButton;
 class TabBarButton;
 class TabCaptureIndicator;
 class TabWidget;
+class SplitGrip;
+class SplitPageRow;
 class WindowControlsReveal;
 
 static constexpr int TAB_ICON_SIZE = 16;
@@ -123,6 +125,9 @@ public:
     // Where the handle of the island is drawn, in the tab bar's coordinates, if the strip shows it.
     Optional<QRect> island_handle_rect(u64 island_id) const;
     Optional<u64> island_handle_at(QPoint) const;
+    // The divider between the two tabs of a split screen in the strip, which ends the split when clicked, as in GX.
+    Optional<QRect> split_divider_rect(u64 split_id) const;
+    Optional<u64> split_divider_at(QPoint) const;
 
     TabBarButton* tab_close_button(int index) const;
     void set_tab_close_button(int index, TabBarButton*);
@@ -326,6 +331,8 @@ private:
     QPointer<Tab> m_pressed_tab;
     Optional<u64> m_pressed_island;
     Optional<u64> m_hovered_island;
+    Optional<u64> m_hovered_split_divider;
+    Optional<u64> m_pressed_split_divider;
     QTimer* m_island_hover_timer { nullptr };
     bool m_animates_next_layout { false };
     HorizontalTabEndRoom horizontal_island_room(int index) const;
@@ -419,6 +426,29 @@ public:
     void set_vertical_tabs_expanded(bool);
     void set_vertical_tabs_expand_on_hover(bool);
     Function<void()> on_vertical_tabs_toggle_requested;
+
+    // The split screens of the window's tabs, each with how much of the page area its left tab takes. See
+    // BrowserWindow::create_split().
+    HashMap<u64, float>& splits() { return m_splits; }
+    // The two tabs that the page area shows side by side while one of them is current, and how much of it the left takes.
+    struct SplitPanes {
+        Tab* left { nullptr };
+        Tab* right { nullptr };
+        float fraction { 0.5f };
+    };
+    Optional<SplitPanes> split_of(Tab const&) const;
+    // Whether the page area shows the tab now, alone or beside the other tab of its split screen.
+    bool shows_page_of(Tab const&) const;
+    // Shows the current tab alone, or beside the other tab of its split screen, as the window's splits now have it.
+    void update_split();
+    Optional<SplitPanes> const& shown_split() const { return m_shown_split; }
+    WindowToolbar* split_toolbar() const { return m_split_toolbar; }
+    // The grip between the panes was dragged to the fraction, or asked to swap the panes or to end the split.
+    Function<void(float)> on_split_fraction_changed;
+    Function<void()> on_swap_split;
+    Function<void()> on_end_split;
+    // The tabs of a split screen are given by the divider between them in the tab bar, which ends the split.
+    Function<void(u64)> on_split_divider_clicked;
 
     // The islands of the window's tabs, which its window keeps together. See TabIsland.
     HashMap<u64, TabIsland>& islands() { return m_islands; }
@@ -542,6 +572,7 @@ private:
     void forget_view_of(Tab&);
     QToolButton* m_new_tab_button { nullptr };
     QToolButton* m_all_tabs_button { nullptr };
+    WebView::IsPrivate m_is_private { WebView::IsPrivate::No };
     bool m_show_all_tabs_button { true };
     ChromeHeaderButton* m_bookmarks_menu_button { nullptr };
     QMenu* m_bookmarks_menu { nullptr };
@@ -568,6 +599,19 @@ private:
     QWidget* m_page_column { nullptr };
     QPointer<QWidget> m_leading_rail;
     HashMap<u64, TabIsland> m_islands;
+    HashMap<u64, float> m_splits;
+    // The split screen that the page area shows now, its right pane, the host of that pane's page, and the left pane's
+    // toolbar. See update_split().
+    Optional<SplitPanes> m_shown_split;
+    SplitPageRow* m_page_row { nullptr };
+    QWidget* m_split_pane { nullptr };
+    QPointer<Tab> m_split_pane_tab;
+    OwnPtr<PageHost> m_split_page_host;
+    WindowToolbar* m_split_toolbar { nullptr };
+    SplitGrip* m_split_grip { nullptr };
+    void show_split_pane_tab(Tab*);
+    Tab* split_pane_tab_of(QObject*) const;
+    void ensure_split_toolbar();
     QWidget* m_toolbar_placeholder { nullptr };
     bool m_toolbar_follows_page_column { false };
     QWidget* m_tab_bar_row { nullptr };

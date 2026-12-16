@@ -631,6 +631,134 @@ TEST_CASE(gx_feature_switches_go_through_the_hub_and_back)
     EXPECT(QTest::qWaitFor(is_on(false)));
 }
 
+static QAction* split_action_of(Tab& tab)
+{
+    auto* menu = tab.context_menu();
+    emit menu->aboutToShow();
+    for (auto* action : menu->actions()) {
+        if (action->objectName() == "LadybirdSplitScreenAction")
+            return action;
+    }
+    return nullptr;
+}
+
+static void click_at(QWidget& widget, QPoint position)
+{
+    for (auto type : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease }) {
+        QMouseEvent event(type, QPointF(position), QPointF(widget.mapToGlobal(position)), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&widget, &event);
+    }
+}
+
+TEST_CASE(split_screen_shows_two_tabs_side_by_side)
+{
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank(), URL::about_blank() });
+    window.resize(1200, 700);
+    auto& tab_widget = window.tab_widget();
+    auto* tab_bar = tab_widget.tab_bar();
+    auto* left = window.tab_at(0);
+    auto* right = window.tab_at(2);
+    auto* outsider = window.tab_at(3);
+    window.activate_tab(0);
+    EXPECT(QTest::qWaitFor([&] { return window.isVisible() && left->is_loaded(); }));
+
+    // The menu of an inactive tab splits it with the current tab, beside it on its right, and selects it.
+    auto* action = split_action_of(*right);
+    VERIFY(action);
+    EXPECT(action->isVisible());
+    EXPECT_EQ(action->text(), "Create &Split Screen");
+    EXPECT(!split_action_of(*left)->isVisible());
+    action->trigger();
+    EXPECT_EQ(window.current_tab(), right);
+    EXPECT_EQ(window.tab_index(left), 0);
+    EXPECT_EQ(window.tab_index(right), 1);
+    VERIFY(left->split_id().has_value());
+    auto split_id = *left->split_id();
+    EXPECT_EQ(right->split_id(), split_id);
+
+    // Both pages show, each by a host of its own, and each pane's toolbar holds the address field of its tab.
+    auto const& shown = tab_widget.shown_split();
+    VERIFY(shown.has_value());
+    EXPECT_EQ(shown->left, left);
+    EXPECT_EQ(shown->right, right);
+    EXPECT(QTest::qWaitFor([&] { return right->is_loaded() && left->view().isVisible() && right->view().isVisible(); }));
+    EXPECT(tab_widget.page_host().shows(left->view()));
+    EXPECT(!tab_widget.page_host().shows(right->view()));
+    VERIFY(tab_widget.split_toolbar());
+    EXPECT_EQ(tab_widget.split_toolbar()->tab(), left);
+    EXPECT_EQ(tab_widget.toolbar().tab(), right);
+    EXPECT(tab_widget.split_toolbar()->isVisible());
+    auto left_x = left->view().mapTo(&window, QPoint()).x();
+    auto right_x = right->view().mapTo(&window, QPoint()).x();
+    EXPECT(left_x < right_x);
+    EXPECT(abs(left->view().width() - right->view().width()) <= 2);
+    EXPECT(tab_widget.split_toolbar()->mapTo(&window, QPoint()).x() < tab_widget.toolbar().mapTo(&window, QPoint()).x());
+    if (auto path = qgetenv("LADYBIRD_SPLIT_SCREEN_SCREENSHOT"); !path.isEmpty()) {
+        QTest::qWait(300);
+        window.grab().save(QString::fromUtf8(path) + "-split.png");
+    }
+
+    // The grip resizes the panes.
+    window.set_split_fraction(split_id, 0.3f);
+    EXPECT(left->view().width() < right->view().width());
+    window.set_split_fraction(split_id, 0.5f);
+
+    // Clicking in the other pane makes its tab current, and the split stays.
+    click_at(left->view(), QPoint(20, 20));
+    EXPECT_EQ(window.current_tab(), left);
+    EXPECT(tab_widget.shown_split().has_value());
+    EXPECT(right->view().isVisible());
+
+    // A tab outside the split shows alone, and selecting a tab of the split brings it back.
+    window.activate_tab(window.tab_index(outsider));
+    EXPECT(!tab_widget.shown_split().has_value());
+    EXPECT_EQ(right->view().parentWidget(), right);
+    EXPECT(!tab_widget.split_toolbar()->isVisible());
+    EXPECT(tab_widget.page_host().shows(outsider->view()));
+    window.activate_tab(window.tab_index(right));
+    EXPECT(tab_widget.shown_split().has_value());
+    EXPECT(right->view().isVisible() && left->view().isVisible());
+
+    // The divider between the two tabs in the strip ends the split.
+    auto divider = tab_bar->split_divider_rect(split_id);
+    VERIFY(divider.has_value());
+    EXPECT_EQ(tab_bar->split_divider_at(divider->center()), split_id);
+    if (auto path = qgetenv("LADYBIRD_SPLIT_SCREEN_SCREENSHOT"); !path.isEmpty()) {
+        QMouseEvent hover(QEvent::MouseMove, QPointF(divider->center()), QPointF(tab_bar->mapToGlobal(divider->center())), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(tab_bar, &hover);
+        window.grab().save(QString::fromUtf8(path) + "-divider.png");
+    }
+    click_at(*tab_bar, divider->center());
+    EXPECT(!left->split_id().has_value());
+    EXPECT(!right->split_id().has_value());
+    EXPECT(!tab_widget.shown_split().has_value());
+    EXPECT_EQ(right->view().parentWidget(), right);
+    EXPECT(tab_widget.page_host().shows(right->view()));
+
+    // The tab menu ends a split too, and so does closing one side.
+    window.split_with_current_tab(*outsider);
+    VERIFY(right->split_id().has_value());
+    EXPECT_EQ(split_action_of(*outsider)->text(), "Close &Split Screen");
+    split_action_of(*outsider)->trigger();
+    EXPECT(!outsider->split_id().has_value());
+    window.activate_tab(window.tab_index(right));
+    window.split_with_current_tab(*outsider);
+    EXPECT(tab_widget.shown_split().has_value());
+    window.request_to_close_tab(window.tab_index(outsider));
+    EXPECT(QTest::qWaitFor([&] { return !right->split_id().has_value(); }));
+    EXPECT(!tab_widget.shown_split().has_value());
+    EXPECT(tab_widget.page_host().shows(window.current_tab()->view()));
+
+    // A pinned tab is in no split.
+    window.activate_tab(window.tab_index(right));
+    window.split_with_current_tab(*left);
+    VERIFY(left->split_id().has_value());
+    window.pin_tab(*left);
+    EXPECT(!left->split_id().has_value());
+    EXPECT(!right->split_id().has_value());
+    EXPECT(!tab_widget.shown_split().has_value());
+}
+
 static bool shows_shared_new_tab(BrowserWindow& window, Tab& tab)
 {
     auto& shared = window.shared_new_tab();

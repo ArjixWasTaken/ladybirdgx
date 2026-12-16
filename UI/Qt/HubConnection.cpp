@@ -503,8 +503,11 @@ void HubConnection::extension_actions_changed(Vector<Hub::ExtensionAction> actio
 {
     set_extension_actions(move(actions), has_loaded_extensions);
     for (auto* widget : QApplication::topLevelWidgets()) {
-        if (auto* window = as_if<BrowserWindow>(widget))
+        if (auto* window = as_if<BrowserWindow>(widget)) {
             window->toolbar().update_extensions_button();
+            if (auto* split_toolbar = window->tab_widget().split_toolbar())
+                split_toolbar->update_extensions_button();
+        }
     }
 }
 
