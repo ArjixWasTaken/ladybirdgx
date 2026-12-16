@@ -61,6 +61,8 @@ public:
     ErrorOr<void> initialize_browser_crash_handler();
 
     ErrorOr<void> show_directory() const;
+    // Opens a folder in the system's file manager.
+    static ErrorOr<void> show_path(ByteString const&);
 
     static bool is_saved_report_name(StringView);
     static bool is_reportable_crash_time(UnixDateTime);

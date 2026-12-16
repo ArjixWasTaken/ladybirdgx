@@ -8,9 +8,12 @@
 #include <Compositor/ConnectionFromClient.h>
 #include <Compositor/ConnectionFromPresentation.h>
 #include <Compositor/ConnectionFromWebContent.h>
+#include <Compositor/PageShader.h>
 #include <LibCompositing/FontServiceClient.h>
 #include <LibCore/Process.h>
 #include <LibIPC/Transport.h>
+
+#include <effects/SkRuntimeEffect.h>
 
 namespace Compositor {
 
@@ -125,6 +128,17 @@ void ConnectionFromClient::take_screenshot(i32 web_content_connection_id, Compos
 void ConnectionFromClient::cancel_screenshot(Compositing::ScreenshotRequestId request_id)
 {
     m_compositor_state->cancel_screenshot(request_id);
+}
+
+void ConnectionFromClient::check_page_shaders(u64 request_id, Vector<String> sources)
+{
+    Vector<String> errors;
+    errors.ensure_capacity(sources.size());
+    for (auto const& source : sources) {
+        auto compilation = compile_page_shader(source);
+        errors.unchecked_append(compilation.effect ? String {} : MUST(String::from_byte_string(compilation.error)));
+    }
+    async_did_check_page_shaders(request_id, move(errors));
 }
 
 void ConnectionFromClient::crash()

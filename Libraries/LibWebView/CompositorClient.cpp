@@ -30,6 +30,12 @@ void CompositorClient::gpu_device_reported(Optional<Gfx::GpuDeviceIdentity> iden
         on_gpu_device_reported(move(identity), render_node);
 }
 
+void CompositorClient::did_check_page_shaders(u64 request_id, Vector<String> errors)
+{
+    if (on_page_shaders_checked)
+        on_page_shaders_checked(request_id, move(errors));
+}
+
 void CompositorClient::did_take_screenshot(Compositing::ScreenshotRequestId request_id, Optional<Gfx::ShareableBitmap> screenshot)
 {
     if (on_screenshot_taken)

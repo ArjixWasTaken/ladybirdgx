@@ -28,12 +28,14 @@ public:
     Function<void()> on_death;
     Function<void(Optional<Gfx::GpuDeviceIdentity>, Optional<Gfx::DrmRenderNode>)> on_gpu_device_reported;
     Function<void(Compositing::ScreenshotRequestId, Optional<Gfx::ShareableBitmap>)> on_screenshot_taken;
+    Function<void(u64, Vector<String>)> on_page_shaders_checked;
 
 private:
     virtual void die() override;
 
     virtual void gpu_device_reported(Optional<Gfx::GpuDeviceIdentity>, Optional<Gfx::DrmRenderNode>) override;
     virtual void did_take_screenshot(Compositing::ScreenshotRequestId, Optional<Gfx::ShareableBitmap>) override;
+    virtual void did_check_page_shaders(u64, Vector<String>) override;
 };
 
 }

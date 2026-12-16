@@ -29,11 +29,13 @@
 #include <LibWeb/WebExtensions/ExtensionAPI.h>
 #include <LibWeb/WebIDL/CallbackType.h>
 #include <LibWeb/XHR/XMLHttpRequest.h>
+#include <LibWebCommon/WebExtensions/GXStore.h>
 #include <LibWebCommon/WebExtensions/MatchPatternSet.h>
 
 namespace Web::WebExtensions {
 
 extern String const& extension_api_surface_script_source;
+extern String const& gx_store_api_surface_script_source;
 
 extern "C" {
 // Defined in Bindings/Rust/src/web_extensions/extension_api.rs.
@@ -542,8 +544,31 @@ bool process_hosts_extension_pages()
     return hosted_extension().has_value();
 }
 
+// Gives the top-level document of the Opera GX store the API that the store expects of Opera GX. The requests of its
+// context have no extension, and the Hub answers them only for a top-level document of the store.
+static void create_gx_store_context(DOM::Document& document)
+{
+    auto context = document.heap().allocate<ExtensionContext>(document, OptionalNone {});
+    document.web_extension_contexts().append(context);
+    contexts().ensure(document.id()).append(context);
+
+    auto& settings = document.relevant_settings_object();
+    HTML::TemporaryExecutionContext execution_context { settings };
+    auto script = HTML::ClassicScript::create("ladybird-gx-store-api.js", Utf16String::from_utf8(gx_store_api_surface_script_source), settings, settings.api_base_url());
+    web_extensions_run_surface_script(script, context, "{}"_utf16.into_raw(), false);
+}
+
 void document_was_created(DOM::Document& document)
 {
+    // NB: The store's scripts look for its API as they start, so it is there before any of them runs.
+    if (is_gx_store_origin(document.origin()) && !hosted_extension().has_value()) {
+        auto window = document.window();
+        auto browsing_context = document.browsing_context();
+        if (window && &window->associated_document() == &document && browsing_context && browsing_context->is_top_level())
+            create_gx_store_context(document);
+        return;
+    }
+
     auto const& extension = hosted_extension();
     if (!extension.has_value())
         return;

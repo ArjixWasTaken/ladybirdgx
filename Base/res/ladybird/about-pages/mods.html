@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="color-scheme" content="light dark" />
+        <title>Mods</title>
+        <link rel="icon" type="image/svg+xml" href="resource://icons/16x16/page-extensions.svg" />
+        <link rel="stylesheet" type="text/css" href="resource://ladybird/ladybird.css" />
+        <script src="resource://ladybird/about-pages/mod-theme.js"></script>
+        <link rel="stylesheet" type="text/css" href="resource://ladybird/about-pages/webui.css" />
+        <link rel="stylesheet" type="text/css" href="resource://ladybird/about-pages/mods.css" />
+        <script src="resource://ladybird/about-pages/mods.js" defer></script>
+    </head>
+    <body>
+        <div class="backdrop" aria-hidden="true"></div>
+
+        <main id="hub-view">
+            <aside class="panel presets-panel" aria-labelledby="presets-title">
+                <h2 id="presets-title" class="panel-title">Presets</h2>
+                <ul id="presets" class="presets"></ul>
+                <form id="save-preset" class="save-preset">
+                    <input id="preset-name" type="text" maxlength="40" placeholder="Name" aria-label="Preset name" />
+                    <button type="submit" class="secondary-button">Save current</button>
+                </form>
+            </aside>
+
+            <section class="stage" aria-label="Mod features">
+                <svg class="circuits" viewBox="0 0 1000 700" aria-hidden="true">
+                    <g class="trace decoration">
+                        <path d="M390 230 H330 L290 190 H40" />
+                        <path d="M610 230 H670 L710 190 H960" />
+                        <path d="M500 170 V110 L540 70 H700" />
+                        <circle cx="40" cy="190" r="4" />
+                        <circle cx="960" cy="190" r="4" />
+                        <circle cx="700" cy="70" r="4" />
+                    </g>
+                    <g class="trace" data-category="effects">
+                        <path d="M390 330 H300 L190 440 V480" />
+                        <circle cx="190" cy="480" r="4" />
+                    </g>
+                    <g class="trace" data-category="interface">
+                        <path d="M500 390 V520" />
+                        <circle cx="500" cy="520" r="4" />
+                    </g>
+                    <g class="trace" data-category="sounds">
+                        <path d="M610 330 H700 L810 440 V480" />
+                        <circle cx="810" cy="480" r="4" />
+                    </g>
+                </svg>
+
+                <div class="node core-node" aria-label="Mods in use">
+                    <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+                        <polygon class="ring-track" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                        <polygon class="ring-fill" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                    </svg>
+                    <picture>
+                        <source srcset="resource://ladybird/about-pages/logomark-bright.svg" media="(prefers-color-scheme: dark)" />
+                        <img class="logomark" src="resource://ladybird/about-pages/logomark-dark.svg" alt="" />
+                    </picture>
+                    <span class="node-percent" id="overall-percent">0%</span>
+                </div>
+
+                <button class="node category-node" data-category="effects" style="--x: 19%; --y: 80%">
+                    <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+                        <polygon class="ring-track" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                        <polygon class="ring-fill" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                    </svg>
+                    <span class="glyph" data-glyph="effects"></span>
+                    <span class="node-percent">0%</span>
+                    <span class="node-label">Effects</span>
+                </button>
+                <button class="node category-node" data-category="interface" style="--x: 50%; --y: 86%">
+                    <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+                        <polygon class="ring-track" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                        <polygon class="ring-fill" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                    </svg>
+                    <span class="glyph" data-glyph="interface"></span>
+                    <span class="node-percent">0%</span>
+                    <span class="node-label">Interface</span>
+                </button>
+                <button class="node category-node" data-category="sounds" style="--x: 81%; --y: 80%">
+                    <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+                        <polygon class="ring-track" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                        <polygon class="ring-fill" points="30,2 70,2 98,30 98,70 70,98 30,98 2,70 2,30" pathLength="100" />
+                    </svg>
+                    <span class="glyph" data-glyph="sounds"></span>
+                    <span class="node-percent">0%</span>
+                    <span class="node-label">Sounds</span>
+                </button>
+            </section>
+
+            <aside class="side">
+                <section class="panel suggestions-panel" aria-labelledby="suggestions-title">
+                    <h2 id="suggestions-title" class="panel-title">Suggestions</h2>
+                    <ul id="suggestions" class="suggestions"></ul>
+                    <p id="suggestions-status" class="panel-note">Loading…</p>
+                </section>
+                <nav class="panel actions">
+                    <a class="action-button" href="https://store.gx.me/" target="_blank" rel="noopener noreferrer">Store</a>
+                    <button id="manage-mods" class="action-button">Manage Mods</button>
+                </nav>
+            </aside>
+        </main>
+
+        <main id="category-view" hidden>
+            <header class="category-header">
+                <a class="back" href="#" aria-label="Back to the hub">←</a>
+                <h1 id="category-title"></h1>
+            </header>
+            <div id="tiles" class="tiles"></div>
+        </main>
+
+        <dialog id="drawer" class="drawer" closedby="any" aria-labelledby="drawer-title">
+            <header class="drawer-header">
+                <h2 id="drawer-title"></h2>
+                <input id="drawer-switch" type="checkbox" switch aria-label="On" />
+                <button id="drawer-close" class="close" aria-label="Close">×</button>
+            </header>
+            <label id="drawer-volume-row" class="drawer-volume" hidden>
+                <span>Volume</span>
+                <input id="drawer-volume" type="range" min="0" max="100" step="1" />
+                <output id="drawer-volume-value" for="drawer-volume"></output>
+            </label>
+            <div id="drawer-variants" class="drawer-variants"></div>
+            <p id="drawer-empty" class="panel-note" hidden>None of your mods have this. Get one from the store.</p>
+            <a class="action-button primary" href="https://store.gx.me/" target="_blank" rel="noopener noreferrer">Get more ↗</a>
+        </dialog>
+
+        <dialog id="manage-dialog" class="manage-dialog" closedby="any" aria-labelledby="manage-title">
+            <header class="drawer-header">
+                <h2 id="manage-title">Manage Mods</h2>
+                <button id="install" class="secondary-button">Install from file…</button>
+                <button id="manage-close" class="close" aria-label="Close">×</button>
+            </header>
+            <div id="mods"></div>
+            <div id="empty" class="panel-note" hidden>No mods installed.</div>
+            <p class="panel-note">
+                Mods are Opera GX mods, from .crx files. Ladybird keeps your picks, but doesn’t apply mods yet. Other
+                extensions are in <a href="about:extensions">Extensions</a>.
+            </p>
+        </dialog>
+
+        <template id="mod-template">
+            <section class="mod">
+                <div class="mod-text">
+                    <div class="mod-name"></div>
+                    <div class="mod-detail"></div>
+                    <div class="mod-detail mod-state"></div>
+                    <ul class="mod-contents"></ul>
+                </div>
+                <label class="mod-enabled-label">
+                    <input type="checkbox" class="mod-enabled" switch />
+                    Enabled
+                </label>
+                <button class="secondary-button mod-remove">Remove</button>
+            </section>
+        </template>
+    </body>
+</html>

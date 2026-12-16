@@ -10,15 +10,21 @@
 #include <AK/Hex.h>
 #include <AK/JsonArray.h>
 #include <AK/JsonObject.h>
+#include <AK/LexicalPath.h>
+#include <AK/NeverDestroyed.h>
 #include <AK/NumericLimits.h>
 #include <AK/Random.h>
 #include <AK/StdLibExtras.h>
 #include <AK/StringBuilder.h>
+#include <LibCore/Directory.h>
 #include <LibCore/Environment.h>
 #include <LibCore/EventLoop.h>
+#include <LibCore/File.h>
 #include <LibCore/Platform/ThreadQoS.h>
+#include <LibCore/StandardPaths.h>
 #include <LibCore/Timer.h>
 #include <LibCrypto/Hash/Hash.h>
+#include <LibFileSystem/FileSystem.h>
 #include <LibHTTP/HeaderList.h>
 #include <LibRequests/Request.h>
 #include <LibRequests/RequestClient.h>
@@ -26,11 +32,19 @@
 #include <LibURL/Parser.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/ReportSubmission.h>
+#include <LibWebView/Repository.h>
 #include <LibWebView/SystemDescription.h>
 
 namespace WebView {
 
-static constexpr auto default_endpoint = "https://reports.app.ladybird.org"sv;
+// NB: The fork has no report server of its own, and sends nothing to Ladybird's. A report is saved, and opened as an
+//     issue on the fork's repository instead (see export_report()), unless this names a server to send it to.
+static constexpr auto endpoint_variable = "LADYBIRD_REPORTS_ENDPOINT"sv;
+static Optional<URL::URL> report_server_url(StringView path);
+
+// GitHub opens a new issue from a URL of up to about 8 KiB, which its title and body are part of.
+static constexpr size_t maximum_issue_url_length = 7000;
+static constexpr size_t maximum_issue_field_length = 300;
 static constexpr auto challenge_path = "/api/v1/challenges"sv;
 static constexpr auto report_path = "/api/v1/reports"sv;
 static constexpr auto challenge_algorithm = "sha256-seed-nonce-le-v1"sv;
@@ -310,7 +324,160 @@ void ReportSubmission::begin_attempt()
 
     if (on_prepared)
         on_prepared(m_payload->manifest);
+    if (!report_server_url(report_path).has_value()) {
+        export_report();
+        return;
+    }
     request_challenge();
+}
+
+static ReportSubmission::ExportHandler& export_handler()
+{
+    static NeverDestroyed<ReportSubmission::ExportHandler> s_handler;
+    return *s_handler;
+}
+
+bool ReportSubmission::sends_to_server()
+{
+    return report_server_url(report_path).has_value();
+}
+
+void ReportSubmission::set_export_handler(ExportHandler handler)
+{
+    export_handler() = move(handler);
+}
+
+static String value_as_text(JsonValue const& value)
+{
+    if (value.is_string())
+        return value.as_string();
+    return value.serialized();
+}
+
+// The issue says what the report is about in the fields of its manifest, each as far as it fits, and names the files
+// that hold the rest.
+static URL::URL issue_url_for_report(ByteString const& manifest, ReadonlySpan<ReportSubmission::Attachment> attachments, LexicalPath const& directory)
+{
+    String kind;
+    String description;
+    String website;
+    Vector<Array<String, 2>> details;
+    if (auto json = JsonValue::from_string(manifest); !json.is_error() && json.value().is_object()) {
+        auto const& object = json.value().as_object();
+        kind = object.get_string("kind"sv).value_or({});
+        if (auto fields = object.get_array("fields"sv); fields.has_value()) {
+            for (auto const& field : fields->values()) {
+                if (!field.is_object())
+                    continue;
+                auto key = field.as_object().get_string("key"sv);
+                auto typed = field.as_object().get_object("value"sv);
+                if (!key.has_value() || !typed.has_value())
+                    continue;
+                auto value = value_as_text(typed->get("value"sv).value_or(JsonValue {}));
+                if (*key == "description"sv)
+                    description = value;
+                else if (*key == "url"sv)
+                    website = value;
+                else if (!value.is_empty())
+                    details.append({ *key, value });
+            }
+        }
+    }
+
+    auto is_crash = kind == "crash"sv;
+    StringBuilder title;
+    if (is_crash) {
+        title.append("Crash report"sv);
+    } else {
+        title.append("Website issue"sv);
+        if (auto url = URL::Parser::basic_parse(website); url.has_value() && url->host().has_value())
+            title.appendff(": {}", url->serialized_host());
+    }
+
+    auto body_with = [&](size_t field_length) {
+        auto shortened = [&](StringView text) -> ByteString {
+            if (text.length() <= field_length)
+                return text;
+            return ByteString::formatted("{}…", text.substring_view(0, field_length));
+        };
+        StringBuilder body;
+        if (description.is_empty())
+            body.append("(No description)"sv);
+        else
+            body.append(shortened(description));
+        body.append("\n\n"sv);
+        if (!website.is_empty())
+            body.appendff("**Website:** {}\n\n", shortened(website));
+        for (auto const& detail : details) {
+            auto const& key = detail[0];
+            auto const& value = detail[1];
+            if (value.bytes_as_string_view().contains('\n'))
+                body.appendff("<details><summary>{}</summary>\n\n```\n{}\n```\n</details>\n\n", key, shortened(value));
+            else
+                body.appendff("- **{}:** {}\n", key, shortened(value));
+        }
+        body.append("\n**Files to attach** (saved in `"sv);
+        body.append(directory.string());
+        body.append("`):\n"sv);
+        for (auto const& attachment : attachments)
+            body.appendff("- `{}`\n", attachment.name);
+        return body.to_byte_string();
+    };
+
+    auto url_with = [&](size_t field_length) {
+        return ByteString::formatted("{}/issues/new?title={}&body={}", REPOSITORY_URL,
+            URL::percent_encode(title.string_view(), URL::PercentEncodeSet::Component),
+            URL::percent_encode(body_with(field_length), URL::PercentEncodeSet::Component));
+    };
+
+    // NB: Details are shortened until the URL fits.
+    auto field_length = maximum_issue_field_length * 10;
+    auto url = url_with(field_length);
+    while (url.length() > maximum_issue_url_length && field_length > 20) {
+        field_length /= 2;
+        url = url_with(field_length);
+    }
+    return URL::Parser::basic_parse(url).release_value();
+}
+
+static ErrorOr<void> write_file(LexicalPath const& path, ReadonlyBytes content)
+{
+    auto file = TRY(Core::File::open(path.string(), Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
+    TRY(file->write_until_depleted(content));
+    return {};
+}
+
+// The report is saved in a folder of the downloads directory, with its manifest, and an issue on the fork's
+// repository that describes it is opened for the user to attach the files to.
+void ReportSubmission::export_report()
+{
+    // Reporting the outcome can release the last reference to this submission.
+    NonnullRefPtr protector = *this;
+
+    auto exported = [&]() -> ErrorOr<LexicalPath> {
+        auto downloads = Core::StandardPaths::downloads_directory();
+        auto name = UnixDateTime::now().to_byte_string("Ladybird GX report %Y-%m-%d %H.%M.%S"sv, UnixDateTime::LocalTime::Yes);
+        auto directory = LexicalPath::join(downloads, name);
+        for (u32 index = 2; FileSystem::exists(directory.string()); ++index)
+            directory = LexicalPath::join(downloads, ByteString::formatted("{} ({})", name, index));
+        TRY(Core::Directory::create(directory, Core::Directory::CreateDirectories::Yes));
+        TRY(write_file(directory.append("manifest.json"sv), m_payload->manifest.bytes()));
+        for (auto const& attachment : m_payload->attachments)
+            TRY(write_file(directory.append(LexicalPath::basename(attachment.name)), attachment.content.bytes()));
+        return directory;
+    }();
+    if (exported.is_error()) {
+        m_self_while_in_flight = nullptr;
+        if (on_failed)
+            on_failed(Failure::Sending, MUST(String::formatted("The report could not be saved: {}", exported.error())));
+        did_finish();
+        return;
+    }
+
+    auto directory = exported.release_value();
+    if (auto& handler = export_handler())
+        handler(issue_url_for_report(m_payload->manifest, m_payload->attachments, directory), directory.string());
+    finish();
 }
 
 void ReportSubmission::fail_preparation(String reason)
@@ -415,9 +582,11 @@ void ReportSubmission::send_report(ProofOfWork proof)
 // A response outside the 2xx range fails this attempt, and the activity names what was going on in that message.
 static Optional<URL::URL> report_server_url(StringView path)
 {
-    auto endpoint = Core::Environment::get("LADYBIRD_REPORTS_ENDPOINT"sv).value_or(default_endpoint);
-    auto url = URL::Parser::basic_parse(MUST(String::formatted("{}{}{}", endpoint,
-        endpoint.ends_with('/') ? ""sv : "/"sv, path.substring_view(1))));
+    auto endpoint = Core::Environment::get(endpoint_variable);
+    if (!endpoint.has_value() || endpoint->is_empty())
+        return {};
+    auto url = URL::Parser::basic_parse(MUST(String::formatted("{}{}{}", *endpoint,
+        endpoint->ends_with('/') ? ""sv : "/"sv, path.substring_view(1))));
     if (!url.has_value() || (url->scheme() != "https"sv && url->scheme() != "http"sv))
         return {};
     return url;

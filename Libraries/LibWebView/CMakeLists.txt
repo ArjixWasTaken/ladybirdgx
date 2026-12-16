@@ -56,6 +56,11 @@ set(SOURCES
     FileSystemStore.cpp
     FontService.cpp
     FontServiceHost.cpp
+    GXStore.cpp
+    GXCursors.cpp
+    GXModAppearance.cpp
+    GXModSounds.cpp
+    GXStoreFetch.cpp
     GamepadManager.cpp
     HeadlessWebView.cpp
     HelperProcess.cpp
@@ -114,6 +119,7 @@ set(SOURCES
     SessionHistory.cpp
     SessionHistoryTraversalQueue.cpp
     Settings.cpp
+    SidebarItems.cpp
     SiteCompatibility.cpp
     IndexedDBRegistry.cpp
     IndexedDBStore.cpp
@@ -144,6 +150,7 @@ set(SOURCES
     WebUI/CertificateUI.cpp
     WebUI/CrashReportsUI.cpp
     WebUI/ExtensionsUI.cpp
+    WebUI/ModSoundsUI.cpp
     WebUI/SupportUI.cpp
     WebUI/SettingsUI.cpp
     WebWorkerClient.cpp

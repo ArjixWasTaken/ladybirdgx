@@ -529,7 +529,11 @@ RefPtr<Fetch::Engine::NetworkTransportHandle> ResourceLoader::load(Fetch::Engine
         return nullptr;
     }
 
-    if (url.scheme() == "resource"sv) {
+    // NB: The Hub serves the files of the active wallpaper of GX mods to the new tab page, the same way as the files of
+    //     extensions, while every other resource: URL names a file of Ladybird's own.
+    bool is_gx_mod_resource = url.scheme() == "resource"sv && url.serialized_host() == "gx-mod"sv;
+
+    if (url.scheme() == "resource"sv && !is_gx_mod_resource) {
         auto callbacks = make_ref_counted<LocalLoadCallbacks>(move(on_headers_received), move(on_data_received), move(on_complete));
         handle_resource_load_request(
             request,
@@ -565,7 +569,7 @@ RefPtr<Fetch::Engine::NetworkTransportHandle> ResourceLoader::load(Fetch::Engine
     }
 
     // The Hub process serves the files of WebExtensions, and only those that this process may load.
-    if (URL::is_extension_scheme(url.scheme())) {
+    if (URL::is_extension_scheme(url.scheme()) || is_gx_mod_resource) {
         if (!page) {
             on_complete(false, {}, "No page for an extension URL request"sv, {});
             return nullptr;

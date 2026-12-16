@@ -134,6 +134,18 @@ public:
     static FontService& font_service() { return *the().m_font_service; }
     static FontServiceHost& font_service_host() { return *the().m_font_service_host; }
     static ExtensionRegistry& extension_registry() { return *the().m_extension_registry; }
+    // What the browser applies of GX mods: {"theme": …, "wallpaper": …}, each null while it is off. See
+    // ExtensionRegistry::active_gx_appearance().
+    JsonValue const& gx_appearance() const { return m_gx_appearance; }
+    // Why the Compositor cannot draw the shader of the mod, where it found that it cannot.
+    Optional<String> gx_shader_error(StringView mod_id, StringView variant) const;
+    // Works out again what the browser applies of GX mods, as the picks or the installed mods changed, and tells the
+    // pages and the UI if that changed.
+    void gx_mods_did_change();
+    // The user changed the picks of GX mods outside about:mods, which every open about:mods then shows.
+    void gx_mod_selection_did_change();
+    // Whether each feature of GX mods is on and available. See ExtensionRegistry::gx_mod_feature_states().
+    JsonValue gx_mod_features() const;
     // Loads the extension in the directory, which must be an absolute path, and starts its background page.
     ErrorOr<NonnullRefPtr<Extension>, String> load_extension(StringView directory);
     // Stops the extension with the ID: its popups and the tabs that show its pages close, without a prompt to unload,
@@ -162,6 +174,9 @@ public:
     // Installs the extension in the packed file at the path, which the user picked, once the user accepts the prompt
     // that this has the UI show. Nothing is copied into the profile for good or loaded before then.
     void begin_extension_install(StringView path);
+    // Asks the user whether to install the GX mod with the ID, which the browser downloaded for the GX store. Calls
+    // before_prompt with the request of the prompt before it is shown, as a prompt may be answered at once.
+    ErrorOr<void, String> begin_gx_mod_install(ReadonlyBytes package, StringView expected_id, Function<void(u64)> before_prompt);
     void answer_extension_install(u64 request_id, bool accepted);
     // Enables, disables or removes an extension that the user installed, which loads or unloads it at once. What cannot
     // take effect at once, as in a browser that does not own the profile, does at the next start, which the UI tells.
@@ -262,6 +277,16 @@ public:
     virtual OwnPtr<ExtensionPopup> create_extension_popup(ViewImplementation& owner_view, String extension_id);
     // An extension was loaded.
     virtual void extensions_did_change() { }
+    // What the browser applies of GX mods changed: the colors of the active theme, or the active wallpaper. See
+    // gx_appearance().
+    virtual void gx_appearance_did_change() { }
+    // What the user picked of GX mods, or which mods are installed, may have changed. See gx_mod_features().
+    virtual void gx_mod_features_did_change() { }
+    // How loud the music of GX mods is now, in 16 bands from low to high, each from 0 to 255; none once it is not
+    // measured. See GXModSounds::set_music_meter_wanted().
+    virtual void gx_mod_music_levels_did_change(Vector<u8>) { }
+    // Whether this process plays the sounds of GX mods, which only the browser process that has the UI's windows does.
+    virtual bool plays_gx_mod_sounds() const { return false; }
     // Asks the user whether to install the extension, which the UI answers with answer_extension_install(). A browser
     // without a UI installs nothing.
     virtual void show_extension_install_prompt(ExtensionInstallPrompt const&);
@@ -403,6 +428,10 @@ public:
     void update_compositor_context_visibility(Web::CompositorContextId, Web::HTML::VisibilityState);
     void update_compositor_context_presents_from_cpu_memory(Web::CompositorContextId, bool);
     void update_compositor_context_scales_frames_to_fit(Web::CompositorContextId, bool);
+    void update_compositor_page_shader(bool even_if_unchanged = false);
+    void check_gx_shaders(bool even_if_unchanged = false);
+    void gx_shaders_were_checked(u64 request_id, Vector<String> errors);
+    void gx_shader_checks_did_change();
 
     struct RemoteLayer {
         u64 id { 0 };
@@ -811,6 +840,22 @@ private:
     bool m_content_blocker_list_update_had_success { false };
 
     OwnPtr<ExtensionRegistry> m_extension_registry;
+    JsonValue m_gx_appearance;
+    // The shader of GX mods that the Compositor was last told to draw pages through.
+    JsonValue m_gx_shader;
+    // What the Compositor found of each shader of the mods, by mod and variant, for the version of the mod it checked.
+    struct GxShaderCheck {
+        String version;
+        Optional<String> error;
+    };
+    HashMap<String, GxShaderCheck> m_gx_shader_checks;
+    String m_gx_shaders_checked;
+    struct GxShaderToCheck {
+        String key;
+        String version;
+    };
+    Vector<GxShaderToCheck> m_gx_shaders_being_checked;
+    u64 m_gx_shader_check_request { 0 };
     // The permission prompt that the user has yet to answer, and the request that it answers.
     struct PendingExtensionPermissionPrompt {
         u64 prompt_id { 0 };

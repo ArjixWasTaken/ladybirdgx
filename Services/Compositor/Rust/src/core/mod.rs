@@ -23,6 +23,7 @@ use crate::host::{
     PresentScheduling, PresentationId, Timer, WebContentClientId,
 };
 use crate::overlays::UIOverlays;
+use crate::page_shader::{PageShader, PageShaderAnimation};
 use crate::prepared_web_content::PreparedWebContentMessage;
 use crate::presenting::ContextPresenting;
 use crate::raster_host::{FfiDrawnResources, RasterHost};
@@ -51,6 +52,8 @@ pub struct CompositorCore {
     presentations: RefCell<HashMap<PresentationId, PresentationCapabilities>>,
     async_presents: RefCell<Vec<PendingAsyncPresent>>,
     window_server_may_show_high_dynamic_range: Cell<bool>,
+    /// The shader of a GX mod that the pages presented to the client are drawn through, if any.
+    page_shader: Cell<Option<PageShader>>,
     present_requests: RefCell<Vec<PresentRequest>>,
     is_entered: Cell<bool>,
     wheel_gesture_id_allocator: Rc<WheelGestureIdAllocator>,
@@ -185,6 +188,7 @@ impl CompositorCore {
             presentations: RefCell::new(HashMap::new()),
             async_presents: RefCell::new(Vec::new()),
             window_server_may_show_high_dynamic_range: Cell::new(true),
+            page_shader: Cell::new(None),
             present_requests: RefCell::new(Vec::new()),
             is_entered: Cell::new(false),
             wheel_gesture_id_allocator: Rc::new(WheelGestureIdAllocator::default()),
@@ -234,15 +238,19 @@ impl CompositorCore {
             assert_eq!(context_id.0, page_id);
         }
 
+        let animates_page_shader =
+            page_id.is_some() && self.page_shader.get().is_some_and(|shader| shader.is_animated());
         self.contexts.entry(context_id).or_insert_with(|| {
-            RefCell::new(ContextState::new(
+            let mut context = ContextState::new(
                 context_id,
                 page_id,
                 web_content_client_id,
                 self.host.clone(),
                 self.wheel_gesture_id_allocator.clone(),
                 self.scrollbars_always_shown,
-            ))
+            );
+            context.set_animates_page_shader(animates_page_shader);
+            RefCell::new(context)
         });
         self.presenting
             .insert(context_id, RefCell::new(ContextPresenting::new(page_id.is_some())));
@@ -582,6 +590,44 @@ impl CompositorCore {
         }
         let context_ids: Vec<CompositorContextId> = self.presenting.keys().copied().collect();
         for context_id in context_ids {
+            self.present_current_frame(context_id, now);
+        }
+        self.finish_entry(now);
+    }
+
+    /// Draws every page that is presented to the client through the shader of a GX mod, or through none. A shader that
+    /// does not compile is not drawn.
+    pub fn set_page_shader(
+        &self,
+        source: Option<&str>,
+        animation_duration: f64,
+        animation_steps: f64,
+        now: MonotonicTime,
+    ) {
+        let _entered = self.enter();
+
+        let shader = source
+            .and_then(|source| self.raster.compile_page_shader(source))
+            .map(|handle| PageShader {
+                handle,
+                animation: PageShaderAnimation::new(animation_duration, animation_steps),
+                reads_time: self.raster.page_shader_reads_time(handle),
+                started_at: now,
+            });
+        if let Some(previous) = self.page_shader.replace(shader) {
+            self.raster.release_page_shader(previous.handle);
+        }
+        let animates = shader.is_some_and(|shader| shader.is_animated());
+        let context_ids: Vec<CompositorContextId> = self.presenting.keys().copied().collect();
+        for context_id in context_ids {
+            let presents_to_client = self
+                .presenting_of(context_id)
+                .is_some_and(|presenting| presenting.borrow().presents_to_client);
+            if let Some(context) = self.context_if_present(context_id) {
+                let mut context = context.borrow_mut();
+                context.set_animates_page_shader(presents_to_client && animates);
+                context.request_display_ticks_if_needed(now);
+            }
             self.present_current_frame(context_id, now);
         }
         self.finish_entry(now);
@@ -1027,6 +1073,10 @@ impl CompositorCore {
                 present_with_this_tick(None);
             }
             if context.borrow_mut().compositor_layers_overlay_needs_frame(frame_time) {
+                present_with_this_tick(None);
+            }
+            // NB: An animated shader draws the page differently each frame, however little the page changes.
+            if context.borrow().animates_page_shader() {
                 present_with_this_tick(None);
             }
         }

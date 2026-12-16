@@ -51,7 +51,7 @@ public:
     void set_extension_pinned(StringView extension_id, bool pinned);
 
 private:
-    Application() = default;
+    Application();
 
     void send_extension_actions_to_ui();
     Optional<Gfx::ShareableBitmap> extension_action_icon(WebView::Extension const&, WebView::ExtensionActionState const&, HashMap<u64, Gfx::ShareableBitmap>& icons_in_use);
@@ -98,6 +98,10 @@ private:
     virtual OwnPtr<WebView::PictureInPictureWindow> create_picture_in_picture_window(WebView::WebContentPage& requesting_page, WebView::CanonicalTraversable& canonical_traversable, Gfx::IntSize video_size) override;
     virtual OwnPtr<WebView::ExtensionPopup> create_extension_popup(WebView::ViewImplementation& owner_view, String extension_id) override;
     virtual void extensions_did_change() override;
+    virtual void gx_appearance_did_change() override;
+    virtual void gx_mod_features_did_change() override;
+    virtual void gx_mod_music_levels_did_change(Vector<u8>) override;
+    virtual bool plays_gx_mod_sounds() const override { return true; }
     virtual void show_extension_install_prompt(WebView::ExtensionInstallPrompt const&) override;
     virtual void show_extension_permission_prompt(WebView::ExtensionPermissionPrompt const&) override;
     virtual void close_extension_permission_prompt(u64 request_id) override;

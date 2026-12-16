@@ -215,7 +215,7 @@ TEST_CASE(sending_can_be_canceled_until_the_report_is_sent)
     EXPECT_EQ(description.toPlainText(), "The menu does not open");
 
     review.show_sent();
-    EXPECT_EQ(title.text(), "Report sent");
+    EXPECT_EQ(title.text(), "Report saved");
     EXPECT(!retry.isVisible());
     EXPECT(!cancel.isVisible());
     EXPECT(close.isVisible());

@@ -1,59 +1,91 @@
-# Ladybird
+# Ladybird GX
 
-[Ladybird](https://ladybird.org) is a truly independent web browser, using a novel engine based on web standards.
+A fork of the [Ladybird](https://github.com/LadybirdBrowser/ladybird) browser that brings it the look and the features
+of Opera GX: GX mods from the GX Store, the GX sidebar, tab islands, split screen, and more.
+
+![A new tab, with the wallpaper of one GX mod and the theme of another](Documentation/Screenshots/newtab.png)
 
 > [!IMPORTANT]
-> Ladybird is alpha software, so some websites won’t work, and it will crash sometimes.
-> When that happens, tell us! You can report a broken site from inside the browser.
-> After a crash, you can read the crash report and decide whether to send it.
-> Our [privacy policy](https://ladybird.org/privacy/) has the details.
+> Ladybird is alpha software, and so is this fork. Some websites won’t work, and it will crash sometimes.
+> This fork isn't affiliated with the Ladybird Browser Initiative or with Opera.
 
-## Features
+## What this fork adds
 
-We aim to build a complete, usable browser for the modern web.
+### GX mods
 
-Ladybird uses a [multi-process architecture](Documentation/ProcessArchitecture.md) with a main UI process,
-WebContent renderer processes, and helper processes for tasks such as networking, image decoding, compositing and media.
+Install Opera GX mods straight from the [GX Store](https://store.gx.me), or from a `.crx` file. `about:mods` is their
+hub, as in GX: pick which installed mod provides each feature, mix them, and keep the mix as a preset.
 
-Documents from different sites run in separate renderer processes, each sandboxed from the rest of the system.
-Image decoding and network connections are done out of process, separately for each site, to be more robust against
-malicious content.
+- **Theme:** the colors of a mod color the whole browser.
+- **Wallpaper:** the new tab page shows the mod's wallpaper.
+- **Web modding:** a mod's page styles restyle the sites it was made for.
+- **Sounds:** browser sounds, keyboard sounds, and background music that follows how much you browse.
+- **Shaders:** pages are drawn through the shader of a mod.
+- **Cursors:** the pointer takes the mod's cursors.
 
-At the moment, many core library support components are inherited from SerenityOS:
+![The Interface section of about:mods](Documentation/Screenshots/mods.png)
 
-- LibWeb: Web rendering engine
-- LibJS: JavaScript engine
-- LibWasm: WebAssembly implementation
-- LibCrypto/LibTLS: Cryptography primitives and Transport Layer Security
-- LibHTTP: HTTP/1.1 client
-- LibGfx: 2D Graphics Library, Image Decoding and Rendering
-- LibUnicode: Unicode and locale support
-- LibMedia: Audio and video playback
-- LibCore: Event loop, OS abstraction layer
-- LibIPC: Inter-process communication
+![A page drawn through the LoFi shader, picked from the sidebar](Documentation/Screenshots/shaders.png)
 
-## How do I run this?
+### The GX sidebar
 
-Download the alpha release for Linux or macOS from [ladybird.org](https://ladybird.org/download/).
+The sidebar holds the features of GX mods, the music meter, your downloads, extensions, history, bookmarks and
+settings, and websites that open in a panel of their own: messengers, AI services, social media, a music player for
+the service of your choice, and any site you add. A site loads the first time you open it, then stays loaded while
+hidden, so its music keeps playing and its messages keep arriving. A panel slides over the page, or, pinned, makes room
+beside it, and it can be resized.
 
-To build it yourself, see the [build instructions](Documentation/BuildInstructionsLadybird.md).
+Choose what the sidebar holds in **Sidebar Setup**, from its `…` button.
 
-Ladybird runs on Linux, macOS, Windows (with WSL2), and many other \*Nixes.
+![Sidebar Setup](Documentation/Screenshots/sidebar-setup.png)
 
-## How do I read the documentation?
+![Bluesky in a panel of the sidebar](Documentation/Screenshots/sidebar-panel.png)
 
-Code-related documentation can be found in the [documentation](Documentation/) folder.
+### Tab islands
 
-## Get in touch and participate!
+Tabs that you open from a page join an island with it, as in GX. An island has a name and a color, can be collapsed,
+and is kept across restarts. Rest the pointer on an island's handle for its menu.
 
-Join [our Discord server](https://discord.gg/nvfjVJ4Svh) to participate in issue and development discussions.
+![Two tab islands, with the menu of one](Documentation/Screenshots/tab-islands.png)
 
-Please read [Getting involved with Ladybird](Documentation/GettingStartedContributing.md) if you're new to Ladybird and want to help.
+### Split screen
 
-Before opening an issue, please see the [issue policy](CONTRIBUTING.md#issue-policy) and the [detailed issue-reporting guidelines](ISSUES.md).
+Drop a tab on the page to show it beside the current one. Drag the bar between the pages to resize them. A split
+screen is kept across restarts.
 
-The project participation guidelines can be found in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+![Two pages side by side in a split screen](Documentation/Screenshots/split-screen.png)
+
+### And more, as in GX
+
+- Closing the last tab leaves a new tab rather than closing the window.
+- Search your tabs from the end of the tab strip.
+- Updates come from this fork's [releases](https://github.com/ArjixWasTaken/ladybirdgx/releases), and crash reports
+  and broken sites are reported to it.
+
+## Download
+
+Get Ladybird GX from the [releases](https://github.com/ArjixWasTaken/ladybirdgx/releases).
+
+**Linux:** download the AppImage for your architecture, and make it executable before running it:
+
+```bash
+chmod +x ladybird-*-Linux-x86_64.AppImage
+```
+
+**macOS:** download the `.dmg` and move Ladybird to Applications. The disk image isn't signed, so macOS blocks it at
+first: open Ladybird with right-click → Open the first time, or run:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Ladybird.app
+```
+
+## Building
+
+This fork builds like Ladybird does: see Ladybird's
+[build instructions](https://github.com/LadybirdBrowser/ladybird/blob/master/Documentation/BuildInstructionsLadybird.md).
+For everything else about the browser itself, see the [Ladybird project](https://github.com/LadybirdBrowser/ladybird)
+and [ladybird.org](https://ladybird.org).
 
 ## License
 
-Ladybird is licensed under a 2-clause BSD license.
+Ladybird is licensed under a 2-clause BSD license, and so is this fork. Opera GX mods belong to their authors.

@@ -33,6 +33,9 @@ public:
         bool is_tab { true };
         bool scales_frames_to_fit { false };
         bool is_extension_popup { false };
+        // The view of a site in the panel of the GX sidebar, which is not a tab, but asks the user about things as one
+        // does, and opens what it opens in tabs of its window.
+        bool is_sidebar_panel { false };
     };
 
     explicit View(InitialState);
@@ -60,6 +63,7 @@ public:
 
     // Whether the view is that of a tab, rather than of a window that is part of one.
     bool is_tab() const { return m_is_tab; }
+    bool is_sidebar_panel() const { return m_is_sidebar_panel; }
 
     using ViewImplementation::rect_fitting_frame;
     using ViewImplementation::set_page_background_color_to_system_canvas;
@@ -95,6 +99,7 @@ private:
     Web::DevicePixelSize m_viewport_size;
     bool m_websites_prefer_dark { false };
     bool m_is_tab { true };
+    bool m_is_sidebar_panel { false };
     ByteBuffer m_last_state_pushed_to_ui;
     bool m_wants_frame_notifications { false };
     bool m_ui_awaits_first_frame_in_remote_layer { false };

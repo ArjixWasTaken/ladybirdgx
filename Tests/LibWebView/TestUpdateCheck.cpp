@@ -18,7 +18,7 @@ static constexpr auto RELEASES = R"~~~({
     {
       "version": "2026.47.0",
       "published": "2026-11-20T12:00:00Z",
-      "release_notes": "https://github.com/LadybirdBrowser/ladybird/releases/tag/2026.47.0",
+      "release_notes": "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/2026.47.0",
       "downloads": [
         { "platform": "source", "name": "ladybird-2026.47.0-source.tar.xz" }
       ],
@@ -33,7 +33,7 @@ static constexpr auto RELEASES = R"~~~({
     {
       "version": "2026.46.10",
       "published": "2026-11-10T12:00:00Z",
-      "release_notes": "https://example.com/LadybirdBrowser/ladybird/releases/tag/2026.46.10",
+      "release_notes": "https://example.com/ArjixWasTaken/ladybirdgx/releases/tag/2026.46.10",
       "downloads": [
         { "platform": "source", "name": "ladybird-2026.46.10-source.tar.xz" },
         { "platform": "macOS", "architecture": "arm64", "name": "ladybird-2026.46.10-macOS-arm64.dmg", "minimum_macos_version": "15.0" },
@@ -113,6 +113,17 @@ TEST_CASE(versions_compare_by_their_numbers)
     EXPECT(!WebView::is_newer_version("14.4.0"sv, "14.4"sv));
 }
 
+TEST_CASE(versions_of_the_fork_end_in_gx)
+{
+    EXPECT_EQ(WebView::parse_version("2026.50.0-gx"sv), (Vector<u64> { 2026, 50, 0 }));
+    EXPECT(WebView::is_newer_version("2026.50.0-gx"sv, "2026.49.3-gx"sv));
+    EXPECT(WebView::is_newer_version("2026.50.1-gx"sv, "2026.50.0"sv));
+    EXPECT(!WebView::is_newer_version("2026.50.0-gx"sv, "2026.50.0-gx"sv));
+    EXPECT(!WebView::parse_version("2026.50.0-foo"sv).has_value());
+    EXPECT(!WebView::parse_version("2026.50.0-gx-gx"sv).has_value());
+    EXPECT(!WebView::parse_version("-gx"sv).has_value());
+}
+
 TEST_CASE(versions_that_are_not_numbers_are_never_newer)
 {
     EXPECT(!WebView::parse_version(""sv).has_value());
@@ -181,7 +192,7 @@ TEST_CASE(a_feed_without_releases_is_an_error)
 {
     SystemDescription system;
     EXPECT(WebView::newest_release_for_system("not json"sv, system).is_error());
-    EXPECT(WebView::newest_release_for_system("[]"sv, system).is_error());
+    EXPECT(WebView::newest_release_for_system("1"sv, system).is_error());
     EXPECT(WebView::newest_release_for_system(R"({"format": 1})"sv, system).is_error());
     EXPECT(!MUST(WebView::newest_release_for_system(R"({"releases": []})"sv, system)).has_value());
 }
@@ -201,7 +212,7 @@ TEST_CASE(a_check_is_due_once_the_interval_has_passed)
 
 TEST_CASE(the_release_page_is_the_tag_on_github)
 {
-    EXPECT_EQ(WebView::release_page_url("2026.46.2"sv), "https://github.com/LadybirdBrowser/ladybird/releases/tag/2026.46.2"sv);
+    EXPECT_EQ(WebView::release_page_url("2026.46.2"sv), "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/2026.46.2"sv);
 }
 
 static bool is_valid_release_notes_url(StringView string)
@@ -213,7 +224,7 @@ static bool is_valid_release_notes_url(StringView string)
 TEST_CASE(a_release_links_to_its_release_notes_in_our_repository_alone)
 {
     auto release = MUST(WebView::newest_release_for_system(RELEASES, linux_system(InstallMethod::Source, Architecture::Other)));
-    EXPECT_EQ(release->release_notes->serialize(), "https://github.com/LadybirdBrowser/ladybird/releases/tag/2026.47.0"sv);
+    EXPECT_EQ(release->release_notes->serialize(), "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/2026.47.0"sv);
 
     release = MUST(WebView::newest_release_for_system(RELEASES, linux_system(InstallMethod::Flatpak, Architecture::X86_64)));
     EXPECT_EQ(release->version, "2026.46.10"sv);
@@ -223,20 +234,53 @@ TEST_CASE(a_release_links_to_its_release_notes_in_our_repository_alone)
     EXPECT_EQ(release->version, "2026.46.9"sv);
     EXPECT(!release->release_notes.has_value());
 
-    EXPECT(is_valid_release_notes_url("https://github.com/LadybirdBrowser/ladybird/releases/tag/2026.47.0"sv));
-    EXPECT(!is_valid_release_notes_url("https://github.com/LadybirdBrowser/ladybird/blob/master/README.md"sv));
-    EXPECT(!is_valid_release_notes_url("https://github.com/LadybirdBrowser/ladybird/issues/1"sv));
-    EXPECT(!is_valid_release_notes_url("https://github.com/LadybirdBrowser/ladybird/releases/download/2026.47.0/Ladybird.dmg"sv));
-    EXPECT(!is_valid_release_notes_url("https://github.com/LadybirdBrowser/ladybird/releases/tag/../../issues/1"sv));
+    EXPECT(is_valid_release_notes_url("https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/2026.47.0"sv));
+    EXPECT(!is_valid_release_notes_url("https://github.com/ArjixWasTaken/ladybirdgx/blob/master/README.md"sv));
+    EXPECT(!is_valid_release_notes_url("https://github.com/ArjixWasTaken/ladybirdgx/issues/1"sv));
+    EXPECT(!is_valid_release_notes_url("https://github.com/ArjixWasTaken/ladybirdgx/releases/download/2026.47.0/Ladybird.dmg"sv));
+    EXPECT(!is_valid_release_notes_url("https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/../../issues/1"sv));
     EXPECT(!is_valid_release_notes_url(""sv));
-    EXPECT(!is_valid_release_notes_url("http://github.com/LadybirdBrowser/ladybird/releases"sv));
-    EXPECT(!is_valid_release_notes_url("https://github.com.evil.example/LadybirdBrowser/ladybird"sv));
-    EXPECT(!is_valid_release_notes_url("https://evil.example@github.com/LadybirdBrowser/ladybird"sv));
-    EXPECT(!is_valid_release_notes_url("https://github.com:8443/LadybirdBrowser/ladybird"sv));
-    EXPECT(!is_valid_release_notes_url("https://github.com/LadybirdBrowserFork/ladybird"sv));
-    EXPECT(!is_valid_release_notes_url("https://github.com/LadybirdBrowser/ladybird-fork/releases"sv));
-    EXPECT(!is_valid_release_notes_url("https://github.com/LadybirdBrowser/ladybird/../../evil/ladybird"sv));
-    EXPECT(!is_valid_release_notes_url("https://github.com/LadybirdBrowser/ladybird/%2e%2e/%2e%2e/evil/repo"sv));
-    EXPECT(!is_valid_release_notes_url("https://github.com/LadybirdBrowser%2Fevil/ladybird"sv));
-    EXPECT(!is_valid_release_notes_url("javascript:alert(1)//github.com/LadybirdBrowser/ladybird"sv));
+    EXPECT(!is_valid_release_notes_url("http://github.com/ArjixWasTaken/ladybirdgx/releases"sv));
+    EXPECT(!is_valid_release_notes_url("https://github.com.evil.example/ArjixWasTaken/ladybirdgx"sv));
+    EXPECT(!is_valid_release_notes_url("https://evil.example@github.com/ArjixWasTaken/ladybirdgx"sv));
+    EXPECT(!is_valid_release_notes_url("https://github.com:8443/ArjixWasTaken/ladybirdgx"sv));
+    EXPECT(!is_valid_release_notes_url("https://github.com/ArjixWasTakenFork/ladybirdgx"sv));
+    EXPECT(!is_valid_release_notes_url("https://github.com/ArjixWasTaken/ladybirdgx-fork/releases"sv));
+    EXPECT(!is_valid_release_notes_url("https://github.com/ArjixWasTaken/ladybirdgx/../../evil/ladybird"sv));
+    EXPECT(!is_valid_release_notes_url("https://github.com/ArjixWasTaken/ladybirdgx/%2e%2e/%2e%2e/evil/repo"sv));
+    EXPECT(!is_valid_release_notes_url("https://github.com/ArjixWasTaken%2Fevil/ladybirdgx"sv));
+    EXPECT(!is_valid_release_notes_url("javascript:alert(1)//github.com/ArjixWasTaken/ladybirdgx"sv));
+}
+
+// The fork's releases come from its repository on GitHub, as its REST API lists them.
+static constexpr auto GITHUB_RELEASES = R"~~~([
+    {"tag_name": "v2026.52.0", "draft": true, "prerelease": false, "html_url": "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/v2026.52.0", "assets": []},
+    {"tag_name": "v2026.51.0", "draft": false, "prerelease": true, "html_url": "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/v2026.51.0", "assets": []},
+    {"tag_name": "nightly", "draft": false, "prerelease": false, "html_url": "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/nightly", "assets": []},
+    {"tag_name": "2026.50.2-gx", "draft": false, "prerelease": false, "html_url": "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/2026.50.2-gx",
+     "assets": [{"name": "ladybird-2026.50.2-gx-Linux-x86_64.AppImage"}, {"name": "ladybird-2026.50.2-gx-Linux-x86_64.AppImage.zsync"}]},
+    {"tag_name": "v2026.50.1", "draft": false, "prerelease": false, "html_url": "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/v2026.50.1",
+     "assets": [{"name": "Ladybird-GX-x86_64.AppImage"}]},
+    {"tag_name": "2026.50.0", "draft": false, "prerelease": false, "html_url": "https://example.com/ArjixWasTaken/ladybirdgx/releases/tag/2026.50.0",
+     "assets": [{"name": "Ladybird-GX-x86_64.AppImage"}, {"name": "Ladybird-GX-aarch64.AppImage"}, {"name": "Ladybird-GX-arm64.dmg"}]}
+])~~~"sv;
+
+TEST_CASE(the_newest_github_release_is_offered_without_drafts_or_prereleases)
+{
+    auto release = MUST(WebView::newest_release_for_system(GITHUB_RELEASES, linux_system(InstallMethod::Source, Architecture::Other)));
+    EXPECT_EQ(release->version, "2026.50.2-gx"sv);
+
+    release = MUST(WebView::newest_release_for_system(GITHUB_RELEASES, linux_system(InstallMethod::AppImage, Architecture::X86_64)));
+    EXPECT_EQ(release->version, "2026.50.2-gx"sv);
+    EXPECT_EQ(release->release_notes->serialize(), "https://github.com/ArjixWasTaken/ladybirdgx/releases/tag/2026.50.2-gx"sv);
+
+    // A release links only to the fork's own release notes.
+    release = MUST(WebView::newest_release_for_system(GITHUB_RELEASES, linux_system(InstallMethod::AppImage, Architecture::AArch64)));
+    EXPECT_EQ(release->version, "2026.50.0"sv);
+    EXPECT(!release->release_notes.has_value());
+
+    // The fork has no package repositories.
+    EXPECT(!MUST(WebView::newest_release_for_system(GITHUB_RELEASES, linux_system(InstallMethod::Flatpak, Architecture::X86_64))).has_value());
+
+    EXPECT(!MUST(WebView::newest_release_for_system("[]"sv, linux_system(InstallMethod::Source, Architecture::Other))).has_value());
 }

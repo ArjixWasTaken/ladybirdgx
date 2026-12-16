@@ -26,9 +26,11 @@ use super::content_scripts::{ContentScriptInjection, ContentScripts};
 use super::cookies::{self, CookieAccess, CookieToSet, JarCookie, JarRules, Outcome};
 use super::dns;
 use super::downloads::{self, ExtensionDownloads};
-use super::extension_files::FileReader;
+use super::extension_files::{self, FileReader};
+use super::gx_cursor;
+use super::gx_mod;
 use super::history;
-use super::installed::InstallPrompt;
+use super::installed::{InstallPrompt, PackageKind};
 use super::management;
 use super::manifest::{ContentScriptWorld, RunAt};
 use super::menus::{ExtensionMenus, MenuContext, PageAccess};
@@ -38,8 +40,8 @@ use super::permissions;
 use super::popup;
 use super::registered_content_scripts::{self, ExtensionFileSource, RegisteredContentScripts, UserScript};
 use super::registry::{
-    self, ContentScriptFile, Extension, ExtensionRegistry, InstallError, InstalledChange, ProfileOwnership,
-    ResourceAccess, ResourceSource, UndeclaredId, new_undeclared_id,
+    self, ContentScriptFile, ExpectedPackage, Extension, ExtensionRegistry, InstallError, InstalledChange,
+    ProfileOwnership, ResourceAccess, ResourceSource, UndeclaredId, new_undeclared_id,
 };
 use super::resource_path::{self, ResourcePathError};
 use super::sessions::{self, SessionIds};
@@ -648,6 +650,17 @@ fn report_install_error(ctx: *mut c_void, on_error: OnString, on_detail: OnStrin
     report(ctx, on_error, error.user_message());
 }
 
+// The groups of what the prompt tells, and for a GX mod, a last group of what it holds.
+fn prompt_groups_json(prompt: &InstallPrompt) -> serde_json::Value {
+    let mut groups = permission_text::groups_json(&prompt.groups);
+    if let (Some(contents), serde_json::Value::Array(groups)) = (&prompt.gx_mod_contents, &mut groups)
+        && !contents.is_empty()
+    {
+        groups.push(serde_json::json!({ "heading": "Contents", "lines": contents }));
+    }
+    groups
+}
+
 fn prompt_json(request: u64, prompt: &InstallPrompt) -> String {
     let text = prompt.text();
     serde_json::json!({
@@ -656,7 +669,7 @@ fn prompt_json(request: u64, prompt: &InstallPrompt) -> String {
         "title": text.title,
         "versionLine": text.version_line,
         "intro": text.intro,
-        "groups": permission_text::groups_json(&prompt.groups),
+        "groups": prompt_groups_json(prompt),
         "keptIntro": text.kept_intro,
         "keptGroups": permission_text::groups_json(&prompt.kept_groups),
         "notice": text.notice,
@@ -686,6 +699,75 @@ pub unsafe extern "C" fn web_extensions_registry_begin_install(
         match registry.begin_install(&path) {
             Ok((request, prompt)) => report(ctx, on_prompt, &prompt_json(request, &prompt)),
             Err(error) => report_install_error(ctx, on_error, on_detail, &error),
+        }
+    });
+}
+
+/// As `web_extensions_registry_begin_install()`, for a package that is not a file the user picked but bytes that the
+/// browser downloaded, which must be the GX mod with the ID `expected_id`.
+///
+/// # Safety
+/// `registry` must be live, `package` and `expected_id` must lend their bytes for the call, and the callbacks must be
+/// safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_begin_gx_mod_install(
+    registry: &mut ExtensionRegistry,
+    package: FfiBytes,
+    expected_id: FfiBytes,
+    ctx: *mut c_void,
+    on_prompt: OnString,
+    on_error: OnString,
+    on_detail: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (package, expected_id) = unsafe { (package.as_slice(), expected_id.to_string_lossy()) };
+        let expected = ExpectedPackage {
+            id: expected_id,
+            must_be_gx_mod: true,
+        };
+        match registry.begin_install_package(package, Some(&expected)) {
+            Ok((request, prompt)) => report(ctx, on_prompt, &prompt_json(request, &prompt)),
+            Err(error) => report_install_error(ctx, on_error, on_detail, &error),
+        }
+    });
+}
+
+/// Calls `on_url` with the URL that asks the GX store where the package of the mod with the CRX ID is, or does nothing
+/// if the CRX ID is not valid.
+///
+/// # Safety
+/// `crx_id` must lend its bytes for the call, and `on_url` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_gx_mod_update_check_url(crx_id: FfiBytes, ctx: *mut c_void, on_url: OnString) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let crx_id = unsafe { crx_id.to_string_lossy() };
+        if let Some(url) = gx_mod::update_check_url(&crx_id) {
+            report(ctx, on_url, &url);
+        }
+    });
+}
+
+/// Calls `on_codebase` with the URL of the package of the mod with the CRX ID, which the response of an update check
+/// names, or `on_error`.
+///
+/// # Safety
+/// `xml` and `crx_id` must lend their bytes for the call, and the callbacks must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_gx_mod_parse_update_response(
+    xml: FfiBytes,
+    crx_id: FfiBytes,
+    ctx: *mut c_void,
+    on_codebase: OnString,
+    on_error: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (xml, crx_id) = unsafe { (xml.to_string_lossy(), crx_id.to_string_lossy()) };
+        match gx_mod::parse_update_response(&xml, &crx_id) {
+            Ok(check) => report(ctx, on_codebase, &check.codebase),
+            Err(error) => report(ctx, on_error, &terminal_text(&error)),
         }
     });
 }
@@ -740,6 +822,480 @@ pub unsafe extern "C" fn web_extensions_registry_installed_permissions(
     });
 }
 
+/// Calls `on_contents` with a JSON array of strings, of what the installed GX mod with the ID holds, or `on_error`.
+///
+/// # Safety
+/// `registry` must be live, `id` must lend its bytes for the call, and the callbacks must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_installed_gx_mod_contents(
+    registry: &ExtensionRegistry,
+    id: FfiBytes,
+    ctx: *mut c_void,
+    on_contents: OnString,
+    on_error: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let id = unsafe { id.to_string_lossy() };
+        match registry.installed_gx_mod_contents(&id) {
+            Ok(contents) => report(ctx, on_contents, &serde_json::json!(contents).to_string()),
+            Err(error) => report(ctx, on_error, &terminal_text(&error)),
+        }
+    });
+}
+
+/// Calls `on_json` with what about:mods shows. See ExtensionRegistry::gx_mod_hub().
+///
+/// # Safety
+/// `registry` must be live, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_gx_mod_hub(
+    registry: &ExtensionRegistry,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| report(ctx, on_json, &registry.gx_mod_hub().to_string()));
+}
+
+/// Calls `on_json` with the state of each feature of GX mods. See ExtensionRegistry::gx_mod_feature_states().
+///
+/// # Safety
+/// `registry` must be live, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_gx_mod_feature_states(
+    registry: &ExtensionRegistry,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| report(ctx, on_json, &registry.gx_mod_feature_states().to_string()));
+}
+
+/// Changes the picks of GX mods with the JSON command, or calls `on_error`. See
+/// ExtensionRegistry::change_gx_mod_selection(). Returns whether it changed them.
+///
+/// # Safety
+/// `registry` must be live, `command` must lend its bytes for the call, and `on_error` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_change_gx_mod_selection(
+    registry: &mut ExtensionRegistry,
+    command: FfiBytes,
+    ctx: *mut c_void,
+    on_error: OnString,
+) -> bool {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let command = unsafe { command.to_string_lossy() };
+        let result = serde_json::from_str::<serde_json::Value>(&command)
+            .map_err(|_| "The change is not JSON".to_owned())
+            .and_then(|command| registry.change_gx_mod_selection(&command));
+        match result {
+            Ok(()) => true,
+            Err(error) => {
+                report(ctx, on_error, &terminal_text(&error));
+                false
+            }
+        }
+    })
+}
+
+/// Calls `on_json` with a JSON array of the paths of the packages to read the preview images from, or null for each
+/// that about:mods may not read, for a JSON array of [mod ID, path] pairs. See
+/// ExtensionRegistry::gx_mod_preview_files().
+///
+/// # Safety
+/// `registry` must be live, `items` must lend its bytes for the call, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_gx_mod_preview_files(
+    registry: &ExtensionRegistry,
+    items: FfiBytes,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let items = unsafe { items.to_string_lossy() };
+        let items: Vec<(String, String)> = serde_json::from_str::<serde_json::Value>(&items)
+            .ok()
+            .and_then(|items| {
+                items.as_array().map(|items| {
+                    items
+                        .iter()
+                        .map(|item| {
+                            let text =
+                                |index: usize| item.get(index).and_then(serde_json::Value::as_str).unwrap_or_default();
+                            (text(0).to_owned(), text(1).to_owned())
+                        })
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        let paths: Vec<serde_json::Value> = registry
+            .gx_mod_preview_files(&items)
+            .into_iter()
+            .map(|path| match path {
+                Some(path) => serde_json::json!(path.to_string_lossy()),
+                None => serde_json::Value::Null,
+            })
+            .collect();
+        report(ctx, on_json, &serde_json::Value::Array(paths).to_string());
+    });
+}
+
+/// Calls `on_json` with what the browser applies of GX mods. See ExtensionRegistry::active_gx_appearance().
+///
+/// # Safety
+/// `registry` must be live, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_active_gx_appearance(
+    registry: &ExtensionRegistry,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| report(ctx, on_json, &registry.active_gx_appearance().to_string()));
+}
+
+/// Calls `on_json` with the active shader of GX mods, or null. See ExtensionRegistry::active_gx_shader().
+///
+/// # Safety
+/// `registry` must be live, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_active_gx_shader(
+    registry: &ExtensionRegistry,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| report(ctx, on_json, &registry.active_gx_shader().to_string()));
+}
+
+/// Calls `on_json` with {"mod","variant","version","package","items":[[type, path], …]} for the active cursors of GX
+/// mods, or not at all while they are off. See ExtensionRegistry::active_gx_cursors().
+///
+/// # Safety
+/// `registry` must be live, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_active_gx_cursors(
+    registry: &ExtensionRegistry,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| {
+        if let Some(cursors) = registry.active_gx_cursors() {
+            let json = serde_json::json!({
+                "mod": cursors.mod_id,
+                "variant": cursors.variant_id,
+                "version": cursors.version,
+                "package": cursors.package.to_string_lossy(),
+                "items": cursors.items,
+            });
+            report(ctx, on_json, &json.to_string());
+        }
+    });
+}
+
+/// An image of a frame of a cursor of a GX mod: the frame, its size and hotspot, and the image as an icon file.
+type OnGxCursorImage = unsafe extern "C" fn(
+    ctx: *mut c_void,
+    frame: usize,
+    width: u32,
+    height: u32,
+    hotspot_x: u16,
+    hotspot_y: u16,
+    ico: FfiBytes,
+);
+/// A step of the animation of a cursor of a GX mod: the frame that it shows, and for how many milliseconds.
+type OnGxCursorStep = unsafe extern "C" fn(ctx: *mut c_void, frame: usize, duration_ms: u32);
+
+/// Reads the cursor of a GX mod in the bytes of a .cur or .ani file: calls `on_image` for each image of each frame and
+/// then `on_step` for each step of its animation, or returns false and calls neither if it is not a cursor.
+///
+/// # Safety
+/// `data` must lend its bytes for the call, and `on_image` and `on_step` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_gx_cursor_parse(
+    data: FfiBytes,
+    ctx: *mut c_void,
+    on_image: OnGxCursorImage,
+    on_step: OnGxCursorStep,
+) -> bool {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let Ok(cursor) = gx_cursor::parse_cursor(unsafe { data.as_slice() }) else {
+            return false;
+        };
+        for (frame, images) in cursor.frames.iter().enumerate() {
+            for image in images {
+                // SAFETY: The caller passes a callback for `ctx`.
+                unsafe {
+                    on_image(
+                        ctx,
+                        frame,
+                        image.width,
+                        image.height,
+                        image.hotspot_x,
+                        image.hotspot_y,
+                        FfiBytes::from_slice(&image.ico),
+                    );
+                }
+            }
+        }
+        for step in &cursor.steps {
+            // SAFETY: The caller passes a callback for `ctx`.
+            unsafe { on_step(ctx, step.frame, step.duration_ms) };
+        }
+        true
+    })
+}
+
+/// Calls `on_json` with every shader of the enabled GX mods. See ExtensionRegistry::gx_shader_sources().
+///
+/// # Safety
+/// `registry` must be live, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_gx_shader_sources(
+    registry: &ExtensionRegistry,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| report(ctx, on_json, &registry.gx_shader_sources().to_string()));
+}
+
+/// Calls `on_json` with {"package","path","mime","key"} for the file of the active wallpaper of GX mods at the mode and
+/// the slot, or not at all if there is none. See ExtensionRegistry::gx_wallpaper_file().
+///
+/// # Safety
+/// `registry` must be live, `mode` and `slot` must lend their bytes for the call, and `on_json` must be safe to call
+/// with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_gx_wallpaper_file(
+    registry: &ExtensionRegistry,
+    mode: FfiBytes,
+    slot: FfiBytes,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (mode, slot) = unsafe { (mode.to_string_lossy(), slot.to_string_lossy()) };
+        if let Some(file) = registry.gx_wallpaper_file(&mode, &slot) {
+            let json = serde_json::json!({
+                "package": file.package.to_string_lossy(),
+                "path": file.path,
+                "mime": file.mime,
+                "key": file.key,
+            });
+            report(ctx, on_json, &json.to_string());
+        }
+    });
+}
+
+/// Calls `on_json` with the sounds of GX mods that the browser plays. See ExtensionRegistry::active_gx_sounds().
+///
+/// # Safety
+/// `registry` must be live, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_active_gx_sounds(
+    registry: &ExtensionRegistry,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| report(ctx, on_json, &registry.active_gx_sounds().to_string()));
+}
+
+/// Calls `on_json` with {"package","path","mime","key"} for the active sound of GX mods of the feature, the event and
+/// the place, or not at all if there is none. See ExtensionRegistry::gx_sound_file().
+///
+/// # Safety
+/// `registry` must be live, `feature` and `event` must lend their bytes for the call, and `on_json` must be safe to
+/// call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_gx_sound_file(
+    registry: &ExtensionRegistry,
+    feature: FfiBytes,
+    event: FfiBytes,
+    index: usize,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (feature, event) = unsafe { (feature.to_string_lossy(), event.to_string_lossy()) };
+        if let Some(file) = registry.gx_sound_file(&feature, &event, index) {
+            let json = serde_json::json!({
+                "package": file.package.to_string_lossy(),
+                "path": file.path,
+                "mime": file.mime,
+                "key": file.key,
+            });
+            report(ctx, on_json, &json.to_string());
+        }
+    });
+}
+
+fn gx_page_style_json(style: &super::registry::GxPageStyle) -> Value {
+    let sheets: Vec<serde_json::Value> = style
+        .sheets
+        .iter()
+        .map(|(path, text)| serde_json::json!({ "path": path, "text": text }))
+        .collect();
+    serde_json::json!({
+        "mod": style.mod_id,
+        "key": style.key,
+        "matches": style.entry.matches,
+        "sheets": sheets,
+    })
+}
+
+/// Calls `on_json` with a JSON array of {"mod","key","matches","sheets":[{"path","text"}]}, the active page styles of
+/// GX mods that go into the document with the URL; with an empty URL, all of them. See
+/// ExtensionRegistry::gx_page_styles().
+///
+/// # Safety
+/// `registry` must be live, `url` and `principal_url` must lend their bytes for the call, and `on_json` must be safe
+/// to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_gx_page_styles(
+    registry: &ExtensionRegistry,
+    url: FfiBytes,
+    principal_url: FfiBytes,
+    is_top_level: bool,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (url, principal_url) = unsafe { (url.to_string_lossy(), principal_url.to_string_lossy()) };
+        let principal_url = (!principal_url.is_empty()).then_some(principal_url.as_str());
+        let styles: Vec<Value> = registry
+            .active_gx_page_styles()
+            .iter()
+            .filter(|style| url.is_empty() || style.applies_to(&url, principal_url, is_top_level))
+            .map(|style| gx_page_style_json(style))
+            .collect();
+        report(ctx, on_json, &Value::Array(styles).to_string());
+    });
+}
+
+/// Whether a page style of GX mods with the match patterns, a JSON array of strings, goes into the document with the URL.
+///
+/// # Safety
+/// `matches_json`, `url` and `principal_url` must lend their bytes for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_gx_page_style_applies(
+    matches_json: FfiBytes,
+    url: FfiBytes,
+    principal_url: FfiBytes,
+    is_top_level: bool,
+) -> bool {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (matches, url, principal_url) = unsafe {
+            (
+                matches_json.to_string_lossy(),
+                url.to_string_lossy(),
+                principal_url.to_string_lossy(),
+            )
+        };
+        let matches: Vec<String> = serde_json::from_str(&matches).unwrap_or_default();
+        let principal_url = (!principal_url.is_empty()).then_some(principal_url.as_str());
+        super::registry::gx_page_style_applies(&matches, &url, principal_url, is_top_level)
+    })
+}
+
+/// Whether the page with the URL may load the file of the GX mod at the path. See
+/// ExtensionRegistry::may_load_gx_web_mod_asset().
+///
+/// # Safety
+/// `registry` must be live, and `mod_id`, `path` and `requester_url` must lend their bytes for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_may_load_gx_web_mod_asset(
+    registry: &ExtensionRegistry,
+    mod_id: FfiBytes,
+    path: FfiBytes,
+    requester_url: FfiBytes,
+) -> bool {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (mod_id, path, requester_url) = unsafe {
+            (
+                mod_id.to_string_lossy(),
+                path.to_string_lossy(),
+                requester_url.to_string_lossy(),
+            )
+        };
+        registry.may_load_gx_web_mod_asset(&mod_id, &path, &requester_url)
+    })
+}
+
+type OnIndexedBytes = unsafe extern "C" fn(ctx: *mut c_void, index: usize, bytes: FfiBytes);
+
+/// Reads the files of the package at the path, by the JSON array of their paths, each if it is no longer than
+/// `max_length`, and calls `on_file` with the index of each that it read. It touches no registry, so it may run on any
+/// thread.
+///
+/// # Safety
+/// `package` and `paths` must lend their bytes for the call, and `on_file` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_read_package_files(
+    package: FfiBytes,
+    paths: FfiBytes,
+    max_length: u64,
+    ctx: *mut c_void,
+    on_file: OnIndexedBytes,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (package, paths) = unsafe { (path_of(package), paths.to_string_lossy()) };
+        let paths: Vec<String> = serde_json::from_str(&paths).unwrap_or_default();
+        for (index, contents) in extension_files::read_files(&package, &paths, max_length)
+            .into_iter()
+            .enumerate()
+        {
+            if let Some(contents) = contents {
+                // SAFETY: The caller says that the callback is safe to call with `ctx`.
+                unsafe { on_file(ctx, index, FfiBytes::from_slice(&contents)) };
+            }
+        }
+    });
+}
+
+/// Calls `on_json` with a JSON array of at most `max` mods that the listing of the GX store's API gives, without those
+/// whose CRX IDs the JSON array `installed` names, or `on_error`.
+///
+/// # Safety
+/// `listing` and `installed` must lend their bytes for the call, and the callbacks must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_parse_gx_store_listing(
+    listing: FfiBytes,
+    installed: FfiBytes,
+    max: usize,
+    ctx: *mut c_void,
+    on_json: OnString,
+    on_error: OnString,
+) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let (listing, installed) = unsafe { (listing.to_string_lossy(), installed.to_string_lossy()) };
+        let installed: Vec<String> = serde_json::from_str(&installed).unwrap_or_default();
+        match gx_mod::parse_store_listing(&listing, &installed, max) {
+            Ok(suggestions) => {
+                let suggestions: Vec<serde_json::Value> = suggestions
+                    .into_iter()
+                    .map(|suggestion| {
+                        serde_json::json!({
+                            "crxId": suggestion.crx_id,
+                            "title": suggestion.title,
+                            "storeUrl": suggestion.store_url,
+                            "coverUrl": suggestion.cover_url,
+                        })
+                    })
+                    .collect();
+                report(ctx, on_json, &serde_json::Value::Array(suggestions).to_string());
+            }
+            Err(error) => report(ctx, on_error, &terminal_text(&error)),
+        }
+    });
+}
+
 /// Calls `on_list` with a JSON array.
 ///
 /// # Safety
@@ -767,6 +1323,8 @@ pub unsafe extern "C" fn web_extensions_registry_installed(
                     "removalPending": state.is_removal_pending,
                     "installTime": extension.install_time,
                     "updateTime": extension.update_time,
+                    "isGxMod": extension.kind == PackageKind::GxMod,
+                    "crxId": gx_mod::crx_id_of(&extension.id),
                 })
             })
             .collect();

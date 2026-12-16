@@ -294,6 +294,10 @@ public:
     bool is_never_rendered() const { return m_is_never_rendered; }
     void set_is_never_rendered(bool is_never_rendered) { m_is_never_rendered = is_never_rendered; }
 
+    // A page of the browser's own that plays sounds with no user activation, such as the sounds of GX mods.
+    bool autoplays_audio() const { return m_autoplays_audio; }
+    void set_autoplays_audio(bool autoplays_audio) { m_autoplays_audio = autoplays_audio; }
+
     // The popup of a WebExtension's toolbar button is browser UI, which script of the popup can always close, and
     // which the browser sizes to fit its content, as the page tells it.
     bool is_extension_popup() const { return m_extension_view_type == WebExtensions::ExtensionViewType::Popup; }
@@ -750,6 +754,7 @@ private:
     bool m_is_scripting_enabled { true };
     bool m_top_level_traversable_is_closable_by_script { true };
     bool m_is_never_rendered { false };
+    bool m_autoplays_audio { false };
     WebExtensions::ExtensionViewType m_extension_view_type { WebExtensions::ExtensionViewType::None };
     Optional<u64> m_extension_tab_id;
     Optional<u64> m_extension_window_id;

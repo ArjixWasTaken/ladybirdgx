@@ -24,6 +24,7 @@
 #include <UI/Qt/PageHost.h>
 #include <UI/Qt/PlainText.h>
 #include <UI/Qt/Tab.h>
+#include <UI/Qt/TabIsland.h>
 #include <UI/Qt/WindowToolbar.h>
 
 #include <QHash>
@@ -65,6 +66,10 @@ class LadybirdButton;
 class TabBarButton;
 class TabCaptureIndicator;
 class TabWidget;
+class SplitGrip;
+class SidebarPanel;
+enum class SplitSide : u8;
+class SplitPageRow;
 class WindowControlsReveal;
 
 static constexpr int TAB_ICON_SIZE = 16;
@@ -103,12 +108,29 @@ public:
     void set_pinned_tabs_in_rows(bool);
     void set_vertical_tabs_position(WebView::VerticalTabsPosition);
     void refresh_tab_layout();
+    // The tabs move to the places that the next layout gives them, as when tabs open and close, rather than jump there.
+    void animate_next_layout() { m_animates_next_layout = true; }
+    bool is_layout_animating() const { return m_layout_animation_progress < 1.0; }
     void did_replace_tab(Tab const& old_tab, Tab& new_tab);
     // After a tab is closed with a click, the tabs keep their width until the pointer leaves the tab bar, so the next
     // close button lands under the pointer.
     void lock_tab_widths();
     void recreate_icons();
     int pinned_tab_count() const;
+
+    // Islands are drawn in the horizontal strip alone. Elsewhere, their tabs show as any others.
+    bool shows_islands() const;
+    // The island that the tab is in, if any.
+    TabIsland const* island_of_tab(int index) const;
+    // Whether the tab is hidden in a collapsed island, of which only the handle shows.
+    bool is_hidden_in_collapsed_island(int index) const;
+    // Where the handle of the island is drawn, in the tab bar's coordinates, if the strip shows it.
+    Optional<QRect> island_handle_rect(u64 island_id) const;
+    Optional<u64> island_handle_at(QPoint) const;
+    // The divider between the two tabs of a split screen in the strip, which ends the split when clicked, as in GX.
+    Optional<QRect> split_divider_rect(u64 split_id) const;
+    Optional<u64> split_divider_at(QPoint) const;
+    Tab* current_tab_before_press() const { return m_current_tab_before_press; }
 
     TabBarButton* tab_close_button(int index) const;
     void set_tab_close_button(int index, TabBarButton*);
@@ -118,6 +140,8 @@ public:
     void update_loading_ring_animation();
     void update_capture_indicators();
     int horizontal_pinned_tabs_width() const;
+    // The width that the horizontal tabs take at most, with the handles of the islands among them.
+    int horizontal_tabs_max_width() const;
     // How far the end of the horizontal tabs is from where it settles, while tabs open and close.
     int horizontal_tabs_end_offset() const;
     // A horizontal tab that closes shrinks away as the others close the gap.
@@ -197,6 +221,7 @@ private:
     void update_layout_animation();
     QRect animated_tab_rect(int index, QRect const& target) const;
     HorizontalTabEndRoom horizontal_tab_end_room(int index) const;
+    HorizontalTabEndRoom settled_horizontal_tab_end_room(int index) const;
 
     // Where the pinned tabs sit in vertical tabs: a grid of tiles when expanded, one icon column when collapsed, and a
     // separator below. Its height is 0 when there's no pinned tab.
@@ -307,6 +332,25 @@ private:
     QFont m_tab_title_texts_font;
     int m_tab_title_texts_dpi { 0 };
     QPointer<Tab> m_pressed_tab;
+    // The tab that was current before a tab was pressed, which the page area shows beside a pressed tab dragged onto it.
+    QPointer<Tab> m_current_tab_before_press;
+    Optional<u64> m_pressed_island;
+    Optional<u64> m_hovered_island;
+    Optional<u64> m_hovered_split_divider;
+    Optional<u64> m_pressed_split_divider;
+    QTimer* m_island_hover_timer { nullptr };
+    bool m_animates_next_layout { false };
+    HorizontalTabEndRoom horizontal_island_room(int index) const;
+    HorizontalTabEndRoom horizontal_island_room_alone(int index) const;
+    int collapsed_island_width(TabIsland const&) const;
+    // The width inside a collapsed island's frame that its handle and name take.
+    int collapsed_island_handle_width(TabIsland const&) const;
+    // A collapsed island still shows the current tab, if it's one of the island's.
+    bool collapsed_island_shows_current_tab(TabIsland const&) const;
+    // The run of tabs of the island that starts at the index, and the frame drawn around it, in the tab bar's
+    // coordinates.
+    int last_index_of_island_run(int first_index) const;
+    Optional<QRectF> island_frame_rect(int first_index, int last_index) const;
     QPoint m_position_in_selected_tab_while_dragging;
     QPoint m_drag_start_position;
     // NB: A tab is dragged within its strip without a drag and drop session. It is drawn as a card that slides along the
@@ -352,6 +396,8 @@ public:
     // Has the page area show the page of a tab, or nothing. Until that page has a frame, the page area goes on
     // showing the page it shows now, for a short time.
     void show_page_of(Tab*);
+    // Shows a view that is no tab's own, such as the shared new tab page of the window.
+    void show_view(WebContentView&);
     PageHost const& page_host() const { return *m_page_host; }
 
     WindowToolbar& toolbar() const { return *m_toolbar; }
@@ -365,6 +411,13 @@ public:
     void set_tab_icon(int index, QIcon const& icon);
 
     void set_tab_bar_visible(bool visible);
+    // A column of the window's own, such as the GX sidebar, beside the page and below the tab strip. It hides with the
+    // rest of the chrome, as when the page is fullscreen.
+    void set_leading_rail(QWidget*);
+    // The panel beside the rail, which lies over the page unless it is pinned. See SidebarPanel.
+    void set_sidebar_panel(SidebarPanel*);
+    bool sidebar_panel_lies_over_page() const;
+    void update_page_overlays() { update_vertical_tabs_content_overlay(); }
 
     enum class NotificationBarSlot : u8 {
         SandboxOff,
@@ -383,6 +436,39 @@ public:
     void set_vertical_tabs_expanded(bool);
     void set_vertical_tabs_expand_on_hover(bool);
     Function<void()> on_vertical_tabs_toggle_requested;
+
+    // The split screens of the window's tabs, each with how much of the page area its left tab takes. See
+    // BrowserWindow::create_split().
+    HashMap<u64, float>& splits() { return m_splits; }
+    // The two tabs that the page area shows side by side while one of them is current, and how much of it the left takes.
+    struct SplitPanes {
+        Tab* left { nullptr };
+        Tab* right { nullptr };
+        float fraction { 0.5f };
+    };
+    Optional<SplitPanes> split_of(Tab const&) const;
+    // Whether the page area shows the tab now, alone or beside the other tab of its split screen.
+    bool shows_page_of(Tab const&) const;
+    // Shows the current tab alone, or beside the other tab of its split screen, as the window's splits now have it.
+    void update_split();
+    Optional<SplitPanes> const& shown_split() const { return m_shown_split; }
+    WindowToolbar* split_toolbar() const { return m_split_toolbar; }
+    // The grip between the panes was dragged to the fraction, or asked to swap the panes or to end the split.
+    Function<void(float)> on_split_fraction_changed;
+    Function<void()> on_swap_split;
+    Function<void()> on_end_split;
+    // The tabs of a split screen are given by the divider between them in the tab bar, which ends the split.
+    Function<void(u64)> on_split_divider_clicked;
+
+    // The islands of the window's tabs, which its window keeps together. See TabIsland.
+    HashMap<u64, TabIsland>& islands() { return m_islands; }
+    TabIsland const* island(u64 id) const;
+    // A click on an island's handle, and a request for its menu below the handle, which is given in the tab bar's
+    // coordinates.
+    Function<void(u64)> on_island_handle_clicked;
+    Function<void(u64, QRect)> on_island_menu_requested;
+    // The pointer rested on an island's handle, which opens its menu, as in GX.
+    Function<void(u64)> on_island_handle_hovered;
     // How strongly the vertical tabs' titles show, which they don't for long once the sidebar starts to collapse.
     qreal vertical_tab_title_opacity() const;
     bool vertical_tabs_are_toggling() const { return m_vertical_tabs_toggling; }
@@ -484,6 +570,14 @@ private:
     void toggle_window_maximized();
     bool start_window_move();
     void accept_tab_drag(QDragMoveEvent*, QWidget* target);
+    // The side of the page area that the dragged tab would take if dropped at the position, and the tab it would show
+    // beside. See SplitDropZone.
+    struct SplitDrop {
+        SplitSide side;
+        QPointer<Tab> beside;
+    };
+    Optional<SplitDrop> split_drop_at(QWidget const& target, QPoint position);
+    void hide_split_drop_zone();
     void accept_tab_drop(QDropEvent*, int index);
 
     TabBar* m_tab_bar { nullptr };
@@ -496,6 +590,7 @@ private:
     void forget_view_of(Tab&);
     QToolButton* m_new_tab_button { nullptr };
     QToolButton* m_all_tabs_button { nullptr };
+    WebView::IsPrivate m_is_private { WebView::IsPrivate::No };
     bool m_show_all_tabs_button { true };
     ChromeHeaderButton* m_bookmarks_menu_button { nullptr };
     QMenu* m_bookmarks_menu { nullptr };
@@ -520,6 +615,31 @@ private:
     QBoxLayout* m_notification_bar_column_layout { nullptr };
     Array<NotificationBar*, 2> m_notification_bars {};
     QWidget* m_page_column { nullptr };
+    QPointer<QWidget> m_leading_rail;
+    QPointer<SidebarPanel> m_sidebar_panel;
+    QWidget* m_sidebar_panel_stand_in { nullptr };
+    QWidget* m_sidebar_panel_strip_stand_in { nullptr };
+    int m_sidebar_panel_strip_leading_room { 0 };
+    void update_sidebar_panel_strip_stand_in();
+    bool m_sidebar_panel_is_in_layout { false };
+    bool sidebar_panel_belongs_in_layout() const;
+    void sidebar_panel_placement_changed();
+    void place_sidebar_panel_over_page();
+    HashMap<u64, TabIsland> m_islands;
+    HashMap<u64, float> m_splits;
+    // The split screen that the page area shows now, its right pane, the host of that pane's page, and the left pane's
+    // toolbar. See update_split().
+    Optional<SplitPanes> m_shown_split;
+    SplitPageRow* m_page_row { nullptr };
+    QWidget* m_split_pane { nullptr };
+    QPointer<Tab> m_split_pane_tab;
+    OwnPtr<PageHost> m_split_page_host;
+    WindowToolbar* m_split_toolbar { nullptr };
+    SplitGrip* m_split_grip { nullptr };
+    SplitGrip* m_split_gap_handle { nullptr };
+    void show_split_pane_tab(Tab*);
+    Tab* split_pane_tab_of(QObject*) const;
+    void ensure_split_toolbar();
     QWidget* m_toolbar_placeholder { nullptr };
     bool m_toolbar_follows_page_column { false };
     QWidget* m_tab_bar_row { nullptr };

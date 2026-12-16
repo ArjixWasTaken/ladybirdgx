@@ -23,6 +23,7 @@
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/Settings.h>
+#include <LibWebView/SidebarItems.h>
 #include <LibWebView/Utilities.h>
 
 namespace WebView {
@@ -35,6 +36,16 @@ static constexpr auto LANGUAGES_KEY = "languages"sv;
 static constexpr auto TRANSLATION_PREFERS_HIGHER_QUALITY_KEY = "translationPrefersHigherQuality"sv;
 
 static constexpr auto APPEARANCE_KEY = "appearance"sv;
+static constexpr auto SIDEBAR_KEY = "sidebar"sv;
+static constexpr auto SIDEBAR_ITEMS_KEY = "items"sv;
+static constexpr auto SIDEBAR_CUSTOM_SITES_KEY = "customSites"sv;
+static constexpr auto SIDEBAR_ITEM_ID_KEY = "id"sv;
+static constexpr auto SIDEBAR_ITEM_ENABLED_KEY = "enabled"sv;
+static constexpr auto SIDEBAR_ITEM_PANEL_WIDTH_KEY = "panelWidth"sv;
+static constexpr auto SIDEBAR_ITEM_PINNED_KEY = "pinned"sv;
+static constexpr auto SIDEBAR_SITE_NAME_KEY = "name"sv;
+static constexpr auto SIDEBAR_SITE_URL_KEY = "url"sv;
+static constexpr auto SIDEBAR_PLAYER_SERVICE_KEY = "playerService"sv;
 static constexpr auto SHOW_ALL_TABS_BUTTON_KEY = "showAllTabsButton"sv;
 static constexpr auto SHOW_SIDEBAR_BUTTON_KEY = "showSidebarButton"sv;
 static constexpr auto SHOW_HOME_BUTTON_KEY = "showHomeButton"sv;
@@ -71,6 +82,7 @@ static constexpr auto EVERYTHING_IN_SIDEBAR_KEY = "everythingInSidebar"sv;
 static constexpr auto DISCARD_HIDDEN_TABS_AFTER_MINUTES_KEY = "discardHiddenTabsAfterMinutes"sv;
 static constexpr auto TAB_PROCESSES_KEY = "tabProcesses"sv;
 static constexpr auto KEEP_SPARE_WEB_CONTENT_PROCESS_KEY = "keepSpareWebContentProcess"sv;
+static constexpr auto AUTO_CREATE_TAB_ISLANDS_KEY = "autoCreateTabIslands"sv;
 
 static constexpr auto BROWSING_BEHAVIOR_KEY = "browsingBehavior"sv;
 static constexpr auto ENABLE_AUTOSCROLL_KEY = "enableAutoscroll"sv;
@@ -515,6 +527,9 @@ void Settings::load_from_json(JsonValue const& json_value)
     if (auto appearance = json.get(APPEARANCE_KEY); appearance.has_value())
         m_appearance = parse_appearance(*appearance);
 
+    if (auto sidebar = json.get(SIDEBAR_KEY); sidebar.has_value())
+        m_sidebar = parse_sidebar(*sidebar);
+
     if (auto content_settings = json.get(CONTENT_SETTINGS_KEY); content_settings.has_value())
         m_content_settings = parse_content_settings(*content_settings);
 
@@ -697,6 +712,7 @@ void Settings::replace_with_json(JsonValue const& json, PersistChange persist_ch
     auto restore_previous_session_changed = changed(RESTORE_PREVIOUS_SESSION_KEY);
     auto languages_changed = changed(LANGUAGES_KEY);
     auto appearance_changed = changed(APPEARANCE_KEY);
+    auto sidebar_settings_changed = changed(SIDEBAR_KEY);
     auto content_settings_changed = changed(CONTENT_SETTINGS_KEY);
     auto tab_settings_changed = changed(TAB_SETTINGS_KEY);
     auto browsing_behavior_changed = changed(BROWSING_BEHAVIOR_KEY);
@@ -723,6 +739,8 @@ void Settings::replace_with_json(JsonValue const& json, PersistChange persist_ch
             observer.languages_changed();
         if (appearance_changed)
             observer.appearance_changed();
+        if (sidebar_settings_changed)
+            observer.sidebar_settings_changed();
         if (content_settings_changed)
             observer.content_settings_changed();
         if (tab_settings_changed)
@@ -834,6 +852,7 @@ void Settings::reset_to_defaults()
 
     m_new_tab_page_url = default_new_tab_page_url();
     m_languages = Web::default_preferred_languages();
+    m_sidebar = default_sidebar();
 
     for (auto const& variable : config_variable_definitions()) {
         m_config_variables[static_cast<size_t>(variable.id)] = variable.default_value;
@@ -917,6 +936,31 @@ JsonValue Settings::serialize_json() const
     appearance.set(COLOR_THEME_KEY, color_theme_to_string(m_appearance.color_theme));
     settings.set(APPEARANCE_KEY, move(appearance));
 
+    JsonArray sidebar_items;
+    for (auto const& item : m_sidebar.items) {
+        JsonObject object;
+        object.set(SIDEBAR_ITEM_ID_KEY, item.id);
+        object.set(SIDEBAR_ITEM_ENABLED_KEY, item.enabled);
+        if (item.panel_width.has_value())
+            object.set(SIDEBAR_ITEM_PANEL_WIDTH_KEY, *item.panel_width);
+        object.set(SIDEBAR_ITEM_PINNED_KEY, item.pinned);
+        sidebar_items.must_append(move(object));
+    }
+    JsonArray sidebar_sites;
+    for (auto const& site : m_sidebar.custom_sites) {
+        JsonObject object;
+        object.set(SIDEBAR_ITEM_ID_KEY, site.id);
+        object.set(SIDEBAR_SITE_NAME_KEY, site.name);
+        object.set(SIDEBAR_SITE_URL_KEY, site.url.serialize());
+        sidebar_sites.must_append(move(object));
+    }
+    JsonObject sidebar;
+    sidebar.set(SIDEBAR_ITEMS_KEY, move(sidebar_items));
+    sidebar.set(SIDEBAR_CUSTOM_SITES_KEY, move(sidebar_sites));
+    if (m_sidebar.player_service.has_value())
+        sidebar.set(SIDEBAR_PLAYER_SERVICE_KEY, *m_sidebar.player_service);
+    settings.set(SIDEBAR_KEY, move(sidebar));
+
     JsonObject zoom_per_host;
     for (auto const& [host, zoom_level] : m_content_settings.zoom_per_host)
         zoom_per_host.set(host, zoom_level);
@@ -943,6 +987,7 @@ JsonValue Settings::serialize_json() const
     tab_settings.set(DISCARD_HIDDEN_TABS_AFTER_MINUTES_KEY, m_tab_settings.discard_hidden_tabs_after_minutes);
     tab_settings.set(TAB_PROCESSES_KEY, tab_processes_to_string(m_tab_settings.tab_processes));
     tab_settings.set(KEEP_SPARE_WEB_CONTENT_PROCESS_KEY, m_tab_settings.keep_spare_web_content_process);
+    tab_settings.set(AUTO_CREATE_TAB_ISLANDS_KEY, m_tab_settings.auto_create_tab_islands);
     settings.set(TAB_SETTINGS_KEY, move(tab_settings));
 
     JsonObject browsing_behavior;
@@ -1274,6 +1319,196 @@ void Settings::set_appearance(Appearance appearance)
         observer.appearance_changed();
 }
 
+SidebarItemState const* SidebarSettings::item(StringView id) const
+{
+    for (auto const& item : items) {
+        if (item.id == id)
+            return &item;
+    }
+    return nullptr;
+}
+
+SidebarItemState* SidebarSettings::item(StringView id)
+{
+    for (auto& item : items) {
+        if (item.id == id)
+            return &item;
+    }
+    return nullptr;
+}
+
+CustomSidebarSite const* SidebarSettings::custom_site(StringView id) const
+{
+    for (auto const& site : custom_sites) {
+        if (site.id == id)
+            return &site;
+    }
+    return nullptr;
+}
+
+bool SidebarSettings::is_enabled(StringView id) const
+{
+    auto const* state = item(id);
+    return state && state->enabled;
+}
+
+Optional<URL::URL> SidebarSettings::panel_url(StringView id) const
+{
+    if (auto const* site = custom_site(id))
+        return site->url;
+    if (id == SIDEBAR_PLAYER_ID) {
+        if (auto service = player_service.has_value() ? sidebar_music_service(*player_service) : OptionalNone {}; service.has_value())
+            return URL::Parser::basic_parse(service->url);
+        return {};
+    }
+    if (auto catalogue_item = sidebar_catalogue_item(id); catalogue_item.has_value() && catalogue_item->is_web_panel())
+        return URL::Parser::basic_parse(catalogue_item->url);
+    return {};
+}
+
+String SidebarSettings::add_custom_site(String name, URL::URL url)
+{
+    // NB: An id is never used twice, so the settings of a removed site never pass to another.
+    u64 next = 1;
+    for (auto const& site : custom_sites) {
+        if (auto number = site.id.bytes_as_string_view().substring_view(CUSTOM_SIDEBAR_SITE_ID_PREFIX.length()).to_number<u64>(); number.has_value())
+            next = max(next, *number + 1);
+    }
+    auto id = MUST(String::formatted("{}{}", CUSTOM_SIDEBAR_SITE_ID_PREFIX, next));
+    custom_sites.append({ .id = id, .name = move(name), .url = move(url) });
+    items.append({ .id = id, .enabled = true, .panel_width = {}, .pinned = false });
+    return id;
+}
+
+void SidebarSettings::remove_custom_site(StringView id)
+{
+    custom_sites.remove_all_matching([&](auto const& site) { return site.id == id; });
+    items.remove_all_matching([&](auto const& item) { return item.id == id; });
+}
+
+void SidebarSettings::normalize()
+{
+    if (player_service.has_value() && !sidebar_music_service(*player_service).has_value())
+        player_service.clear();
+
+    // Sites that the user added are kept only while they are http(s) pages.
+    custom_sites.remove_all_matching([](auto const& site) {
+        return !site.id.bytes_as_string_view().starts_with(CUSTOM_SIDEBAR_SITE_ID_PREFIX) || !first_is_one_of(site.url.scheme(), "http"sv, "https"sv);
+    });
+
+    HashTable<String> seen;
+    items.remove_all_matching([&](auto const& item) {
+        auto known = sidebar_catalogue_item(item.id).has_value() || custom_site(item.id);
+        return !known || seen.set(item.id) != HashSetResult::InsertedNewEntry;
+    });
+    for (auto& item : items) {
+        if (item.panel_width.has_value())
+            item.panel_width = clamp(*item.panel_width, MINIMUM_PANEL_WIDTH, MAXIMUM_PANEL_WIDTH);
+    }
+
+    // NB: A built-in item that the settings don't list yet, as one added in a later version, joins after the items of its
+    //     section, or at the end.
+    for (auto const& catalogue_item : sidebar_catalogue()) {
+        if (seen.contains(catalogue_item.id))
+            continue;
+        auto id = MUST(String::from_utf8(catalogue_item.id));
+        SidebarItemState state { .id = id, .enabled = catalogue_item.enabled_by_default, .panel_width = {}, .pinned = false };
+        Optional<size_t> after;
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (auto other = sidebar_catalogue_item(items[i].id); other.has_value() && other->section == catalogue_item.section)
+                after = i;
+        }
+        if (after.has_value())
+            items.insert(*after + 1, move(state));
+        else
+            items.append(move(state));
+        seen.set(id);
+    }
+    for (auto const& site : custom_sites) {
+        if (!seen.contains(site.id))
+            items.append({ .id = site.id, .enabled = true, .panel_width = {}, .pinned = false });
+    }
+
+    // The items keep to the order of their sections, and their own order within one. Settings from before the browser's
+    // tools had a section of their own listed them first.
+    auto section_of = [&](SidebarItemState const& item) {
+        auto catalogue_item = sidebar_catalogue_item(item.id);
+        return catalogue_item.has_value() ? catalogue_item->section : SidebarSection::CustomWebsites;
+    };
+    Vector<SidebarSection> sections;
+    for (auto const& item : items)
+        sections.append(section_of(item));
+    Vector<SidebarItemState> ordered;
+    ordered.ensure_capacity(items.size());
+    for (auto section = to_underlying(SidebarSection::GXFeatures); section <= to_underlying(SidebarSection::Browser); ++section) {
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (to_underlying(sections[i]) == section)
+                ordered.unchecked_append(move(items[i]));
+        }
+    }
+    items = move(ordered);
+}
+
+SidebarSettings Settings::default_sidebar()
+{
+    SidebarSettings sidebar;
+    sidebar.normalize();
+    return sidebar;
+}
+
+SidebarSettings Settings::parse_sidebar(JsonValue const& settings)
+{
+    SidebarSettings sidebar;
+    if (settings.is_object()) {
+        auto const& object = settings.as_object();
+        if (auto sites = object.get_array(SIDEBAR_CUSTOM_SITES_KEY); sites.has_value()) {
+            sites->for_each([&](JsonValue const& value) {
+                if (!value.is_object())
+                    return;
+                auto id = value.as_object().get_string(SIDEBAR_ITEM_ID_KEY);
+                auto name = value.as_object().get_string(SIDEBAR_SITE_NAME_KEY);
+                auto url = value.as_object().get_string(SIDEBAR_SITE_URL_KEY);
+                if (!id.has_value() || !url.has_value())
+                    return;
+                auto parsed_url = URL::Parser::basic_parse(*url);
+                if (!parsed_url.has_value())
+                    return;
+                sidebar.custom_sites.append({ .id = *id, .name = name.value_or({}), .url = parsed_url.release_value() });
+            });
+        }
+        if (auto service = object.get_string(SIDEBAR_PLAYER_SERVICE_KEY); service.has_value())
+            sidebar.player_service = *service;
+        if (auto items = object.get_array(SIDEBAR_ITEMS_KEY); items.has_value()) {
+            items->for_each([&](JsonValue const& value) {
+                if (!value.is_object())
+                    return;
+                auto const& item = value.as_object();
+                auto id = item.get_string(SIDEBAR_ITEM_ID_KEY);
+                if (!id.has_value())
+                    return;
+                SidebarItemState state { .id = *id, .enabled = item.get_bool(SIDEBAR_ITEM_ENABLED_KEY).value_or(false), .panel_width = {}, .pinned = item.get_bool(SIDEBAR_ITEM_PINNED_KEY).value_or(false) };
+                if (auto width = item.get_integer<u16>(SIDEBAR_ITEM_PANEL_WIDTH_KEY); width.has_value())
+                    state.panel_width = *width;
+                sidebar.items.append(move(state));
+            });
+        }
+    }
+    sidebar.normalize();
+    return sidebar;
+}
+
+void Settings::set_sidebar(SidebarSettings sidebar)
+{
+    sidebar.normalize();
+    if (sidebar == m_sidebar)
+        return;
+    m_sidebar = move(sidebar);
+    persist_settings();
+
+    for (auto& observer : m_observers)
+        observer.sidebar_settings_changed();
+}
+
 ContentSettings Settings::parse_content_settings(JsonValue const& settings)
 {
     if (!settings.is_object())
@@ -1492,6 +1727,8 @@ TabSettings Settings::parse_tab_settings(JsonValue const& settings)
     }
     if (auto keep_spare_web_content_process = settings.as_object().get_bool(KEEP_SPARE_WEB_CONTENT_PROCESS_KEY); keep_spare_web_content_process.has_value())
         tab_settings.keep_spare_web_content_process = *keep_spare_web_content_process;
+    if (auto auto_create_tab_islands = settings.as_object().get_bool(AUTO_CREATE_TAB_ISLANDS_KEY); auto_create_tab_islands.has_value())
+        tab_settings.auto_create_tab_islands = *auto_create_tab_islands;
 
     return tab_settings;
 }

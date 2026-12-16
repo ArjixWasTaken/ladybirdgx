@@ -835,7 +835,7 @@ void WebContentClient::did_lose_process()
             lost.view_id = view.view_id();
             // NB: The background page of a WebExtension has no tab to show a crash screen in, and its extension
             //     starts it again.
-            lost.shows_crash_screen = !view.owner_view_id().has_value() && !view.is_extension_background_page();
+            lost.shows_crash_screen = !view.owner_view_id().has_value() && !view.is_extension_background_page() && !view.is_gx_mod_sounds_page();
         }
         lost_pages.append(move(lost));
         return IterationDecision::Continue;

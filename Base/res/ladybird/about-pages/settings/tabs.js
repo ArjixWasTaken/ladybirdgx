@@ -8,12 +8,15 @@ const showBookmarksBar = document.querySelector("#show-bookmarks-bar");
 const discardHiddenTabsAfter = document.querySelector("#discard-hidden-tabs-after");
 const tabProcesses = document.querySelector("#tab-processes");
 const keepSpareWebContentProcess = document.querySelector("#keep-spare-web-content-process");
+const autoCreateTabIslands = document.querySelector("#auto-create-tab-islands");
 
 let TAB_SETTINGS = {};
 
 const updateVerticalTabsDependentSettings = () => {
     const verticalTabsEnabled = !!TAB_SETTINGS.verticalTabsEnabled && !tabLayoutGroup.classList.contains("hidden");
     horizontalTabMinWidthPreset.parentElement.classList.toggle("hidden", verticalTabsEnabled);
+    // NB: Tab islands show in the horizontal tab strip alone.
+    autoCreateTabIslands.parentElement.classList.toggle("hidden", verticalTabsEnabled);
     verticalTabsExpandOnHover.parentElement.classList.toggle("hidden", !verticalTabsEnabled);
     showSidebarButtonGroup.classList.toggle("hidden", !verticalTabsEnabled);
     // With everything in the sidebar, the sidebar is always on the left.
@@ -58,6 +61,7 @@ const loadSettings = settings => {
     discardHiddenTabsAfter.value = discardMinutes;
     tabProcesses.value = TAB_SETTINGS.tabProcesses || "perOrigin";
     keepSpareWebContentProcess.checked = TAB_SETTINGS.keepSpareWebContentProcess ?? false;
+    autoCreateTabIslands.checked = TAB_SETTINGS.autoCreateTabIslands ?? true;
     updateVerticalTabsDependentSettings();
 };
 
@@ -97,6 +101,11 @@ discardHiddenTabsAfter.addEventListener("change", () => {
 
 tabProcesses.addEventListener("change", () => {
     TAB_SETTINGS.tabProcesses = tabProcesses.value;
+    saveTabSettings();
+});
+
+autoCreateTabIslands.addEventListener("change", () => {
+    TAB_SETTINGS.autoCreateTabIslands = autoCreateTabIslands.checked;
     saveTabSettings();
 });
 

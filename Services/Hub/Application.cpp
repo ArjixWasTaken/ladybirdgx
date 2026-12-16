@@ -14,14 +14,26 @@
 #include <LibCore/EventLoop.h>
 #include <LibIPC/Decoder.h>
 #include <LibURL/URL.h>
+#include <LibWebView/CrashReportStore.h>
 #include <LibWebView/Extension.h>
 #include <LibWebView/ExtensionRegistry.h>
+#include <LibWebView/ReportSubmission.h>
 #include <LibWebView/UpdateCheck.h>
 #include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
 
 namespace Hub {
+
+Application::Application()
+{
+    // A report sent from about:crashes opens as an issue on the fork's repository, beside the folder that holds its
+    // files.
+    WebView::ReportSubmission::set_export_handler([this](URL::URL const& issue, ByteString const& directory) {
+        open_url_in_new_tab(issue, Web::HTML::ActivateTab::Yes);
+        (void)WebView::CrashReportStore::show_path(directory);
+    });
+}
 
 void Application::create_platform_arguments(Core::ArgsParser& args_parser)
 {
@@ -148,6 +160,24 @@ void Application::ui_did_start()
 void Application::extensions_did_change()
 {
     send_extension_actions_to_ui();
+}
+
+void Application::gx_appearance_did_change()
+{
+    if (auto* ui = ConnectionFromUI::the())
+        ui->async_gx_appearance_changed(gx_appearance());
+}
+
+void Application::gx_mod_features_did_change()
+{
+    if (auto* ui = ConnectionFromUI::the())
+        ui->async_gx_mod_features_changed(gx_mod_features());
+}
+
+void Application::gx_mod_music_levels_did_change(Vector<u8> levels)
+{
+    if (auto* ui = ConnectionFromUI::the())
+        ui->async_gx_mod_music_levels(move(levels));
 }
 
 void Application::show_extension_install_prompt(WebView::ExtensionInstallPrompt const& prompt)

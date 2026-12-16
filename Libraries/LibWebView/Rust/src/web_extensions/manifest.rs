@@ -1332,6 +1332,9 @@ pub fn is_valid_extension_id(id: &str) -> bool {
 /// The end of the IDs that the browser makes for extensions that declare none, which no manifest may declare.
 pub const UNDECLARED_ID_SUFFIX: &str = "@unpacked-extension";
 
+/// The end of the IDs that GX mods get from their keys, which no manifest may declare. See gx_mod.rs.
+pub const CRX_KEY_ID_SUFFIX: &str = "@crx";
+
 /// The ID that the manifest's JSON object declares, if any, which needs none of its messages.
 pub fn declared_id(object: &Map<String, Value>) -> Result<Option<String>> {
     read_declared_id(&Reader::new(object, ""))
@@ -1368,6 +1371,12 @@ fn read_declared_id(reader: &Reader<'_>) -> Result<Option<String>> {
         return Err(ManifestError::new(
             gecko.key_path("id"),
             format!("IDs that end with \"{UNDECLARED_ID_SUFFIX}\" are for extensions that declare none"),
+        ));
+    }
+    if id.as_ref().is_some_and(|id| id.ends_with(CRX_KEY_ID_SUFFIX)) {
+        return Err(ManifestError::new(
+            gecko.key_path("id"),
+            format!("IDs that end with \"{CRX_KEY_ID_SUFFIX}\" are for mods, which get them from their keys"),
         ));
     }
     // NB: The ID that an extension is bound to is the one the manifest declares, before its messages fill it in.
@@ -2272,6 +2281,12 @@ mod tests {
                 .message
                 .contains("@unpacked-extension")
         );
+        // NB: Only mods have IDs that end with "@crx", which they get from their keys, so no package may pose as one.
+        let object = parse_json(
+            r#"{ "browser_specific_settings": { "gecko": { "id": "iajhnnicpkigbcgacemjglkopjpiogak@crx" } } }"#,
+        )
+        .unwrap();
+        assert!(declared_id(&object).unwrap_err().message.contains("@crx"));
         let object =
             parse_json(r#"{ "browser_specific_settings": { "gecko": { "id": "__MSG_id__@example.com" } } }"#).unwrap();
         assert_eq!(

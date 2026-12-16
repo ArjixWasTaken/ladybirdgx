@@ -120,7 +120,16 @@ void SystemAppearance::apply_color_theme(WebView::ColorTheme theme)
     if (theme == m_color_theme)
         return;
     m_color_theme = theme;
-    Theme::set_color_theme(theme);
+    Theme::set_color_theme(m_color_theme, m_mod_theme);
+    notify_widgets_of_palette_change();
+}
+
+void SystemAppearance::apply_mod_theme(Optional<Theme::ModTheme> mod_theme)
+{
+    if (mod_theme == m_mod_theme)
+        return;
+    m_mod_theme = move(mod_theme);
+    Theme::set_color_theme(m_color_theme, m_mod_theme);
     notify_widgets_of_palette_change();
 }
 

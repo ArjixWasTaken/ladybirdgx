@@ -39,6 +39,7 @@
 #include <LibWebView/ReportSubmission.h>
 #include <UI/Qt/BackgroundTabLoader.h>
 #include <UI/Qt/BookmarksPage.h>
+#include <UI/Qt/ModSounds.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/SystemAppearance.h>
 #if defined(AK_OS_MACOS)
@@ -69,8 +70,11 @@
 #include <UI/Qt/EventLoopImplementationQt.h>
 #include <UI/Qt/ExtensionWindow.h>
 #include <UI/Qt/ExternalURLHandler.h>
+#include <UI/Qt/GXCursors.h>
+#include <UI/Qt/GXModState.h>
 #include <UI/Qt/HistoryPage.h>
 #include <UI/Qt/Menu.h>
+#include <UI/Qt/NewTabPage.h>
 #include <UI/Qt/PageCard.h>
 #include <UI/Qt/PictureInPictureWindow.h>
 #include <UI/Qt/PlainText.h>
@@ -769,6 +773,8 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
     m_hub_connection->did_initialize();
 
     m_settings = make<WebView::Settings>(WebView::Settings::create_from_json(TRY(JsonValue::from_string(state.settings_json))));
+    m_gx_appearance = move(state.gx_appearance);
+    GXModState::the().set_features(state.gx_mod_features);
     create_session_store(state.data_directory, state.persists_sessions);
     create_history_store(state.data_directory, state.uses_sql_database);
     m_bookmark_store = make<BookmarkStore>(BookmarkStore::create(LexicalPath::join(state.config_directory, "Bookmarks.json"sv).string(), *m_favicon_store));
@@ -803,6 +809,12 @@ ErrorOr<void> Application::connect_to_hub(Main::Arguments const& arguments)
         .scripting_enabled = state.scripting_enabled,
         .blocks_pop_ups = state.blocks_pop_ups,
         .devtools_enabled = state.devtools_enabled,
+    });
+
+    // A report that the user sends opens as an issue on the fork's repository, beside the folder that holds its files.
+    WebView::ReportSubmission::set_export_handler([this](URL::URL const& issue, ByteString const& directory) {
+        open_url_in_new_tab(issue, Web::HTML::ActivateTab::Yes, {}, WebView::IsPrivate::No);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromUtf8(directory.characters(), static_cast<qsizetype>(directory.length()))));
     });
 
     WebView::ReportSubmission::set_post_function([](auto const& url, auto headers, auto body, auto on_response) -> Function<void()> {
@@ -1119,6 +1131,73 @@ void Application::show_process_manager()
     m_process_manager_window->activateWindow();
 }
 
+static Optional<QColor> color_of_hsl(JsonValue const& value)
+{
+    if (!value.is_object())
+        return {};
+    auto const& object = value.as_object();
+    auto hue = object.get_double_with_precision_loss("h"sv);
+    auto saturation = object.get_double_with_precision_loss("s"sv);
+    auto lightness = object.get_double_with_precision_loss("l"sv);
+    if (!hue.has_value() || !saturation.has_value() || !lightness.has_value())
+        return {};
+    auto unit = [](double value) { return clamp(value, 0.0, 1.0); };
+    return QColor::fromHslF(unit(fmod(fmod(*hue, 360.0) + 360.0, 360.0) / 360.0), unit(*saturation / 100.0), unit(*lightness / 100.0));
+}
+
+Optional<Theme::ModTheme> Application::gx_mod_theme()
+{
+    auto const& appearance = gx_appearance();
+    if (!appearance.is_object())
+        return {};
+    auto theme = appearance.as_object().get("theme"sv);
+    if (!theme.has_value() || !theme->is_object())
+        return {};
+    auto colors_of = [&](StringView mode) -> Optional<Theme::ModThemeColors> {
+        auto colors = theme->as_object().get(mode);
+        if (!colors.has_value() || !colors->is_object())
+            return {};
+        auto accent = color_of_hsl(colors->as_object().get("accent"sv).value_or({}));
+        auto secondary_base = color_of_hsl(colors->as_object().get("secondaryBase"sv).value_or({}));
+        if (!accent.has_value() || !secondary_base.has_value())
+            return {};
+        return Theme::ModThemeColors { *accent, *secondary_base };
+    };
+    auto light = colors_of("light"sv);
+    auto dark = colors_of("dark"sv);
+    if (!light.has_value() || !dark.has_value())
+        return {};
+    return Theme::ModTheme { *light, *dark };
+}
+
+void Application::apply_gx_mod_sounds()
+{
+    auto is_on = [](StringView key) {
+        auto const& appearance = gx_appearance();
+        if (!appearance.is_object())
+            return false;
+        auto sounds = appearance.as_object().get("sounds"sv);
+        return sounds.has_value() && sounds->is_object() && sounds->as_object().get_bool(key).value_or(false);
+    };
+    ModSounds::the().set_active(is_on("music"sv), is_on("browser"sv), is_on("keyboard"sv));
+}
+
+void Application::apply_gx_mod_cursors()
+{
+    auto const& appearance = gx_appearance();
+    auto cursors = appearance.is_object() ? appearance.as_object().get("cursors"sv) : Optional<JsonValue const&> {};
+    GXCursors::the().appearance_changed(cursors.has_value() ? *cursors : JsonValue {});
+}
+
+void Application::set_gx_appearance(JsonValue appearance)
+{
+    m_gx_appearance = move(appearance);
+    SystemAppearance::the().apply_mod_theme(gx_mod_theme());
+    apply_gx_mod_sounds();
+    apply_gx_mod_cursors();
+    NewTabPage::wallpaper_changed();
+}
+
 void Application::initialize_platform_actions(PageOptions const& options)
 {
     if (auto* hub = HubConnection::the_if_connected())
@@ -1154,6 +1233,9 @@ void Application::initialize_platform_actions(PageOptions const& options)
     });
     m_web_ui_pages->register_page("version"_string, "Version"_string, [](u64 web_ui_id, WebView::IsPrivate) -> NonnullOwnPtr<WebUIPage> {
         return make<VersionPage>(web_ui_id);
+    });
+    m_web_ui_pages->register_page("newtab"_string, "New Tab"_string, [](u64 web_ui_id, WebView::IsPrivate is_private) -> NonnullOwnPtr<WebUIPage> {
+        return make<NewTabPage>(web_ui_id, is_private);
     });
 
     if (m_application) {
@@ -1889,6 +1971,9 @@ Tab* Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
 
     QPointer<Tab> tab_to_activate;
     i64 restored_tab_index = 0;
+    Vector<Tab*> reopened_tabs;
+    Vector<Optional<SessionTabIsland>> reopened_islands;
+    Vector<Optional<SessionTabSplit>> reopened_splits;
     for (auto& closed_tab : unit.tabs) {
         auto location = next_insertion_index.has_value() ? BrowserWindow::TabLocation::at_index(*next_insertion_index) : BrowserWindow::TabLocation::end();
         Optional<SessionStore::ReopenedTab> reopened;
@@ -1911,8 +1996,17 @@ Tab* Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
                 pinned_index = static_cast<int>(*unit.source_tab_index);
             window->pin_tab(tab, pinned_index);
         }
+        reopened_tabs.append(&tab);
+        reopened_islands.append(closed_tab.island);
+        reopened_splits.append(closed_tab.split);
         ++restored_tab_index;
     }
+
+    // A closed window comes back with its islands, and a closed tab rejoins its island if its window still has it.
+    window->restore_islands(reopened_tabs, reopened_islands, unit.was_window ? BrowserWindow::MayRecreateIslands::Yes : BrowserWindow::MayRecreateIslands::No);
+    // A split needs both of its tabs, which only a closed window brings back together.
+    if (unit.was_window)
+        window->restore_splits(reopened_tabs, reopened_splits);
 
     // Pinning a reopened tab can move it, so its index is resolved only now.
     if (tab_to_activate) {
@@ -2567,7 +2661,7 @@ void Application::open_url_in_new_tab(URL::URL const& url, Web::HTML::ActivateTa
         return;
     }
 
-    window->new_tab_from_url(url, activate_tab, BrowserWindow::TabLocation::after_current_tab());
+    window->new_tab_from_url(url, activate_tab, window->location_opened_from(source_view_id));
 }
 
 void Application::open_urls_in_new_tabs(ReadonlySpan<URL::URL> urls) const
@@ -2613,11 +2707,11 @@ void Application::open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescri
     //     document, and a session restore or a duplicated tab could not repeat a POST.
     auto can_wait_to_load = navigation.url.scheme().is_one_of("http"sv, "https"sv) && navigation.document_resource.has<Empty>();
     if (activate_tab == Web::HTML::ActivateTab::No && can_wait_to_load) {
-        background_tab_loader().enqueue(window->create_deferred_tab(move(navigation), BrowserWindow::TabLocation::after_current_tab()));
+        background_tab_loader().enqueue(window->create_deferred_tab(move(navigation), window->location_opened_from(source_view_id)));
         return;
     }
 
-    auto& tab = window->create_new_tab(activate_tab, BrowserWindow::TabLocation::after_current_tab());
+    auto& tab = window->create_new_tab(activate_tab, window->location_opened_from(source_view_id));
     tab.view().load(move(navigation));
 }
 

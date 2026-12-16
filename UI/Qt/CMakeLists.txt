@@ -40,6 +40,9 @@ add_library(ladybird_impl STATIC
     ExtensionWindow.cpp
     FeedbackPopover.cpp
     FindInPageWidget.cpp
+    GXCursors.cpp
+    GXModState.cpp
+    GXSidebar.cpp
     HiddenPageSizing.cpp
     HistoryPage.cpp
     HubConnection.cpp
@@ -50,8 +53,10 @@ add_library(ladybird_impl STATIC
     LadybirdButton.cpp
     LocationEdit.cpp
     Menu.cpp
+    ModSounds.cpp
     NativeTextEditingLineEdit.cpp
     NativeWindowContainer.cpp
+    NewTabPage.cpp
     NotificationBar.cpp
     PageCard.cpp
     PageDialogs.cpp
@@ -72,12 +77,18 @@ add_library(ladybird_impl STATIC
     SessionHistorySnapshotStorage.cpp
     SessionStore.cpp
     SelectDropdown.cpp
+    SharedNewTab.cpp
+    SidebarPanel.cpp
+    SidebarSetupPanel.cpp
+    SplitScreen.cpp
     SiteSettingsPopover.cpp
     StringUtils.cpp
     SuggestionProvider.cpp
     SystemAppearance.cpp
     Tab.cpp
     TabBar.cpp
+    TabIsland.cpp
+    TabIslandPopover.cpp
     Theme.cpp
     VersionPage.cpp
     WaylandPointerLock.cpp

@@ -44,8 +44,9 @@ LGPL_MARKER = "GNU LESSER GENERAL PUBLIC LICENSE"
 
 LGPL_LIBRARIES_PATH = pathlib.PurePosixPath("Meta/CMake/lgpl-libraries.txt")
 
-# Release-tools publishes the source archives of the LGPL ports there, for every release that ships them.
-THIRD_PARTY_SOURCES_URL = "https://download.ladybird.org/third-party"
+# The fork's releases on GitHub, each of which ships the source archives of its LGPL ports in a third-party-sources
+# archive of its own.
+THIRD_PARTY_SOURCES_URL = "https://github.com/ArjixWasTaken/ladybirdgx/releases"
 
 # Ladybird's vcpkg asset cache, which holds the source downloads of the ports by their SHA-512.
 VCPKG_ASSET_CACHE_URL = "https://vcpkg-assets.ladybird.org/source-assets"
@@ -747,14 +748,15 @@ def generate(args: argparse.Namespace) -> str:
         introduction += [
             "",
             "This release of Ladybird uses the following libraries under the GNU Lesser General Public License. The",
-            "source code of each, with our patches and build scripts, is at the address below it:",
+            "source code of each, with our patches and build scripts, is in the third-party-sources archive of this",
+            f"release at {THIRD_PARTY_SOURCES_URL}, under the name below it:",
             "",
         ]
         for library, archive_name in lgpl:
-            introduction += [f"  {library}", f"    {THIRD_PARTY_SOURCES_URL}/{archive_name()}"]
+            introduction += [f"  {library}", f"    {archive_name()}"]
         introduction += [
             "",
-            "The source code of Ladybird at https://github.com/LadybirdBrowser/ladybird contains everything needed to",
+            "The source code of Ladybird at https://github.com/ArjixWasTaken/ladybirdgx contains everything needed to",
             "build it against modified versions of these libraries.",
         ]
     elif lgpl:

@@ -181,21 +181,47 @@ static Vector<ExtensionPermissionGroup> permission_groups_of(JsonObject const& o
     return groups;
 }
 
+// What a call that begins an install answers: the JSON of the prompt, or an error.
+struct BeginInstallAnswer {
+    ExtensionError error;
+    Optional<String> prompt;
+};
+
+static void did_get_install_prompt(void* context, FFI::FfiBytes prompt)
+{
+    String text;
+    set_error(&text, prompt);
+    static_cast<BeginInstallAnswer*>(context)->prompt = move(text);
+}
+
+static void did_get_install_error(void* context, FFI::FfiBytes message)
+{
+    set_error_message(&static_cast<BeginInstallAnswer*>(context)->error, message);
+}
+
+static void did_get_install_error_detail(void* context, FFI::FfiBytes detail)
+{
+    set_error_detail(&static_cast<BeginInstallAnswer*>(context)->error, detail);
+}
+
+static ErrorOr<ExtensionInstallPrompt, ExtensionError> install_prompt_of(BeginInstallAnswer answer);
+
 ErrorOr<ExtensionInstallPrompt, ExtensionError> ExtensionRegistry::begin_install(StringView path)
 {
-    struct Answer {
-        ExtensionError error;
-        Optional<String> prompt;
-    } answer;
-    FFI::web_extensions_registry_begin_install(
-        m_registry, bytes_of(path), &answer,
-        [](void* context, FFI::FfiBytes prompt) {
-            String text;
-            set_error(&text, prompt);
-            static_cast<Answer*>(context)->prompt = move(text);
-        },
-        [](void* context, FFI::FfiBytes message) { set_error_message(&static_cast<Answer*>(context)->error, message); },
-        [](void* context, FFI::FfiBytes detail) { set_error_detail(&static_cast<Answer*>(context)->error, detail); });
+    BeginInstallAnswer answer;
+    FFI::web_extensions_registry_begin_install(m_registry, bytes_of(path), &answer, did_get_install_prompt, did_get_install_error, did_get_install_error_detail);
+    return install_prompt_of(move(answer));
+}
+
+ErrorOr<ExtensionInstallPrompt, ExtensionError> ExtensionRegistry::begin_gx_mod_install(ReadonlyBytes package, StringView expected_id)
+{
+    BeginInstallAnswer answer;
+    FFI::web_extensions_registry_begin_gx_mod_install(m_registry, { package.data(), package.size() }, bytes_of(expected_id), &answer, did_get_install_prompt, did_get_install_error, did_get_install_error_detail);
+    return install_prompt_of(move(answer));
+}
+
+static ErrorOr<ExtensionInstallPrompt, ExtensionError> install_prompt_of(BeginInstallAnswer answer)
+{
     if (!answer.prompt.has_value())
         return answer.error;
 
@@ -271,6 +297,236 @@ ErrorOr<Vector<ExtensionPermissionGroup>, String> ExtensionRegistry::installed_p
     return permission_groups_of(object, "groups"sv);
 }
 
+ErrorOr<Vector<String>, String> ExtensionRegistry::installed_gx_mod_contents(StringView id) const
+{
+    struct Answer {
+        Optional<String> contents;
+        String error;
+    } answer;
+    FFI::web_extensions_registry_installed_gx_mod_contents(
+        m_registry, bytes_of(id), &answer,
+        [](void* context, FFI::FfiBytes contents) {
+            String text;
+            set_error(&text, contents);
+            static_cast<Answer*>(context)->contents = move(text);
+        },
+        [](void* context, FFI::FfiBytes error) { set_error(&static_cast<Answer*>(context)->error, error); });
+    if (!answer.contents.has_value())
+        return answer.error;
+    // NB: The crate made the JSON, so it is an array of strings.
+    Vector<String> contents;
+    MUST(JsonValue::from_string(*answer.contents)).as_array().for_each([&](JsonValue const& line) {
+        contents.append(line.as_string());
+    });
+    return contents;
+}
+
+static String string_of(FFI::FfiBytes bytes)
+{
+    String text;
+    set_error(&text, bytes);
+    return text;
+}
+
+JsonValue ExtensionRegistry::gx_mod_hub() const
+{
+    String json;
+    FFI::web_extensions_registry_gx_mod_hub(m_registry, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    // NB: The crate made the JSON.
+    return MUST(JsonValue::from_string(json));
+}
+
+JsonValue ExtensionRegistry::gx_mod_feature_states() const
+{
+    String json;
+    FFI::web_extensions_registry_gx_mod_feature_states(m_registry, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    // NB: The crate made the JSON.
+    return MUST(JsonValue::from_string(json));
+}
+
+JsonValue ExtensionRegistry::active_gx_appearance() const
+{
+    String json;
+    FFI::web_extensions_registry_active_gx_appearance(m_registry, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    // NB: The crate made the JSON.
+    return MUST(JsonValue::from_string(json));
+}
+
+JsonValue ExtensionRegistry::active_gx_shader() const
+{
+    String json;
+    FFI::web_extensions_registry_active_gx_shader(m_registry, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    // NB: The crate made the JSON.
+    return MUST(JsonValue::from_string(json));
+}
+
+JsonValue ExtensionRegistry::gx_shader_sources() const
+{
+    String json;
+    FFI::web_extensions_registry_gx_shader_sources(m_registry, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    // NB: The crate made the JSON.
+    return MUST(JsonValue::from_string(json));
+}
+
+Optional<ExtensionRegistry::GxCursorFiles> ExtensionRegistry::active_gx_cursors() const
+{
+    String json;
+    FFI::web_extensions_registry_active_gx_cursors(m_registry, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    if (json.is_empty())
+        return {};
+    // NB: The crate made the JSON.
+    auto object = MUST(JsonValue::from_string(json)).as_object();
+    GxCursorFiles files {
+        .mod_id = *object.get_string("mod"sv),
+        .variant = *object.get_string("variant"sv),
+        .version = *object.get_string("version"sv),
+        .package = object.get_string("package"sv)->to_byte_string(),
+        .items = {},
+    };
+    object.get_array("items"sv)->for_each([&](JsonValue const& item) {
+        files.items.append({ item.as_array().at(0).as_string(), item.as_array().at(1).as_string() });
+    });
+    return files;
+}
+
+static Optional<ExtensionRegistry::GxModFile> gx_mod_file_of_json(String const& json)
+{
+    if (json.is_empty())
+        return {};
+    // NB: The crate made the JSON.
+    auto object = MUST(JsonValue::from_string(json)).as_object();
+    return ExtensionRegistry::GxModFile {
+        .package = object.get_string("package"sv)->to_byte_string(),
+        .path = *object.get_string("path"sv),
+        .mime = *object.get_string("mime"sv),
+        .key = *object.get_string("key"sv),
+    };
+}
+
+Optional<ExtensionRegistry::GxModFile> ExtensionRegistry::gx_wallpaper_file(StringView mode, StringView slot) const
+{
+    String json;
+    FFI::web_extensions_registry_gx_wallpaper_file(m_registry, bytes_of(mode), bytes_of(slot), &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    return gx_mod_file_of_json(json);
+}
+
+Vector<ExtensionRegistry::GxPageStyle> ExtensionRegistry::gx_page_styles(Optional<URL::URL> const& url, Optional<URL::URL> const& principal_url, bool is_top_level) const
+{
+    auto url_text = url.has_value() ? url->serialize().to_byte_string() : ByteString {};
+    auto principal_text = principal_url.has_value() ? principal_url->serialize().to_byte_string() : ByteString {};
+    String json;
+    FFI::web_extensions_registry_gx_page_styles(m_registry, bytes_of(url_text), bytes_of(principal_text), is_top_level, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    Vector<GxPageStyle> styles;
+    if (json.is_empty())
+        return styles;
+    // NB: The crate made the JSON.
+    MUST(JsonValue::from_string(json)).as_array().for_each([&](JsonValue const& value) {
+        auto const& object = value.as_object();
+        GxPageStyle style {
+            .mod_id = *object.get_string("mod"sv),
+            .key = *object.get_string("key"sv),
+            .matches_json = object.get_array("matches"sv)->serialized(),
+            .sheets = {},
+        };
+        object.get_array("sheets"sv)->for_each([&](JsonValue const& sheet) {
+            style.sheets.append({ *sheet.as_object().get_string("path"sv), *sheet.as_object().get_string("text"sv) });
+        });
+        styles.append(move(style));
+    });
+    return styles;
+}
+
+bool ExtensionRegistry::gx_page_style_applies(GxPageStyle const& style, URL::URL const& url, Optional<URL::URL> const& principal_url, bool is_top_level)
+{
+    auto url_text = url.serialize().to_byte_string();
+    auto principal_text = principal_url.has_value() ? principal_url->serialize().to_byte_string() : ByteString {};
+    return FFI::web_extensions_gx_page_style_applies(bytes_of(style.matches_json), bytes_of(url_text), bytes_of(principal_text), is_top_level);
+}
+
+bool ExtensionRegistry::may_load_gx_web_mod_asset(StringView mod_id, StringView path, URL::URL const& requester_url) const
+{
+    auto requester = requester_url.serialize().to_byte_string();
+    return FFI::web_extensions_registry_may_load_gx_web_mod_asset(m_registry, bytes_of(mod_id), bytes_of(path), bytes_of(requester));
+}
+
+JsonValue ExtensionRegistry::active_gx_sounds() const
+{
+    String json;
+    FFI::web_extensions_registry_active_gx_sounds(m_registry, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    // NB: The crate made the JSON.
+    return MUST(JsonValue::from_string(json));
+}
+
+Optional<ExtensionRegistry::GxModFile> ExtensionRegistry::gx_sound_file(StringView feature, StringView event, size_t index) const
+{
+    String json;
+    FFI::web_extensions_registry_gx_sound_file(m_registry, bytes_of(feature), bytes_of(event), index, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    return gx_mod_file_of_json(json);
+}
+
+ErrorOr<void, String> ExtensionRegistry::change_gx_mod_selection(StringView command_json)
+{
+    String error;
+    if (!FFI::web_extensions_registry_change_gx_mod_selection(m_registry, bytes_of(command_json), &error, set_error))
+        return error;
+    return {};
+}
+
+Vector<Optional<ByteString>> ExtensionRegistry::gx_mod_preview_files(Vector<Array<String, 2>> const& items) const
+{
+    JsonArray items_json;
+    for (auto const& item : items) {
+        JsonArray pair;
+        pair.must_append(item[0]);
+        pair.must_append(item[1]);
+        items_json.must_append(move(pair));
+    }
+    auto serialized = items_json.serialized();
+    String json;
+    FFI::web_extensions_registry_gx_mod_preview_files(m_registry, bytes_of(serialized), &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    Vector<Optional<ByteString>> paths;
+    // NB: The crate made the JSON, an array with a path or null for each item.
+    MUST(JsonValue::from_string(json)).as_array().for_each([&](JsonValue const& path) {
+        if (path.is_string())
+            paths.append(path.as_string().to_byte_string());
+        else
+            paths.append({});
+    });
+    return paths;
+}
+
+Vector<Optional<ByteBuffer>> ExtensionRegistry::read_package_files(StringView package_path, Vector<String> const& paths, u64 max_length)
+{
+    JsonArray paths_json;
+    for (auto const& path : paths)
+        paths_json.must_append(path);
+    auto serialized = paths_json.serialized();
+    Vector<Optional<ByteBuffer>> files;
+    files.resize(paths.size());
+    FFI::web_extensions_read_package_files(bytes_of(package_path), bytes_of(serialized), max_length, &files, [](void* context, size_t index, FFI::FfiBytes bytes) {
+        auto& files = *static_cast<Vector<Optional<ByteBuffer>>*>(context);
+        if (index < files.size())
+            files[index] = MUST(ByteBuffer::copy(bytes.data, bytes.length));
+    });
+    return files;
+}
+
+ErrorOr<JsonValue, String> ExtensionRegistry::parse_gx_store_listing(ReadonlyBytes listing, Vector<String> const& installed_crx_ids, size_t max)
+{
+    JsonArray installed_json;
+    for (auto const& id : installed_crx_ids)
+        installed_json.must_append(id);
+    auto installed = installed_json.serialized();
+    struct Answer {
+        Optional<String> json;
+        String error;
+    } answer;
+    FFI::web_extensions_parse_gx_store_listing({ listing.data(), listing.size() }, bytes_of(installed), max, &answer, [](void* context, FFI::FfiBytes bytes) { static_cast<Answer*>(context)->json = string_of(bytes); }, [](void* context, FFI::FfiBytes bytes) { static_cast<Answer*>(context)->error = string_of(bytes); });
+    if (!answer.json.has_value())
+        return answer.error;
+    return MUST(JsonValue::from_string(*answer.json));
+}
+
 static ErrorOr<InstalledExtensionChange, String> change_of(FFI::FfiInstalledChange change, String error)
 {
     switch (change) {
@@ -336,6 +592,9 @@ Vector<InstalledExtension> ExtensionRegistry::installed() const
     Vector<InstalledExtension> extensions;
     MUST(JsonValue::from_string(list)).as_array().for_each([&](JsonValue const& value) {
         auto const& object = value.as_object();
+        Optional<String> crx_id;
+        if (auto id = object.get_string("crxId"sv); id.has_value())
+            crx_id = *id;
         extensions.append({
             .id = object.get_string("id"sv).value_or({}),
             .name = object.get_string("name"sv).value_or({}),
@@ -345,6 +604,8 @@ Vector<InstalledExtension> ExtensionRegistry::installed() const
             .is_update_pending = object.get_bool("updatePending"sv).value_or(false),
             .removed = object.get_bool("removed"sv).value_or(false),
             .is_removal_pending = object.get_bool("removalPending"sv).value_or(false),
+            .is_gx_mod = object.get_bool("isGxMod"sv).value_or(false),
+            .crx_id = move(crx_id),
         });
     });
     return extensions;

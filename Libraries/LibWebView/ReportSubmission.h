@@ -96,6 +96,13 @@ public:
     // Whether the URL is one that reports are posted to.
     static bool is_report_server_url(URL::URL const&);
 
+    // Without a report server, a report is saved in a folder, and the issue on GitHub that describes it is to be opened
+    // for the user to attach its files to. This shows them both.
+    using ExportHandler = Function<void(URL::URL const& issue, ByteString const& directory)>;
+    static void set_export_handler(ExportHandler);
+    // Whether reports go to a report server, rather than to an issue on GitHub.
+    static bool sends_to_server();
+
     virtual ~ReportSubmission();
 
     void start();
@@ -133,6 +140,7 @@ private:
     };
 
     void begin_attempt();
+    void export_report();
     void fail_preparation(String reason);
     void request_challenge();
     void solve_proof(ByteString token, u64 expected_work);

@@ -10,6 +10,7 @@
 #include <LibURL/Origin.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/HTML/NavigationPopulationRequest.h>
+#include <LibWebView/ExtensionRegistry.h>
 #include <LibWebView/Forward.h>
 
 namespace WebView {
@@ -37,6 +38,13 @@ Optional<URL::URL> principal_url_of(CanonicalNavigable const&, URL::Origin const
 
 // Gives the document that the population has the page create the files of the content scripts that go into it.
 void add_to_population(WebContentPage&, CanonicalDocument* populated_document, Web::HTML::NavigationPopulation&);
+
+// The style sheets of the page style of GX mods, as the content scripts of its mod, if the mod is loaded.
+Optional<Web::WebExtensions::ContentScriptsOfExtension> gx_page_style_sheets(ExtensionRegistry::GxPageStyle const&);
+
+// If the active page style of GX mods changed, the open documents that the old one restyled lose its sheets, and those
+// that the new one restyles get them. Nothing changes in the documents of private sessions.
+void gx_page_style_may_have_changed();
 
 // Whether the content scripts of the extension run in the active document of the navigable, which the page hosts, as
 // they do if the manifest has them go into it, or the extension put a script into it.

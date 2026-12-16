@@ -391,6 +391,42 @@ ErrorOr<NonnullOwnPtr<HistoryStore>> HistoryStore::create(Database::Database& da
             h.last_visited_time DESC,
             h.url ASC;
     )#"sv));
+    statements.top_entries = TRY(database.prepare_statement(R"#(
+        SELECT
+            h.url,
+            h.title,
+            h.visit_count,
+            h.last_visited_time,
+            f.png_data,
+            h.direct_visit_count,
+            h.last_qualifying_visit_time,
+            h.last_direct_visit_time,
+            h.decayed_visit_score,
+            h.decayed_direct_score,
+            h.score_updated_at,
+            COALESCE(h.favicon_root_site, '')
+        FROM (
+            SELECT *
+            FROM History
+            WHERE (url LIKE 'http://%' OR url LIKE 'https://%') AND visit_count > 0
+            ORDER BY
+                direct_visit_count DESC,
+                decayed_direct_score DESC,
+                decayed_visit_score DESC,
+                visit_count DESC,
+                last_visited_time DESC,
+                url ASC
+            LIMIT ?1
+        ) AS h
+        LEFT JOIN Favicons AS f ON f.hash = h.favicon_hash
+        ORDER BY
+            h.direct_visit_count DESC,
+            h.decayed_direct_score DESC,
+            h.decayed_visit_score DESC,
+            h.visit_count DESC,
+            h.last_visited_time DESC,
+            h.url ASC;
+    )#"sv));
     statements.list_entries = TRY(database.prepare_statement(R"#(
         SELECT
             h.url,
@@ -741,6 +777,27 @@ Vector<HistoryEntry> HistoryStore::list_entries(StringView query, size_t offset,
     return entries;
 }
 
+Vector<HistoryEntry> HistoryStore::top_sites(size_t limit)
+{
+    if (m_is_disabled || limit == 0)
+        return {};
+
+    // NB: The pages of a site share its tile, which goes to the page that the user visits most.
+    HashTable<String> hosts;
+    Vector<HistoryEntry> sites;
+    for (auto& entry : m_storage->top_entries(limit * 4)) {
+        auto url = URL::Parser::basic_parse(entry.url);
+        if (!url.has_value() || !url->scheme().is_one_of("http"sv, "https"sv) || !url->host().has_value())
+            continue;
+        if (hosts.set(MUST(String::from_utf8(url->serialized_host()))) != HashSetResult::InsertedNewEntry)
+            continue;
+        sites.append(move(entry));
+        if (sites.size() == limit)
+            break;
+    }
+    return sites;
+}
+
 Vector<String> HistoryStore::referenced_favicon_hashes()
 {
     return m_storage->referenced_favicon_hashes();
@@ -966,6 +1023,37 @@ static void sort_entries_for_history_page(Vector<HistoryEntry const*>& matches)
             return left->last_visited_time > right->last_visited_time;
         return left->url < right->url;
     });
+}
+
+// NB: As the database ranks them, by the visits that the user made directly, then by all.
+static bool ranks_above(HistoryEntry const& left, HistoryEntry const& right)
+{
+    if (left.direct_visit_count != right.direct_visit_count)
+        return left.direct_visit_count > right.direct_visit_count;
+    if (left.decayed_direct_score != right.decayed_direct_score)
+        return left.decayed_direct_score > right.decayed_direct_score;
+    if (left.decayed_visit_score != right.decayed_visit_score)
+        return left.decayed_visit_score > right.decayed_visit_score;
+    if (left.visit_count != right.visit_count)
+        return left.visit_count > right.visit_count;
+    if (left.last_visited_time != right.last_visited_time)
+        return left.last_visited_time > right.last_visited_time;
+    return left.url < right.url;
+}
+
+Vector<HistoryEntry> HistoryStore::TransientStorage::top_entries(size_t limit)
+{
+    Vector<HistoryEntry const*> matches;
+    for (auto const& entry : m_entries) {
+        if (entry.value.visit_count > 0 && (entry.value.url.starts_with_bytes("http://"sv) || entry.value.url.starts_with_bytes("https://"sv)))
+            matches.append(&entry.value);
+    }
+    quick_sort(matches, [](auto const* left, auto const* right) { return ranks_above(*left, *right); });
+
+    Vector<HistoryEntry> entries;
+    for (size_t i = 0; i < min(limit, matches.size()); ++i)
+        entries.append(*matches[i]);
+    return entries;
 }
 
 Vector<HistoryEntry> HistoryStore::TransientStorage::list_entries(StringView title_query, StringView url_query, size_t offset, size_t limit, HistoryListRange const& range, ReadonlySpan<String> words)
@@ -1265,6 +1353,40 @@ Vector<HistoryEntry> HistoryStore::PersistedStorage::autocomplete_entries(String
     if (outcome == Database::Database::StatementExecutionOutcome::Interrupted)
         entries.clear();
 
+    return entries;
+}
+
+Vector<HistoryEntry> HistoryStore::PersistedStorage::top_entries(size_t limit)
+{
+    Vector<HistoryEntry> entries;
+    m_database->execute_statement(
+        m_statements.top_entries,
+        [&](auto statement_id) -> ErrorOr<void> {
+            auto title = m_database->result_column<String>(statement_id, 1);
+            auto visit_count = m_database->result_column<i64>(statement_id, 2);
+            auto favicon_png = m_database->result_column<ByteBuffer>(statement_id, 4);
+            auto direct_visit_count = m_database->result_column<i64>(statement_id, 5);
+            auto favicon_root_site = m_database->result_column<String>(statement_id, 11);
+            if (visit_count < 0 || direct_visit_count < 0)
+                return {};
+
+            entries.append(HistoryEntry {
+                .url = m_database->result_column<String>(statement_id, 0),
+                .title = title.is_empty() ? Optional<String> {} : Optional<String> { move(title) },
+                .favicon_png = favicon_png.is_empty() ? OptionalNone {} : Optional<ByteBuffer> { move(favicon_png) },
+                .visit_count = visit_count,
+                .direct_visit_count = direct_visit_count,
+                .last_visited_time = m_database->result_column<UnixDateTime>(statement_id, 3),
+                .last_qualifying_visit_time = m_database->result_column<UnixDateTime>(statement_id, 6),
+                .last_direct_visit_time = m_database->result_column<UnixDateTime>(statement_id, 7),
+                .decayed_visit_score = m_database->result_column<double>(statement_id, 8),
+                .decayed_direct_score = m_database->result_column<double>(statement_id, 9),
+                .score_updated_at = m_database->result_column<UnixDateTime>(statement_id, 10),
+                .favicon_root_site = favicon_root_site.is_empty() ? OptionalNone {} : Optional<String> { move(favicon_root_site) },
+            });
+            return {};
+        },
+        static_cast<i64>(limit));
     return entries;
 }
 

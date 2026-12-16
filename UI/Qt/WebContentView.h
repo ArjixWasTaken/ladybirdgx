@@ -94,6 +94,8 @@ struct WebContentViewInitialState {
     // The page host that the Hub makes the view in, which is the one that the view is added to afterwards.
     Optional<u64> id_of_page_host_in_hub;
     bool is_tab { true };
+    // A site in the panel of the GX sidebar. See Hub::View::InitialState::is_sidebar_panel.
+    bool is_sidebar_panel { false };
 };
 
 class WebContentView final
@@ -383,6 +385,8 @@ private:
     Optional<QPointF> m_pointer_lock_recentered_position;
     QCursor m_cursor_before_pointer_lock;
     Optional<Gfx::Cursor> m_cursor_requested_while_pointer_locked;
+    // The cursor that the page asked for last, if it is one of the standard ones, which the cursors of GX mods change.
+    Optional<Gfx::StandardCursor> m_page_standard_cursor;
     OwnPtr<WaylandPointerLock> m_wayland_pointer_lock;
     // Tells a lock from the ones before it.
     u64 m_pointer_lock_number { 0 };

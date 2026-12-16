@@ -61,12 +61,19 @@ class WindowToolbar final
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    WindowToolbar(WebView::IsPrivate, QWidget* parent);
+    // The window's toolbar, or the toolbar of the left pane of a split screen, which has only the navigation buttons,
+    // the address field and the buttons of extensions, as the window's buttons are in the right pane's toolbar.
+    enum class Role : u8 {
+        Window,
+        SplitPane,
+    };
+    WindowToolbar(WebView::IsPrivate, QWidget* parent, Role = Role::Window);
     virtual ~WindowToolbar() override;
 
     static int toolbar_height(bool window_controls_visible);
 
     void bind(Tab*);
+    Tab* tab() const { return m_tab; }
     QAction& zoom_level_action() const { return m_zoom_level_action.action(); }
     void release_location_edit(Tab&);
 
@@ -166,6 +173,9 @@ private:
     void update_performance_monitor_row();
 
     WebView::IsPrivate m_is_private { WebView::IsPrivate::No };
+    Role m_role { Role::Window };
+    // The window's buttons, which a split pane's toolbar keeps in this hidden widget.
+    QWidget* m_parked_window_buttons { nullptr };
     QPointer<Tab> m_tab;
     // The tab whose history a back or forward button's menu lists, which stays the same while the menu is open.
     QPointer<Tab> m_history_menu_tab;

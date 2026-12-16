@@ -34,10 +34,12 @@
 #include <UI/Qt/PageDialogs.h>
 #include <UI/Qt/PagePrompts.h>
 #include <UI/Qt/Popover.h>
+#include <UI/Qt/SharedNewTab.h>
 #include <UI/Qt/SiteSettingsPopover.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SuggestionProvider.h>
 #include <UI/Qt/SystemAppearance.h>
+#include <UI/Qt/TabIsland.h>
 #include <UI/Qt/Theme.h>
 
 #include <QAction>
@@ -383,8 +385,12 @@ void Tab::initialize(Optional<u64> hub_view_id)
     };
 
     view().on_state_change = [this](Hub::ViewState const& previous_state) {
-        if (previous_state.url != view().url())
+        if (previous_state.url != view().url()) {
+            if (!view().url().scheme().is_empty() && view().url() != URL::about_blank())
+                m_goes_to_shared_new_tab = false;
             emit url_changed();
+            emit shared_new_tab_may_have_changed();
+        }
         if (previous_state.page_mute_state != view().page_mute_state())
             emit audio_state_changed(tab_index());
     };
@@ -479,6 +485,28 @@ void Tab::create_tab_context_menu()
             m_window->pin_tab(*this);
     });
 
+    // NB: Islands show in the horizontal tab strip alone, so their actions do too.
+    auto* island_action = new QAction(this);
+    island_action->setObjectName("LadybirdTabIslandAction");
+    QObject::connect(island_action, &QAction::triggered, this, [this]() {
+        if (m_island_id.has_value())
+            m_window->remove_tab_from_island(*this);
+        else
+            m_window->create_island({ this });
+    });
+    auto* add_to_island_menu = new QMenu("Add Tab to &Island", this);
+    add_to_island_menu->setObjectName("LadybirdAddTabToIslandMenu");
+
+    // As in GX, an inactive tab splits the screen with the current one, and a tab of a split screen ends it.
+    auto* split_action = new QAction(this);
+    split_action->setObjectName("LadybirdSplitScreenAction");
+    QObject::connect(split_action, &QAction::triggered, this, [this]() {
+        if (m_split_id.has_value())
+            m_window->end_split(*m_split_id);
+        else
+            m_window->split_with_current_tab(*this);
+    });
+
     auto* new_tab_action = new QAction(this);
     QObject::connect(new_tab_action, &QAction::triggered, this, [this]() {
         m_window->open_new_tab(BrowserWindow::TabLocation::after_tab(*this));
@@ -545,6 +573,9 @@ void Tab::create_tab_context_menu()
     m_context_menu->addAction(reload_tab_action);
     m_context_menu->addAction(duplicate_tab_action);
     m_context_menu->addAction(m_pin_tab_action);
+    m_context_menu->addAction(split_action);
+    m_context_menu->addAction(island_action);
+    m_context_menu->addMenu(add_to_island_menu);
     m_context_menu->addAction(mute_tab_action);
     m_context_menu->addAction(unload_tab_action);
     m_context_menu->addSeparator();
@@ -557,8 +588,31 @@ void Tab::create_tab_context_menu()
     m_context_menu->addSeparator();
     m_context_menu->addAction(Application::the().reopen_recently_closed_tab_action());
 
-    QObject::connect(m_context_menu, &QMenu::aboutToShow, this, [this, new_tab_action, reload_tab_action, close_following_tabs_action, mute_tab_action, unload_tab_action, move_to_new_window_action]() {
+    QObject::connect(m_context_menu, &QMenu::aboutToShow, this, [this, new_tab_action, reload_tab_action, close_following_tabs_action, mute_tab_action, unload_tab_action, move_to_new_window_action, island_action, add_to_island_menu, split_action]() {
         auto is_horizontal = m_window->tab_widget().tab_bar()->tab_layout() == TabLayout::Horizontal;
+
+        auto* current = m_window->current_tab();
+        split_action->setText(m_split_id.has_value() ? "Close &Split Screen" : "Create &Split Screen");
+        split_action->setVisible(m_split_id.has_value() || (!m_is_pinned && current && current != this && !current->is_pinned()));
+
+        // A pinned tab is in no island. The others can start one, leave theirs, or join another of the window's.
+        island_action->setVisible(is_horizontal && !m_is_pinned);
+        island_action->setText(m_island_id.has_value() ? "Remove from Is&land" : "Add Tab to New Is&land");
+        add_to_island_menu->clear();
+        for (auto const* island : m_window->islands_in_order()) {
+            if (island->id == m_island_id)
+                continue;
+            auto colour_name = tab_island_colour_name(island->colour);
+            auto name = island->name.is_empty()
+                ? QString("%1 Island").arg(QString::fromUtf8(colour_name.characters_without_null_termination(), colour_name.length()))
+                : qstring_from_ak_string(island->name);
+            auto* action = add_to_island_menu->addAction(name);
+            QPixmap swatch(12, 12);
+            swatch.fill(tab_island_colour(island->colour, Theme::is_dark(*this)));
+            action->setIcon(QIcon(swatch));
+            QObject::connect(action, &QAction::triggered, this, [this, island_id = island->id] { m_window->add_tab_to_island(*this, island_id); });
+        }
+        add_to_island_menu->menuAction()->setVisible(is_horizontal && !m_is_pinned && !add_to_island_menu->isEmpty());
         new_tab_action->setText(is_horizontal ? "New Tab to the &Right" : "New Tab &Below");
         close_following_tabs_action->setText(is_horizontal ? "Close Tabs to the R&ight" : "Close Tabs B&elow");
 
@@ -585,6 +639,7 @@ void Tab::create_tab_context_menu()
 // The window's toolbar can hold the address field while the tab goes away with the window.
 Tab::~Tab()
 {
+    SharedNewTab::tab_will_be_destroyed(*this);
     if (m_deferred_tab.has_value() && m_deferred_tab->discarded_tab_state_id.has_value())
         WebContentView::forget_state_of_discarded_tab(*m_deferred_tab->discarded_tab_state_id);
     if (m_deferred_tab.has_value()) {
@@ -717,7 +772,40 @@ void Tab::set_pinned(bool pinned)
 
 void Tab::navigate(URL::URL const& url)
 {
+    m_goes_to_shared_new_tab = SharedNewTab::is_shared_page_for(url);
     view().load_from_user_input(url);
+    emit shared_new_tab_may_have_changed();
+}
+
+// The address field's suggestions cover whichever page the tab shows.
+void Tab::set_suggestions_over_page(bool suggestions_over_page)
+{
+    m_view->set_suggestions_over_page(suggestions_over_page);
+    auto& shared_new_tab = m_window->shared_new_tab();
+    if (shared_new_tab.shown_in() == this && shared_new_tab.view())
+        shared_new_tab.view()->set_suggestions_over_page(suggestions_over_page);
+}
+
+bool Tab::suggestions_are_over_page() const
+{
+    return m_location_edit && m_location_edit->property("autocompleteOpen").toBool();
+}
+
+WebContentView* Tab::shown_shared_new_tab_view() const
+{
+    auto& shared_new_tab = m_window->shared_new_tab();
+    return shared_new_tab.shown_in() == this ? shared_new_tab.view() : nullptr;
+}
+
+bool Tab::shows_shared_new_tab() const
+{
+    if (!is_loaded())
+        return false;
+    auto url = view().url();
+    if (SharedNewTab::is_shared_page_for(url))
+        return true;
+    // NB: A new tab has no page of its own until its first one commits.
+    return m_goes_to_shared_new_tab && (url.scheme().is_empty() || url == URL::about_blank());
 }
 
 void Tab::load_html(StringView html)
@@ -729,6 +817,7 @@ void Tab::location_edit_return_pressed(String input, Optional<URL::URL> fallback
 {
     if (input.is_empty())
         return;
+    m_goes_to_shared_new_tab = false;
 
     view().set_next_history_visit_transition(WebView::HistoryVisitTransition::Omnibox);
     if (destination_kind == WebView::OmniboxDestinationKind::Search) {
@@ -1071,7 +1160,7 @@ bool Tab::eventFilter(QObject* watched, QEvent* event)
             m_find_in_page->reposition();
     }
     if (watched == m_location_edit && event->type() == QEvent::DynamicPropertyChange && static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == "autocompleteOpen")
-        m_view->set_suggestions_over_page(m_location_edit->property("autocompleteOpen").toBool());
+        set_suggestions_over_page(m_location_edit->property("autocompleteOpen").toBool());
     return QWidget::eventFilter(watched, event);
 }
 

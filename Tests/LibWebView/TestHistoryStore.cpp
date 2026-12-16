@@ -495,6 +495,41 @@ TEST_CASE(history_page_entries_are_paginated_and_searchable)
     expect_history_page_entries_are_paginated_and_searchable(*store);
 }
 
+static void expect_top_sites_rank_by_visits_and_keep_one_page_per_site(WebView::HistoryStore& store)
+{
+    auto visit = [&](StringView url, size_t times) {
+        for (size_t i = 0; i < times; ++i)
+            store.record_visit(parse_url(url), {}, UnixDateTime::now(), WebView::HistoryVisitTransition::Omnibox);
+    };
+    visit("https://a.example/"sv, 3);
+    visit("https://a.example/x"sv, 2);
+    visit("https://b.example/"sv, 1);
+    visit("https://c.example/"sv, 4);
+    visit("file:///tmp/page.html"sv, 9);
+
+    auto sites = store.top_sites(8);
+    Vector<String> urls;
+    for (auto const& site : sites)
+        urls.append(site.url);
+    EXPECT_EQ(urls, (Vector<String> { "https://c.example/"_string, "https://a.example/"_string, "https://b.example/"_string }));
+
+    EXPECT_EQ(store.top_sites(1).size(), 1u);
+    EXPECT_EQ(store.top_sites(0).size(), 0u);
+}
+
+TEST_CASE(top_sites_rank_by_visits_and_keep_one_page_per_site)
+{
+    auto store = WebView::HistoryStore::create();
+    expect_top_sites_rank_by_visits_and_keep_one_page_per_site(*store);
+}
+
+TEST_CASE(persisted_top_sites_rank_by_visits_and_keep_one_page_per_site)
+{
+    auto database = TRY_OR_FAIL(Database::Database::create_memory_backed());
+    auto store = create_persisted_store(*database);
+    expect_top_sites_rank_by_visits_and_keep_one_page_per_site(*store);
+}
+
 TEST_CASE(non_browsable_urls_are_not_recorded)
 {
     auto store = WebView::HistoryStore::create();

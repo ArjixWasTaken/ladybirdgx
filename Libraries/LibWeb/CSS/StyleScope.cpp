@@ -145,13 +145,13 @@ u64 StyleScope::injected_user_style_sheets_version() const
     return fields ? fields->injected_user_style_sheets_version : 0;
 }
 
-u64 StyleScope::add_injected_style_sheet(Utf16String text, CascadeOrigin origin) const
+u64 StyleScope::add_injected_style_sheet(Utf16String text, CascadeOrigin origin, Optional<::URL::URL> location) const
 {
     VERIFY(m_node->is_document());
     VERIFY(origin == CascadeOrigin::Author || origin == CascadeOrigin::User);
     static u64 s_next_handle = 1;
 
-    auto sheet = parse_css_stylesheet(Parser::ParsingParams { document() }, text.utf16_view());
+    auto sheet = parse_css_stylesheet(Parser::ParsingParams { document() }, text.utf16_view(), move(location));
     auto handle = s_next_handle++;
     StyleEngineFFI::rust_style_scope_add_injected_sheet(m_node.ptr(), sheet->native_sheet().handle(), handle,
         origin == CascadeOrigin::User ? StyleEngineFFI::FfiInjectedOrigin::User : StyleEngineFFI::FfiInjectedOrigin::Author, move(text).into_raw());

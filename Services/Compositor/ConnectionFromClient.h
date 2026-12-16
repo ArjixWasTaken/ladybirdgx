@@ -40,6 +40,7 @@ private:
     virtual void set_context_visibility(Web::CompositorContextId, Compositing::ContextVisibility) override;
     virtual void take_screenshot(i32 web_content_connection_id, Compositing::ScreenshotRequestId) override;
     virtual void cancel_screenshot(Compositing::ScreenshotRequestId) override;
+    virtual void check_page_shaders(u64 request_id, Vector<String> sources) override;
     virtual void crash() override;
 
     HashMap<i32, NonnullRefPtr<ConnectionFromWebContent>> m_web_content_connections;

@@ -13,6 +13,7 @@ pub mod bookmarks;
 pub mod browser_settings;
 pub mod content_scripts;
 pub mod cookies;
+pub mod crx;
 pub mod dns;
 pub mod downloads;
 pub mod extension_files;
@@ -20,6 +21,9 @@ pub mod extension_uuids;
 pub mod ffi;
 #[cfg(test)]
 mod ffi_test_stubs;
+pub mod gx_cursor;
+pub mod gx_mod;
+pub mod gx_mod_selection;
 pub mod history;
 pub mod installed;
 pub mod management;

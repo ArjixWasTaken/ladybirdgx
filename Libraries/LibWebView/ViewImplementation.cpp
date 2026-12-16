@@ -38,6 +38,7 @@
 #include <LibWebView/ExtensionMenus.h>
 #include <LibWebView/ExtensionTabs.h>
 #include <LibWebView/ExtensionWebNavigation.h>
+#include <LibWebView/GXModSounds.h>
 #include <LibWebView/HelperProcess.h>
 #include <LibWebView/HistoryDebug.h>
 #include <LibWebView/PageHost.h>
@@ -3987,6 +3988,7 @@ void ViewImplementation::update_audibility()
         m_stopped_playing_audio_time = now;
     m_tab_indicators.set_active(TabIndicator::PlayingAudio, audible, now);
     ExtensionTabs::view_did_change(*this);
+    GXModSounds::view_audibility_did_change();
 }
 
 void ViewImplementation::update_microphone_capture()
@@ -4670,8 +4672,11 @@ void ViewImplementation::prepare_page_for_navigable(WebContentPage& page)
         page.async_set_focused_navigable(*focused_navigable_id);
     page.async_set_document_cookie_version_buffer(m_document_cookie_version_buffer);
     // NB: Nothing ever renders a background page, in any process that hosts its documents.
-    if (m_is_extension_background_page)
+    if (m_is_extension_background_page || m_is_gx_mod_sounds_page)
         page.async_set_page_is_never_rendered(true);
+    // NB: The page that plays the sounds of GX mods plays what the user picked, with no click in it.
+    if (m_is_gx_mod_sounds_page)
+        page.async_set_page_autoplays_audio(true);
     if (m_debugger_is_attached)
         page.async_attach_debugger();
     // The page's sound plays while it hosts the tab's documents, unless the tab is muted.
@@ -4794,7 +4799,8 @@ void ViewImplementation::display_page_changed(RefPtr<WebContentPage> previous_pa
     handle_resize();
     update_ui_overlays();
 
-    if (previous_page && &previous_page->client() != &page.client() && on_web_content_process_change_for_cross_site_navigation)
+    // NB: A page that lost its process, as one whose tab closed as this page committed, was in another one.
+    if (previous_page && previous_page->client_if_present() != &page.client() && on_web_content_process_change_for_cross_site_navigation)
         on_web_content_process_change_for_cross_site_navigation();
     dump_session_history("display-page-changed"sv);
 }

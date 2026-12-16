@@ -427,6 +427,7 @@ pub struct ContextState {
     scrollbar_paging_timer_is_armed: bool,
     pointer_in_nested_contexts: PointerInNestedContexts,
     pointer_position: Option<FloatPoint>,
+    animates_page_shader: bool,
     animated_content_was_under_pointer: bool,
     reported_raster_scale_of_embedding: Option<f64>,
     scroll_fling_controller: ScrollFlingController,
@@ -535,6 +536,7 @@ impl ContextState {
             scrollbar_paging_timer_is_armed: Default::default(),
             pointer_in_nested_contexts: Default::default(),
             pointer_position: Default::default(),
+            animates_page_shader: false,
             animated_content_was_under_pointer: Default::default(),
             reported_raster_scale_of_embedding: None,
             scroll_fling_controller: Default::default(),
@@ -730,6 +732,14 @@ impl ContextState {
             || self.visual_animations_need_frame(now)
             || self.scrollbar_controller.fades_need_frame(now)
             || self.overlays.fades_or_compositor_layers_overlay_need_frame()
+            || self.animates_page_shader
+    }
+    /// Whether the page is drawn through an animated shader of a GX mod, which draws it differently each frame.
+    pub fn animates_page_shader(&self) -> bool {
+        self.animates_page_shader
+    }
+    pub fn set_animates_page_shader(&mut self, animates_page_shader: bool) {
+        self.animates_page_shader = animates_page_shader;
     }
     pub fn has_active_scroll_fling(&self) -> bool {
         self.scroll_fling_controller.is_active()

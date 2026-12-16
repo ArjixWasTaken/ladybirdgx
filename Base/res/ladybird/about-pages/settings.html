@@ -4,6 +4,7 @@
         <title>Settings</title>
         <link rel="icon" type="image/svg+xml" href="resource://icons/16x16/page-settings.svg" />
         <link rel="stylesheet" type="text/css" href="resource://ladybird/ladybird.css" />
+        <script src="resource://ladybird/about-pages/mod-theme.js"></script>
         <link rel="stylesheet" type="text/css" href="resource://ladybird/about-pages/webui.css" />
         <style>
             body {
@@ -1006,6 +1007,10 @@
                             <span id="color-theme-title">
                                 Accent color
                                 <p class="description">The colors of tabs, toolbars, menus and highlights.</p>
+                                <p id="color-theme-mod-note" class="description" hidden>
+                                    The mod “<span id="color-theme-mod-name"></span>” colors Ladybird while its theme is
+                                    on in <a href="about:mods#interface">Mods</a>. Your choice here applies when it’s off.
+                                </p>
                             </span>
                             <div
                                 id="color-theme"
@@ -1116,6 +1121,13 @@
                                 <option value="medium">Medium</option>
                                 <option value="large">Large</option>
                             </select>
+                        </div>
+                        <div class="card-group inline-container control-row">
+                            <label for="auto-create-tab-islands">
+                                Automatically create Tab Islands
+                                <p class="description">Tabs opened from a page join an island with the tab they came from.</p>
+                            </label>
+                            <input id="auto-create-tab-islands" type="checkbox" switch />
                         </div>
                         <div class="card-group inline-container control-row hidden">
                             <label for="vertical-tabs-expand-on-hover">
@@ -1396,8 +1408,8 @@
                         <label for="update-checks">
                             Update checks
                             <p id="update-checks-description" class="description">
-                                Ladybird tells you when a newer version is available. Shares your version and system
-                                type, without an identifier.
+                                Ladybird tells you when a newer release of this build is available, from its repository
+                                on GitHub. Shares nothing about your system.
                             </p>
                         </label>
                         <input id="update-checks" type="checkbox" switch />

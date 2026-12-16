@@ -4,11 +4,13 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! The files of an extension, in an unpacked directory or in a packed one, which is a ZIP archive such as an .xpi file.
+//! The files of an extension, in an unpacked directory or in a packed one, which is a ZIP archive such as an .xpi file,
+//! or a CRX3 file that wraps one.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::crx;
 use super::resource_path::{self, ResourcePathError};
 use super::zip_archive::{self, ArchiveError, ZipArchive};
 
@@ -76,6 +78,21 @@ pub struct ResolvedFile {
     pub relative_path: String,
 }
 
+/// Reads the files of the package or directory at the path, by their paths relative to its root, each if it is no longer
+/// than the length. It touches nothing but the package, so it may run on any thread.
+pub fn read_files(root: &Path, paths: &[String], max_length: u64) -> Vec<Option<Vec<u8>>> {
+    let Ok(files) = ExtensionFiles::open(root) else {
+        return vec![None; paths.len()];
+    };
+    paths
+        .iter()
+        .map(|path| {
+            let resolved = files.resolve(&format!("/{}", path.trim_start_matches('/'))).ok()?;
+            resolved.reader.read_at_most(max_length).ok()
+        })
+        .collect()
+}
+
 impl ExtensionFiles {
     /// Opens the files of the extension at the canonical path, which is a directory or a packed extension.
     pub fn open(root: &Path) -> Result<Self, OpenError> {
@@ -90,6 +107,7 @@ impl ExtensionFiles {
                 }
                 _ => OpenError::NotFound,
             })?;
+        let bytes = crx::zip_bytes_of_package(bytes).map_err(OpenError::InvalidArchive)?;
         let archive = ZipArchive::new(bytes).map_err(OpenError::InvalidArchive)?;
         Ok(Self::Archive(Arc::new(archive)))
     }

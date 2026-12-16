@@ -1564,6 +1564,68 @@ QPushButton#LadybirdBookmarkPopoverDone:pressed {{
         + panel_text_selection_style_sheet({ "QLineEdit#LadybirdBookmarkPopoverName" }, panel.text);
 }
 
+// A tab island's menu is a card like the bookmark popover's, with rows that light up under the pointer, as GX's does.
+QString tab_island_popover_style_sheet(QPalette const&)
+{
+    auto const& panel = Theme::panel();
+    return qformatted(R"(
+QFrame#LadybirdTabIslandCard {{
+    color: {0};
+    background: {1};
+    border: 1px solid {2};
+    border-radius: 12px;
+}}
+
+QFrame#LadybirdTabIslandCard QLabel {{
+    background: transparent;
+}}
+
+QLabel#LadybirdTabIslandTabCount {{
+    color: {3};
+    font-size: 11px;
+    font-weight: 600;
+    padding-right: 8px;
+}}
+
+QLineEdit#LadybirdTabIslandName {{
+    color: {0};
+    background: {4};
+    border: 1px solid transparent;
+    border-radius: 7px;
+    min-height: 28px;
+    max-height: 28px;
+    padding: 0 8px;
+    font-size: 13px;
+}}
+
+QLineEdit#LadybirdTabIslandName:focus {{
+    border-color: {5};
+}}
+
+QPushButton#LadybirdTabIslandNewTab, QPushButton#LadybirdTabIslandClose, QPushButton#LadybirdTabIslandTab {{
+    color: {0};
+    background: transparent;
+    border: 0;
+    border-radius: 7px;
+    min-height: 30px;
+    padding: 0 8px;
+    font-size: 13px;
+    text-align: left;
+}}
+
+QPushButton#LadybirdTabIslandNewTab:hover, QPushButton#LadybirdTabIslandClose:hover, QPushButton#LadybirdTabIslandTab:hover {{
+    background: {6};
+}}
+
+QPushButton#LadybirdTabIslandNewTab:pressed, QPushButton#LadybirdTabIslandClose:pressed, QPushButton#LadybirdTabIslandTab:pressed {{
+    background: {7};
+}}
+)",
+               style_sheet_color(panel.text), style_sheet_color(panel.surface), style_sheet_color(over(panel.edge, panel.surface)), style_sheet_color(panel.muted),
+               style_sheet_color(panel.page), style_sheet_color(Theme::focus_edge()), style_sheet_color(panel.control), style_sheet_color(panel.pressed))
+        + panel_text_selection_style_sheet({ "QLineEdit#LadybirdTabIslandName" }, panel.text);
+}
+
 // A permission prompt looks like a message popover, its three answers stacked as equal secondary buttons, since the
 // browser recommends none of them.
 QString permission_prompt_style_sheet(QPalette const&)

@@ -7,6 +7,7 @@
 //! Frames, viewport state, and scroll update publication for a compositor context.
 
 use super::*;
+use crate::frame_inputs::PageShaderInputs;
 use crate::layer_plan::LayerPlanForFrame;
 use std::fmt::Write;
 
@@ -348,6 +349,7 @@ impl ContextState {
             &self.host.overlay_label_shaper(self.context_id),
         );
         let raster = self.scene.raster_of_frame(viewport_to_frame);
+        let page_shader_inputs = self.page_shader_inputs(&presented_scroll_state_snapshot);
         FrameInputs {
             visual_context_tree: raster.visual_context_tree,
             raster_to_frame: raster.raster_to_frame,
@@ -357,6 +359,42 @@ impl ContextState {
             scrollbars,
             painted_at: now,
             overlays,
+            page_shader_inputs,
+        }
+    }
+
+    // NB: The page is scrolled by the scroller of the viewport, whose range and scrollport make the document's size.
+    fn page_shader_inputs(&self, scroll_state_snapshot: &ScrollStateSnapshot) -> PageShaderInputs {
+        let viewport_scroller = self
+            .async_scroll_tree
+            .viewport_scroll_node_index()
+            .and_then(|index| self.async_scroll_tree.scroll_node_for_index(index));
+        let Some(scroller) = viewport_scroller else {
+            let size = FloatPoint {
+                x: self.viewport_size.width as f32,
+                y: self.viewport_size.height as f32,
+            };
+            return PageShaderInputs {
+                scroll_offset: FloatPoint::default(),
+                content_size: size,
+                pointer: self.pointer_position,
+            };
+        };
+        let scroll_offset = self
+            .async_scroll_tree
+            .scroll_offset_for_node(scroller.scroll_node_index, scroll_state_snapshot)
+            .unwrap_or_default();
+        let content_size = FloatPoint {
+            x: scroller.scrollport_rect.width as f32 + (scroller.max_scroll_offset.x - scroller.min_scroll_offset.x),
+            y: scroller.scrollport_rect.height as f32 + (scroller.max_scroll_offset.y - scroller.min_scroll_offset.y),
+        };
+        PageShaderInputs {
+            scroll_offset,
+            content_size,
+            pointer: self.pointer_position.map(|pointer| FloatPoint {
+                x: pointer.x + scroll_offset.x,
+                y: pointer.y + scroll_offset.y,
+            }),
         }
     }
 

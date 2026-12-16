@@ -14,6 +14,7 @@
 #include <LibWeb/HTML/Navigator.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/MediaCapture/MediaDevices.h>
+#include <LibWeb/Page/Page.h>
 
 namespace Web::HTML {
 
@@ -77,6 +78,10 @@ void AutoplaySettings::set_policy(AutoplayPolicy policy, OrderedHashMap<String, 
 
 bool system_allows_media_playback(DOM::Document const& document, IsAudible is_audible)
 {
+    // AD-HOC: A page of the browser's own may play sounds that the user asked the browser for, with no activation.
+    if (document.page().autoplays_audio())
+        return true;
+
     // NB: We allow playback once the document has been activated by the user, with an exception for inaudible media.
     //     Gating on transient activation instead pauses audible media once the activation expires, e.g. between ads,
     //     or media in a playlist.

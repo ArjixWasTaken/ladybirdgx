@@ -188,6 +188,25 @@ pub type NativeHandle = std::os::fd::RawFd;
 #[cfg(windows)]
 pub type NativeHandle = std::os::windows::io::RawHandle;
 
+/// The uniforms that the shader of a GX mod reads, in device pixels (see `page_shader`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PageShaderUniforms {
+    pub chunk_width: f32,
+    pub chunk_height: f32,
+    pub chunk_offset_x: f32,
+    pub chunk_offset_y: f32,
+    pub content_width: f32,
+    pub content_height: f32,
+    pub mouse_x: f32,
+    pub mouse_y: f32,
+    pub frame: f32,
+    /// Seconds since the shader was set.
+    pub tick: f32,
+    /// The colour behind the page, each channel from 0 to 1, unpremultiplied.
+    pub root_view_color: [f32; 4],
+}
+
 /// The entry points of the mechanism the core drives, and the object they are called on:
 /// `Compositor::RustFFI::FfiRasterHost`.
 #[repr(C)]
@@ -215,6 +234,24 @@ pub struct FfiRasterHost {
         SurfaceSampling,
     ) -> bool,
     pub flush_surface: unsafe extern "C" fn(*const PaintingSurface),
+
+    /// Compiles the SkSL of the shader of a GX mod (see `page_shader`), answering what it is then known by, or 0 where
+    /// it does not compile or reads more than a page shader may.
+    pub compile_page_shader: unsafe extern "C" fn(*mut c_void, ak::Span<'_, u8>) -> u64,
+    pub release_page_shader: unsafe extern "C" fn(*mut c_void, u64),
+    /// Whether the shader reads the time, as iTick or iDate, and so draws differently as it passes.
+    pub page_shader_reads_time: unsafe extern "C" fn(*mut c_void, u64) -> bool,
+    /// Arguments: the host, the target, the state that the draw starts with, the source, the shader, and what it
+    /// reads. Draws the whole source into the whole target through the shader. Answers false where the shader cannot be
+    /// drawn, such as without a GPU, which then draws nothing.
+    pub surface_draw_through_page_shader: unsafe extern "C" fn(
+        *mut c_void,
+        *const PaintingSurface,
+        *const TargetState,
+        *const PaintingSurface,
+        u64,
+        PageShaderUniforms,
+    ) -> bool,
 
     /// Arguments: the host, the context, the surface, the state that the painting starts with, whose resources it
     /// draws with, whether it allows LCD text, the gain map headroom (1.0 where it is disabled), and where the painter
@@ -585,6 +622,43 @@ impl RasterHost {
                 target_rect,
                 blend,
                 sampling,
+            )
+        }
+    }
+
+    /// What the raster host knows the compiled shader by, or none where it does not compile.
+    pub fn compile_page_shader(&self, source: &str) -> Option<u64> {
+        // SAFETY: The host outlives this, and the source is lent during the call.
+        let handle = unsafe { (self.0.compile_page_shader)(self.host(), ak::Span::new(source.as_bytes())) };
+        (handle != 0).then_some(handle)
+    }
+
+    pub fn page_shader_reads_time(&self, handle: u64) -> bool {
+        // SAFETY: The host outlives this.
+        unsafe { (self.0.page_shader_reads_time)(self.host(), handle) }
+    }
+
+    pub fn release_page_shader(&self, handle: u64) {
+        // SAFETY: The host outlives this.
+        unsafe { (self.0.release_page_shader)(self.host(), handle) };
+    }
+
+    pub fn draw_through_page_shader(
+        &self,
+        target: &Rc<PaintingSurface>,
+        source: &Rc<PaintingSurface>,
+        handle: u64,
+        uniforms: PageShaderUniforms,
+    ) -> bool {
+        // SAFETY: Both surfaces are live and the state is lent during the call.
+        unsafe {
+            (self.0.surface_draw_through_page_shader)(
+                self.host(),
+                Rc::as_ptr(target),
+                &target.target_state(),
+                Rc::as_ptr(source),
+                handle,
+                uniforms,
             )
         }
     }

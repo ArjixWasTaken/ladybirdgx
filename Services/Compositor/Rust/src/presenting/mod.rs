@@ -22,6 +22,7 @@ use crate::core::messages::display_list_timing_enabled;
 use crate::frame_inputs::FrameInputs;
 use crate::host::{ContextTimer, Host, PendingFrame};
 use crate::layer_plan::{LayerPlan, LayerPlanForFrame, PendingLayerPlan, StackPreparationTask};
+use crate::page_shader::PageShader;
 use crate::raster_host::{LiveContent, PaintingResources, RasterHost, SurfaceBlend, SurfaceSampling};
 use crate::remote_layers::LayerOfContext;
 use crate::surfaces::painting_surface::{PaintingSurface, PixelRange};
@@ -86,6 +87,8 @@ pub struct PresentingEnvironment<'a> {
     pub now: MonotonicTime,
     pub has_gpu: bool,
     pub window_server_may_show_high_dynamic_range: bool,
+    /// The shader of a GX mod that the pages presented to the client are drawn through, if any.
+    pub page_shader: Option<PageShader>,
     pub nested_contexts: &'a dyn NestedContexts,
 }
 
@@ -307,6 +310,10 @@ pub(crate) enum LayerPlanRequest<'a> {
 
 pub struct ContextPresenting {
     pub presents_to_client: bool,
+    /// The page as its layers composite it, which the shader of a GX mod then draws into the store.
+    page_shader_scratch: Option<Rc<PaintingSurface>>,
+    /// The shader that the latest frame was drawn through, which a frame drawn through another repaints in full.
+    painted_page_shader: Option<u64>,
     pub display_id: Option<u64>,
     pub display_refresh_rate: f64,
     /// None on a display that never shows high dynamic range.
@@ -372,6 +379,8 @@ impl ContextPresenting {
     pub fn new(presents_to_client: bool) -> Self {
         Self {
             presents_to_client,
+            page_shader_scratch: None,
+            painted_page_shader: None,
             display_id: None,
             display_refresh_rate: 60.0,
             display_high_dynamic_range_headroom: None,

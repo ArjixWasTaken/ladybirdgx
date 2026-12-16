@@ -9,6 +9,9 @@
 
 mod precomposited_effects;
 
+use crate::page_shader::PageShader;
+use crate::raster_host::PageShaderUniforms;
+use crate::surfaces::painting_surface::PixelRange;
 use precomposited_effects::precomposited_effects_of_frame;
 pub(super) use precomposited_effects::{PrecompositedEffect, SurfacesOfPrecompositedEffects};
 
@@ -2177,10 +2180,122 @@ impl ContextPresenting {
         rects_painted_straight
     }
 
+    /// The shader of a GX mod that the frame is drawn through: only a frame presented to the client is.
+    pub(super) fn page_shader_of(&self, env: &PresentingEnvironment<'_>) -> Option<PageShader> {
+        env.page_shader.filter(|_| self.presents_to_client)
+    }
+
+    /// Whether the frame repaints everything for the shader of a GX mod, which draws the whole page and can draw it
+    /// differently each frame, or since the frame before was drawn through another shader.
+    pub(super) fn page_shader_repaints_everything(&self, env: &PresentingEnvironment<'_>) -> bool {
+        let shader = self.page_shader_of(env).map(|shader| shader.handle);
+        shader.is_some() || shader != self.painted_page_shader
+    }
+
     /// Composites what the frame holds of its layers into the surface over `damage_rect`, and answers the rect it
     /// painted. Unless `paints_ui_overlays` is set, the frame leaves out the overlays of the browser and of the layers.
+    ///
+    /// A frame presented to the client with the shader of a GX mod is composited whole into a surface of its own,
+    /// which the shader then draws into the surface, under the overlays.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn composite_frame_from_layers(
+        &mut self,
+        env: &PresentingEnvironment<'_>,
+        surface: &Rc<PaintingSurface>,
+        frame: &FrameToPaint<'_>,
+        damage_rect: IntRect,
+        layer_update: &LayerUpdate,
+        rects_painted_straight: &[IntRect],
+        paints_ui_overlays: bool,
+    ) -> IntRect {
+        let shader = self
+            .page_shader_of(env)
+            .filter(|_| paints_ui_overlays && !layer_update.shown_by_window_server());
+        if paints_ui_overlays {
+            self.painted_page_shader = shader.map(|shader| shader.handle);
+        }
+        if let Some(shader) = shader {
+            if let Some(painted_rect) = self.composite_frame_through_page_shader(
+                env,
+                surface,
+                frame,
+                layer_update,
+                rects_painted_straight,
+                shader,
+            ) {
+                return painted_rect;
+            }
+        }
+        self.composite_frame_from_layers_directly(
+            env,
+            surface,
+            frame,
+            damage_rect,
+            layer_update,
+            rects_painted_straight,
+            paints_ui_overlays,
+        )
+    }
+
+    // Answers the rect it painted, which is all of the surface, or none where the shader could not draw.
+    fn composite_frame_through_page_shader(
+        &mut self,
+        env: &PresentingEnvironment<'_>,
+        surface: &Rc<PaintingSurface>,
+        frame: &FrameToPaint<'_>,
+        layer_update: &LayerUpdate,
+        rects_painted_straight: &[IntRect],
+        shader: PageShader,
+    ) -> Option<IntRect> {
+        let size = surface.size();
+        let scratch = match self.page_shader_scratch.take() {
+            Some(scratch) if scratch.size() == size => scratch,
+            _ => env
+                .raster
+                .create_surface(size, Some(surface), false, PixelRange::Standard)?,
+        };
+        let whole_surface = rect_of_size(size);
+        // NB: The scratch holds whatever frame was composited into it last, so it is composited whole.
+        self.composite_frame_from_layers_directly(
+            env,
+            &scratch,
+            frame,
+            whole_surface,
+            layer_update,
+            rects_painted_straight,
+            false,
+        );
+        let inputs = &frame.frame_inputs.page_shader_inputs;
+        let pointer = inputs.pointer.unwrap_or_default();
+        let uniforms = PageShaderUniforms {
+            chunk_width: size.width as f32,
+            chunk_height: size.height as f32,
+            chunk_offset_x: inputs.scroll_offset.x,
+            chunk_offset_y: inputs.scroll_offset.y,
+            content_width: inputs.content_size.x,
+            content_height: inputs.content_size.y,
+            mouse_x: pointer.x,
+            mouse_y: pointer.y,
+            frame: shader.frame_at(env.now),
+            tick: shader.tick_at(env.now),
+            root_view_color: root_view_color(frame.surface_clear_color()),
+        };
+        let drew = env
+            .raster
+            .draw_through_page_shader(surface, &scratch, shader.handle, uniforms);
+        self.page_shader_scratch = Some(scratch);
+        if !drew {
+            return None;
+        }
+        let state = surface
+            .target_state()
+            .clipped(whole_surface)
+            .transformed(self.raster_scale, self.raster_translation);
+        surface.with_target_state(state, || self.paint_overlays(env, surface, frame.frame_inputs));
+        Some(whole_surface)
+    }
+
+    fn composite_frame_from_layers_directly(
         &mut self,
         env: &PresentingEnvironment<'_>,
         surface: &Rc<PaintingSurface>,
@@ -3040,4 +3155,12 @@ mod tests {
         assert_eq!(cells_one_layer_shows_at_most(VIEWPORT), 6);
         assert_eq!(cells_one_layer_shows_at_most(IntRect::new(0, 0, 2049, 513)), 6);
     }
+}
+
+// NB: A page without a background shows the canvas, which is white.
+fn root_view_color(color: Color) -> [f32; 4] {
+    if color.alpha() == 0 {
+        return [1.0; 4];
+    }
+    [color.red(), color.green(), color.blue(), color.alpha()].map(|channel| f32::from(channel) / 255.0)
 }

@@ -17,6 +17,8 @@
 #include <UI/Qt/Bookmarks.h>
 #include <UI/Qt/ExtensionInstall.h>
 #include <UI/Qt/ExtensionPopover.h>
+#include <UI/Qt/GXCursors.h>
+#include <UI/Qt/GXModState.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/RemoteView.h>
@@ -554,12 +556,35 @@ void HubConnection::pip_close(u64 view_id)
     Application::the().close_picture_in_picture_window(view_id);
 }
 
+void HubConnection::gx_appearance_changed(JsonValue appearance)
+{
+    Application::the().set_gx_appearance(move(appearance));
+}
+
+void HubConnection::gx_mod_features_changed(JsonValue features)
+{
+    GXModState::the().set_features(features);
+}
+
+void HubConnection::gx_mod_cursors_loaded(u64 request_id, Vector<WebView::GxCursor> cursors)
+{
+    GXCursors::the().cursors_loaded(request_id, move(cursors));
+}
+
+void HubConnection::gx_mod_music_levels(Vector<u8> levels)
+{
+    GXModState::the().set_music_levels(levels);
+}
+
 void HubConnection::extension_actions_changed(Vector<Hub::ExtensionAction> actions, bool has_loaded_extensions)
 {
     set_extension_actions(move(actions), has_loaded_extensions);
     for (auto* widget : QApplication::topLevelWidgets()) {
-        if (auto* window = as_if<BrowserWindow>(widget))
+        if (auto* window = as_if<BrowserWindow>(widget)) {
             window->toolbar().update_extensions_button();
+            if (auto* split_toolbar = window->tab_widget().split_toolbar())
+                split_toolbar->update_extensions_button();
+        }
     }
 }
 

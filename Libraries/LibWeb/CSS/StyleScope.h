@@ -16,6 +16,7 @@
 #include <AK/Vector.h>
 #include <LibGC/Cell.h>
 #include <LibGC/Ptr.h>
+#include <LibURL/URL.h>
 #include <LibWeb/CSS/CascadeOrigin.h>
 #include <LibWeb/CSS/RustDeclarationBlock.h>
 #include <LibWeb/CSS/RustRule.h>
@@ -89,7 +90,8 @@ public:
     // follow every author style sheet of the document, the adopted ones included, and apply to the document tree only.
     // Only a document's scope holds them, in Rust.
     // Parses and adds a sheet, and returns the handle that removes it, which no other sheet of the process has.
-    u64 add_injected_style_sheet(Utf16String text, CascadeOrigin) const;
+    // NB: The location of the sheet, if it has one, is what its relative URLs resolve against.
+    u64 add_injected_style_sheet(Utf16String text, CascadeOrigin, Optional<::URL::URL> location = {}) const;
     // Removes the sheet with the handle, and returns whether there was one.
     bool remove_injected_style_sheet(u64 handle) const;
     // Removes every sheet added with the text and origin, and returns whether there was one.

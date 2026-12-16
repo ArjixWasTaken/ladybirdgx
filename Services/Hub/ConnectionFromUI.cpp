@@ -22,7 +22,10 @@
 #include <LibWebView/ExtensionMenus.h>
 #include <LibWebView/ExtensionPlaces.h>
 #include <LibWebView/ExtensionPopup.h>
+#include <LibWebView/ExtensionRegistry.h>
 #include <LibWebView/ExtensionTabs.h>
+#include <LibWebView/GXCursors.h>
+#include <LibWebView/GXModSounds.h>
 #include <LibWebView/GamepadManager.h>
 #include <LibWebView/PageHost.h>
 #include <LibWebView/PageTranslation.h>
@@ -759,6 +762,74 @@ void ConnectionFromUI::finish_prepared_close(u64 close_id)
         (*close)();
 }
 
+void ConnectionFromUI::gx_mod_sound(String event)
+{
+    if (auto* sounds = WebView::GXModSounds::the())
+        sounds->play(event);
+}
+
+void ConnectionFromUI::gx_mod_activity(float amount)
+{
+    if (auto* sounds = WebView::GXModSounds::the())
+        sounds->add_activity(amount);
+}
+
+void ConnectionFromUI::gx_mod_sound_context(bool focused, bool private_focused)
+{
+    if (auto* sounds = WebView::GXModSounds::the())
+        sounds->set_context(focused, private_focused);
+}
+
+void ConnectionFromUI::gx_mod_set_feature(String key, bool enabled)
+{
+    JsonObject command;
+    command.set("action"sv, "setFeature"sv);
+    command.set("feature"sv, key);
+    command.set("enabled"sv, enabled);
+    if (auto result = Application::extension_registry().change_gx_mod_selection(JsonValue { move(command) }.serialized()); result.is_error()) {
+        warnln("Couldn’t change the mods: {}", result.error());
+        return;
+    }
+    Application::the().gx_mod_selection_did_change();
+}
+
+void ConnectionFromUI::gx_mod_choose_variant(String key, String mod_id, String variant)
+{
+    // NB: A shader that cannot be drawn cannot be picked.
+    if (key == "shaders"sv && Application::the().gx_shader_error(mod_id, variant).has_value())
+        return;
+    JsonObject command;
+    command.set("action"sv, "setFeature"sv);
+    command.set("feature"sv, key);
+    command.set("enabled"sv, true);
+    command.set("mod"sv, mod_id);
+    command.set("variant"sv, variant);
+    if (auto result = Application::extension_registry().change_gx_mod_selection(JsonValue { move(command) }.serialized()); result.is_error()) {
+        warnln("Couldn’t change the mods: {}", result.error());
+        return;
+    }
+    Application::the().gx_mod_selection_did_change();
+}
+
+void ConnectionFromUI::gx_mod_music_meter(bool wanted)
+{
+    if (auto* sounds = WebView::GXModSounds::the())
+        sounds->set_music_meter_wanted(wanted);
+}
+
+void ConnectionFromUI::gx_mod_load_cursors(u64 request_id)
+{
+    auto files = Application::extension_registry().active_gx_cursors();
+    if (!files.has_value()) {
+        async_gx_mod_cursors_loaded(request_id, {});
+        return;
+    }
+    WebView::load_gx_cursors(files.release_value(), [weak_this = make_weak_ptr<ConnectionFromUI>(), request_id](Vector<WebView::GxCursor> cursors) {
+        if (weak_this)
+            weak_this->async_gx_mod_cursors_loaded(request_id, move(cursors));
+    });
+}
+
 void ConnectionFromUI::add_web_ui_page(String host, String title)
 {
     WebView::WebUI::add_application_page(move(host), move(title));
@@ -794,6 +865,8 @@ Messages::HubServer::InitializeResponse ConnectionFromUI::initialize()
     state.raw_urls = options.raw_urls;
     state.new_window = options.new_window;
     state.crash_report_directory = WebView::CrashReportStore::the().directory();
+    state.gx_appearance = Application::the().gx_appearance();
+    state.gx_mod_features = Application::the().gx_mod_features();
     state.devtools_port = options.devtools_port;
     auto const& profile = Application::profile();
     state.config_directory = profile.paths().config;
@@ -820,6 +893,7 @@ Messages::HubServer::CreateViewResponse ConnectionFromUI::create_view(Hub::NewVi
         .page_host_id = request.page_host_id,
         .websites_prefer_dark = request.websites_prefer_dark,
         .is_tab = request.is_tab,
+        .is_sidebar_panel = request.is_sidebar_panel,
     });
     if (!view) {
         Hub::ViewState state {};

@@ -41,7 +41,9 @@
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/ContextMenus.h>
 #include <UI/Qt/CrashReportReviewWidget.h>
+#include <UI/Qt/GXCursors.h>
 #include <UI/Qt/Icon.h>
+#include <UI/Qt/ModSounds.h>
 #include <UI/Qt/ReportReview.h>
 #include <UI/Qt/ScreenshotViewer.h>
 #include <UI/Qt/WebCompatReportReview.h>
@@ -157,6 +159,7 @@ WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebCo
               .page_host_id = initial_state.id_of_page_host_in_hub,
               .websites_prefer_dark = websites_prefer_dark(),
               .is_tab = initial_state.is_tab,
+              .is_sidebar_panel = initial_state.is_sidebar_panel,
           })
 {
 #if defined(LADYBIRD_QT_USE_IOSURFACE_LAYER)
@@ -360,6 +363,12 @@ WebContentView::WebContentView(QWidget* window, Optional<u64> hub_view_id, WebCo
             schedule_repaint();
         }
     };
+
+    // NB: The page's cursor shows as the cursors of GX mods have it, which change as the mods do.
+    QObject::connect(&GXCursors::the(), &GXCursors::cursors_changed, this, [this] {
+        if (m_page_standard_cursor.has_value() && !pointer_is_locked())
+            update_cursor(*m_page_standard_cursor);
+    });
 
     on_cursor_change = [this](auto cursor) {
         // NB: The cursor stays hidden while the pointer is locked, and shows what the page asked for afterwards.
@@ -846,6 +855,7 @@ static bool is_browser_reserved_shortcut(QKeyEvent const& event, QWidget const& 
 
 void WebContentView::keyPressEvent(QKeyEvent* event)
 {
+    ModSounds::the().key_pressed(*event);
     // NB: Escape is the default unlock gesture of a locked pointer, which the view takes ahead of the shortcuts below.
     if (pointer_is_locked() && event->key() == Qt::Key_Escape) {
         enqueue_native_event(Web::KeyEvent::Type::KeyDown, *event);
@@ -2180,7 +2190,7 @@ void WebContentView::show_crash_report_review()
     auto reload_button_had_focus = m_crash_overlay_reload_button->hasFocus();
     m_crash_overlay_reload_button->hide();
     m_crash_overlay_url->hide();
-    m_crash_overlay_message->setText(tr("This page crashed. You can send us a crash report to help fix it."));
+    m_crash_overlay_message->setText(tr("This page crashed. You can report it on GitHub to help fix it."));
     m_crash_report_container->layout()->addWidget(m_crash_report_review);
     m_crash_report_container->show();
     if (reload_button_had_focus)
@@ -3012,6 +3022,11 @@ static QCursor make_zoom_cursor(bool zoom_in, qreal device_pixel_ratio)
 void WebContentView::update_cursor(Gfx::Cursor cursor)
 {
     cursor.visit([this](Gfx::StandardCursor standard_cursor) {
+        m_page_standard_cursor = standard_cursor;
+        // A GX mod's cursor for what the page asked for shows in place of the system's. Where the mod has none, the
+        // system's cursor that is like it shows, which the mod may have.
+        if (GXCursors::the().show_page_cursor(*this, standard_cursor))
+            return;
         switch (standard_cursor) {
         case Gfx::StandardCursor::Hidden:
             setCursor(Qt::BlankCursor);
@@ -3084,6 +3099,36 @@ void WebContentView::update_cursor(Gfx::Cursor cursor)
         case Gfx::StandardCursor::ZoomOut:
             setCursor(make_zoom_cursor(false, devicePixelRatioF()));
             break;
+        // NB: Qt has no cursors of its own for these, which show as the cursors they are like.
+        case Gfx::StandardCursor::Cell:
+            setCursor(Qt::CrossCursor);
+            break;
+        case Gfx::StandardCursor::VerticalText:
+            setCursor(Qt::IBeamCursor);
+            break;
+        case Gfx::StandardCursor::NoDrop:
+            setCursor(Qt::ForbiddenCursor);
+            break;
+        case Gfx::StandardCursor::AllScroll:
+            setCursor(Qt::SizeAllCursor);
+            break;
+        case Gfx::StandardCursor::ResizeNorth:
+        case Gfx::StandardCursor::ResizeSouth:
+            setCursor(Qt::SizeVerCursor);
+            break;
+        case Gfx::StandardCursor::ResizeEast:
+        case Gfx::StandardCursor::ResizeWest:
+            setCursor(Qt::SizeHorCursor);
+            break;
+        case Gfx::StandardCursor::ResizeNorthEast:
+        case Gfx::StandardCursor::ResizeSouthWest:
+            setCursor(Qt::SizeBDiagCursor);
+            break;
+        case Gfx::StandardCursor::ResizeNorthWest:
+        case Gfx::StandardCursor::ResizeSouthEast:
+            setCursor(Qt::SizeFDiagCursor);
+            break;
+        case Gfx::StandardCursor::ContextMenu:
         case Gfx::StandardCursor::Eyedropper:
             // FIXME: No corresponding Qt cursor, default to Arrow
         default:
@@ -3091,6 +3136,7 @@ void WebContentView::update_cursor(Gfx::Cursor cursor)
             break;
         } },
         [this](Gfx::ImageCursor const& image_cursor) {
+            m_page_standard_cursor.clear();
             if (!image_cursor.bitmap.is_valid()) {
                 dbgln("Failed to set cursor: Bitmap is invalid.");
                 return;

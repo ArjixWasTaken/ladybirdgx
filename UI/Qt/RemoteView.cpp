@@ -88,6 +88,7 @@ bool RemoteView::open_view(Hub::View::InitialState initial_state)
         .page_host_id = initial_state.page_host_id,
         .websites_prefer_dark = initial_state.websites_prefer_dark,
         .is_tab = initial_state.is_tab,
+        .is_sidebar_panel = initial_state.is_sidebar_panel,
     });
     m_view_id = view.view_id();
     m_state = view.take_state();

@@ -4,6 +4,7 @@
         <title>Crash Reports</title>
         <link rel="icon" type="image/svg+xml" href="resource://icons/16x16/page-crashes.svg" />
         <link rel="stylesheet" type="text/css" href="resource://ladybird/ladybird.css" />
+        <script src="resource://ladybird/about-pages/mod-theme.js"></script>
         <link rel="stylesheet" type="text/css" href="resource://ladybird/about-pages/webui.css" />
         <style>
             body {
@@ -318,7 +319,7 @@
             <span id="count"></span>
             <div id="actions">
                 <button id="delete-all" class="secondary-button">Delete all</button>
-                <button id="send-all" class="primary-button">Send all</button>
+                <button id="send-all" class="primary-button">Report all on GitHub</button>
             </div>
         </header>
         <div id="reports"></div>
@@ -337,7 +338,7 @@
                     </button>
                     <span class="report-status"></span>
                     <button class="quiet-button report-delete">Delete</button>
-                    <button class="quiet-button report-send">Send</button>
+                    <button class="quiet-button report-send">Report</button>
                 </div>
                 <div class="report-details">
                     <label class="report-note">
@@ -356,7 +357,7 @@
                             <button class="report-show">Show report</button>
                         </span>
                         <button class="quiet-button report-delete">Delete</button>
-                        <button class="secondary-button report-send">Send</button>
+                        <button class="secondary-button report-send">Report on GitHub</button>
                     </div>
                 </div>
             </section>
@@ -520,7 +521,7 @@
                 reportTextNote.classList.toggle("hidden", reportIsHidden || group.names.length === 1);
 
                 const status = card.querySelector(".report-status");
-                status.textContent = group.isSending ? "Sending…" : group.couldNotSend ? "Couldn’t send" : "";
+                status.textContent = group.isSending ? "Saving…" : group.couldNotSend ? "Couldn’t save" : "";
                 status.classList.toggle("failed", !group.isSending && group.couldNotSend);
 
                 card.querySelectorAll(".report-delete, .report-send").forEach(button => {

@@ -15,6 +15,7 @@ set(SOURCES
     ConnectionFromPresentation.cpp
     ConnectionFromWebContent.cpp
     OpenGLContext.cpp
+    PageShader.cpp
     PaintingSurface.cpp
     PresentableSurface.cpp
     RenderClockConnection.cpp

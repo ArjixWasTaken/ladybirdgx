@@ -1283,10 +1283,11 @@ private:
     Vector<DownloadRow*> m_download_rows;
 };
 
-WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
+WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent, Role role)
     : QWidget(parent)
     , WebView::SettingsObserver(Application::settings())
     , m_is_private(is_private)
+    , m_role(role)
     , m_window_controls_on_left(window_controls_on_left())
 {
     auto& application = Application::the();
@@ -1562,6 +1563,27 @@ void WindowToolbar::lay_out_as_row()
     auto* toolbar_layout = new QHBoxLayout(m_toolbar);
     toolbar_layout->setSpacing(TOOLBAR_SPACING);
     toolbar_layout->setContentsMargins(TOOLBAR_HORIZONTAL_MARGIN, 0, toolbar_right_margin(false), 0);
+
+    // A split pane's toolbar has only what acts on its own tab. Its window's buttons wait in a hidden widget, where
+    // showing them shows nothing.
+    if (m_role == Role::SplitPane) {
+        if (!m_parked_window_buttons) {
+            m_parked_window_buttons = new QWidget(this);
+            m_parked_window_buttons->hide();
+        }
+        for (QWidget* widget : { static_cast<QWidget*>(m_downloads_button), static_cast<QWidget*>(m_feedback_button), static_cast<QWidget*>(m_update_button), m_sidebar_slot, m_trailing_sidebar_slot, m_window_controls_separator, m_window_controls }) {
+            if (widget)
+                widget->setParent(m_parked_window_buttons);
+        }
+        toolbar_layout->addWidget(m_navigation_buttons, 0, Qt::AlignVCenter);
+        m_navigation_buttons->show();
+        toolbar_layout->addWidget(&field_slot(), 1);
+        toolbar_layout->addWidget(m_extension_buttons_bar, 0, Qt::AlignVCenter);
+        toolbar_layout->addWidget(m_extensions_button, 0, Qt::AlignVCenter);
+        host_field_in_panel();
+        layout()->setContentsMargins(0, 0, 0, TOOLBAR_BOTTOM_LINE_HEIGHT);
+        return;
+    }
 
     if (m_window_controls_on_left) {
         toolbar_layout->addWidget(m_window_controls, 0, Qt::AlignVCenter);
@@ -2170,7 +2192,7 @@ void WindowToolbar::config_variable_changed(WebView::ConfigVariableID variable)
 
 void WindowToolbar::update_performance_monitor_row()
 {
-    auto enabled = Application::settings().config_variable_as_bool(WebView::ConfigVariableID::ShowTabPerformanceMonitor);
+    auto enabled = m_role == Role::Window && Application::settings().config_variable_as_bool(WebView::ConfigVariableID::ShowTabPerformanceMonitor);
     m_performance_monitor_row->setVisible(enabled && isVisible());
 }
 

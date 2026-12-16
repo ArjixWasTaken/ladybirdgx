@@ -765,6 +765,11 @@ ErrorOr<void> CrashReportStore::initialize_browser_crash_handler()
     return {};
 }
 
+ErrorOr<void> CrashReportStore::show_path(ByteString const& path)
+{
+    return open_with_system_handler(path);
+}
+
 ErrorOr<void> CrashReportStore::show_directory() const
 {
     TRY(open_report_directory(m_directory));

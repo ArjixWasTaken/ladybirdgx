@@ -1,0 +1,223 @@
+/* about:newtab: the wallpaper of the active GX mod behind a search field and the sites that the user visits most. The
+   mod sets the colors of the text and how the wallpaper is dimmed, blurred and vignetted, through the --nt-* variables,
+   which newtab.js sets. */
+
+:root {
+    --nt-text: var(--text);
+    --nt-blur: 0px;
+    --nt-dim: 0;
+    --nt-vignette: 0;
+}
+
+html,
+body {
+    height: 100%;
+}
+
+body {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background: var(--page);
+}
+
+.wallpaper {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.wallpaper-media,
+.wallpaper-media > * {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.wallpaper-media > * {
+    object-fit: cover;
+    filter: blur(var(--nt-blur));
+}
+
+/* NB: The page color over the wallpaper by its background opacity, and the vignette over both. */
+.wallpaper-shade {
+    position: absolute;
+    inset: 0;
+    background:
+        radial-gradient(ellipse at center, transparent 45%, rgba(0, 0, 0, var(--nt-vignette)) 100%),
+        color-mix(in srgb, var(--page) calc(var(--nt-dim) * 100%), transparent);
+}
+
+.new-tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    box-sizing: border-box;
+    height: 100%;
+    padding: 12vh 24px 8vh;
+    gap: 40px;
+    color: var(--nt-text);
+    text-shadow: var(--nt-shadow, none);
+}
+
+.new-tab[data-position="center"] {
+    justify-content: center;
+    padding-top: 0;
+}
+
+.new-tab[data-position="bottom"] .speed-dial {
+    margin-top: auto;
+}
+
+.search {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    box-sizing: border-box;
+    width: min(680px, 100%);
+    height: 52px;
+    padding: 0 18px;
+    border: 1px solid var(--separator);
+    border-radius: 10px;
+    background: var(--surface);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.08);
+}
+
+.search:focus-within {
+    border-color: var(--focus-edge);
+    box-shadow: 0 0 0 4px var(--focus-ring);
+}
+
+.search-icon {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: var(--muted);
+    stroke-width: 2;
+    stroke-linecap: round;
+}
+
+.search input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 16px;
+    text-shadow: none;
+}
+
+.speed-dial {
+    display: grid;
+    grid-template-columns: repeat(4, 116px);
+    gap: 16px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.speed-dial:empty {
+    display: none;
+}
+
+.tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    box-sizing: border-box;
+    height: 104px;
+    padding: 16px 8px 10px;
+    border-radius: 10px;
+    color: inherit;
+    text-decoration: none;
+}
+
+.tile:hover,
+.tile:focus-visible {
+    background: var(--hover-faint);
+}
+
+.tile:focus-visible {
+    outline: 2px solid var(--focus-edge);
+    outline-offset: 2px;
+}
+
+.tile-icon {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    background: var(--tile);
+    color: var(--accent);
+    font-size: 20px;
+    font-weight: 600;
+    text-shadow: none;
+}
+
+.tile-icon img {
+    width: 24px;
+    height: 24px;
+}
+
+.tile-title {
+    max-width: 100%;
+    overflow: hidden;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* NB: On a wallpaper, the controls are glass, and the text is the wallpaper's. */
+body.has-wallpaper .search {
+    border-color: rgba(255, 255, 255, 0.14);
+    background: rgba(18, 18, 22, 0.55);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+}
+
+body.has-wallpaper .search input {
+    color: #f5f5f7;
+}
+
+body.has-wallpaper .search input::placeholder {
+    color: rgba(245, 245, 247, 0.62);
+}
+
+body.has-wallpaper .search-icon {
+    stroke: rgba(245, 245, 247, 0.7);
+}
+
+/* NB: A wallpaper can be busy anywhere, so its text keeps a shadow unless the mod gives its own. */
+body.has-wallpaper .new-tab {
+    text-shadow: var(--nt-shadow, 0 1px 3px rgba(0, 0, 0, 0.85));
+}
+
+body.has-wallpaper .tile {
+    background: rgba(18, 18, 22, 0.5);
+    backdrop-filter: blur(14px);
+}
+
+body.has-wallpaper .tile:hover,
+body.has-wallpaper .tile:focus-visible {
+    background: rgba(40, 40, 46, 0.62);
+}
+
+body.has-wallpaper .tile-icon {
+    background: rgba(255, 255, 255, 0.1);
+}
+
+@media (max-width: 560px) {
+    .speed-dial {
+        grid-template-columns: repeat(2, 116px);
+    }
+}

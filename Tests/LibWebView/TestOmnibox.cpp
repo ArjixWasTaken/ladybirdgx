@@ -353,6 +353,7 @@ TEST_CASE(all_web_ui_pages_are_suggested)
         "about:crashes"sv,
         "about:extensions"sv,
         "about:licenses"sv,
+        "about:mods"sv,
         "about:newtab"sv,
         "about:settings"sv,
         "about:support"sv,

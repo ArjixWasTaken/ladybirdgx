@@ -51,6 +51,7 @@ set(TEST_SOURCES
     TestSiteSettingsPopover.cpp
     TestStringUtils.cpp
     TestTabBar.cpp
+    TestTheme.cpp
     TestWebCompatReportReview.cpp
     TestWebContentViewInputMethod.cpp
     TestWheelInput.cpp

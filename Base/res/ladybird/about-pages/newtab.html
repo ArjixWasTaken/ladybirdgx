@@ -5,10 +5,32 @@
         <title>New Tab</title>
         <link rel="icon" type="image/svg+xml" href="resource://icons/16x16/page-newtab.svg" />
         <link rel="stylesheet" type="text/css" href="resource://ladybird/ladybird.css" />
-        <style>
-            html {
-                color-scheme: light dark;
-            }
-        </style>
+        <script src="resource://ladybird/about-pages/mod-theme.js"></script>
+        <link rel="stylesheet" type="text/css" href="resource://ladybird/about-pages/newtab.css" />
+        <script src="resource://ladybird/about-pages/newtab.js" defer></script>
     </head>
+    <body>
+        <div class="wallpaper" aria-hidden="true">
+            <div id="wallpaper-media" class="wallpaper-media"></div>
+            <div class="wallpaper-shade"></div>
+        </div>
+        <main id="new-tab" class="new-tab" data-position="top">
+            <form id="search" class="search" role="search">
+                <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="11" cy="11" r="6.5" />
+                    <path d="m16 16 4.5 4.5" />
+                </svg>
+                <input
+                    id="search-field"
+                    type="search"
+                    name="q"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="Search or enter an address"
+                    aria-label="Search or enter an address"
+                />
+            </form>
+            <ol id="speed-dial" class="speed-dial" aria-label="Sites you visit most"></ol>
+        </main>
+    </body>
 </html>

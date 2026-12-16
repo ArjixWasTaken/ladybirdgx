@@ -238,8 +238,12 @@ impl AudioBuffer {
             channels,
             sample_rate: this.sample_rate,
         }));
-        vm.heap()
-            .did_allocate_external_memory(this.channels.borrow().len() * this.length as usize * size_of::<f32>());
+        // NB: The snapshot holds the samples now, and script can reach them again only through the arrays that
+        //     attach_acquired_channels() makes. So the channels' own storage is freed until then, rather than keeping
+        //     every sample twice, which for a long decoded track is a lot of memory.
+        for channel in this.channels.borrow_mut().iter_mut() {
+            channel.data = OwnedBackingStore::create_zeroed(0).expect("an empty store takes no memory");
+        }
 
         // 4. Attach ArrayBuffers containing copies of the data to the AudioBuffer, to be returned by the next call to
         //    getChannelData().
@@ -256,9 +260,13 @@ impl AudioBuffer {
         let Some(snapshot) = &*contents else {
             return;
         };
-        let channels = this.channels.borrow();
+        let mut channels = this.channels.borrow_mut();
         assert_eq!(snapshot.channels.len(), channels.len());
+        let channel_byte_length = this.length as usize * size_of::<f32>();
         for i in 0..channels.len() {
+            // NB: The storage was freed when the content was acquired. See acquire_contents().
+            channels[i].data = OwnedBackingStore::create_uninitialized(channel_byte_length)
+                .expect("channel storage allocation succeeds");
             let samples = &snapshot.channels[i];
             if !samples.is_empty() {
                 unsafe {
@@ -270,6 +278,7 @@ impl AudioBuffer {
                 }
             }
         }
+        drop(channels);
         *contents = None;
 
         // Every view of the storage was detached when the content was acquired, and the storage needs fresh views over it.
@@ -423,13 +432,19 @@ impl AudioBuffer {
         };
         let count = destination_length.min(channel_length - buffer_offset as usize);
         let destination_bytes = destination.viewed_array_buffer();
+        // NB: While the content is acquired, the samples are in the snapshot alone. See acquire_contents().
+        let contents = self.contents.borrow();
+        let source = match &*contents {
+            Some(snapshot) => snapshot.channels[channel_number as usize]
+                .as_ptr()
+                .cast::<u8>()
+                .cast_mut(),
+            None => channel.data.data(),
+        };
         if count != 0 {
             destination_bytes.with_data_block(|destination_block| unsafe {
                 std::ptr::copy(
-                    channel
-                        .data
-                        .data()
-                        .wrapping_add(buffer_offset as usize * size_of::<f32>()),
+                    source.wrapping_add(buffer_offset as usize * size_of::<f32>()),
                     destination_block.data_at(destination.byte_offset()),
                     count * size_of::<f32>(),
                 );

@@ -3770,6 +3770,12 @@ void ConnectionFromClient::set_page_is_never_rendered(Web::PageId page_id, bool 
         page->page().set_is_never_rendered(is_never_rendered);
 }
 
+void ConnectionFromClient::set_page_autoplays_audio(Web::PageId page_id, bool autoplays_audio)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->page().set_autoplays_audio(autoplays_audio);
+}
+
 void ConnectionFromClient::set_extension_view(Web::PageId page_id, Web::WebExtensions::ExtensionViewType type, Optional<u64> tab_id, Optional<u64> window_id)
 {
     if (auto page = this->page(page_id); page.has_value())

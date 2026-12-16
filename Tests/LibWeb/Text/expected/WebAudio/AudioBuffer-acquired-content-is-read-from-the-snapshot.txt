@@ -1,0 +1,4 @@
+copyFromChannel reads the acquired samples: true
+copyFromChannel leaves the rest: true
+both sources play the samples: true
+copyToChannel writes again: true

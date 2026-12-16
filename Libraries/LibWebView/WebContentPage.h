@@ -86,6 +86,8 @@ public:
     WebContentClient& client() const;
     Web::PageId id() const { return m_id; }
     WebContentClient* routed_connection() const { return m_is_open ? m_client.ptr() : nullptr; }
+    // The process of the page, which a page that lost it, as one whose tab closed as it navigated, no longer has.
+    WebContentClient* client_if_present() const { return m_client.ptr(); }
     virtual WebContentServerProxy* routed_proxy() const override;
     virtual Web::PageId routed_page_id() const override { return m_id; }
 
@@ -373,6 +375,9 @@ private:
     virtual void did_change_picture_in_picture_player_controls_visibility(bool shown) override;
     virtual void did_request_file(ByteString path, i32 request_id) override;
     virtual void did_request_extension_resource(URL::URL url, ByteString method, Optional<Web::HTML::CrossProcessId> client_document_id, Optional<URL::URL> document_url, Optional<URL::URL> url_that_redirected, ByteString web_request_type, i32 request_id) override;
+    void serve_gx_mod_wallpaper(URL::URL const&, StringView method, Optional<Web::HTML::CrossProcessId> client_document_id, i32 request_id);
+    void serve_gx_mod_sound(URL::URL const&, StringView method, Optional<Web::HTML::CrossProcessId> client_document_id, i32 request_id);
+    Function<void(Optional<ByteBuffer>)> gx_mod_file_responder(String const& mime, i32 request_id);
     virtual void did_send_extension_api_request(Web::HTML::CrossProcessId document_id, Optional<String> content_script_extension_uuid, u64 request_id, String namespace_name, String function_name, String arguments_json) override;
     void did_send_content_script_api_request(Web::HTML::CrossProcessId document_id, String const& extension_uuid, u64 request_id, String const& namespace_name, String const& function_name, String const& arguments_json);
     virtual void did_check_responsiveness(u64 token) override;

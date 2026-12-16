@@ -252,6 +252,8 @@ struct ColorThemeDefinition {
     Optional<QColor> accent;
     // How saturated the surfaces of the dark appearance are in the tint's hue.
     float dark_surface_saturation { SURFACE_TINT_SATURATION };
+    // How saturated the surfaces of the light appearance are in the tint's hue.
+    float light_surface_saturation { SURFACE_TINT_SATURATION };
 };
 
 // Each tinted theme is made from a single base color, which is both its tint and its accent.
@@ -356,19 +358,54 @@ static PanelColors derive_panel(PanelColors const& neutral, Optional<QColor> con
     return colors;
 }
 
-static ColorThemeDefinition s_color_theme;
+// A theme of a GX mod gives its own colors for each appearance: the accent, and a secondary base that the surfaces take
+// the hue of, no more saturated than those of a color theme.
+// NB: On the dark appearance, a violet tint is kept as faint as Lavender's, to stay clear of private windows.
+static ColorThemeDefinition mod_theme_definition(ModThemeColors const& colors, bool dark)
+{
+    auto saturation = min(colors.secondary_base.hslSaturationF(), SURFACE_TINT_SATURATION);
+    auto hue = colors.secondary_base.hslHueF() * 360;
+    if (dark && hue >= 240 && hue <= 290)
+        saturation = min(saturation, 0.14f);
+    return ColorThemeDefinition {
+        .tint = colors.secondary_base,
+        .accent = colors.accent,
+        .dark_surface_saturation = saturation,
+        .light_surface_saturation = saturation,
+    };
+}
+
+static ColorThemeDefinition s_light_definition;
+static ColorThemeDefinition s_dark_definition;
+static bool s_has_mod_theme { false };
 static ChromeColors s_light_chrome = light_chrome;
 static ChromeColors s_dark_chrome = dark_chrome;
 static PanelColors s_light_panel = light_panel;
 static PanelColors s_dark_panel = dark_panel;
 
-void set_color_theme(WebView::ColorTheme theme)
+static ColorThemeDefinition const& definition(bool dark)
 {
-    s_color_theme = color_theme_definition(theme);
-    s_light_chrome = derive_chrome(light_chrome, s_color_theme.tint, SURFACE_TINT_SATURATION);
-    s_dark_chrome = derive_chrome(dark_chrome, s_color_theme.tint, s_color_theme.dark_surface_saturation);
-    s_light_panel = derive_panel(light_panel, s_color_theme.tint, SURFACE_TINT_SATURATION);
-    s_dark_panel = derive_panel(dark_panel, s_color_theme.tint, s_color_theme.dark_surface_saturation);
+    return dark ? s_dark_definition : s_light_definition;
+}
+
+void set_color_theme(WebView::ColorTheme theme, Optional<ModTheme> const& mod_theme)
+{
+    s_has_mod_theme = mod_theme.has_value();
+    if (mod_theme.has_value()) {
+        s_light_definition = mod_theme_definition(mod_theme->light, false);
+        s_dark_definition = mod_theme_definition(mod_theme->dark, true);
+    } else {
+        s_light_definition = s_dark_definition = color_theme_definition(theme);
+    }
+    s_light_chrome = derive_chrome(light_chrome, s_light_definition.tint, s_light_definition.light_surface_saturation);
+    s_dark_chrome = derive_chrome(dark_chrome, s_dark_definition.tint, s_dark_definition.dark_surface_saturation);
+    s_light_panel = derive_panel(light_panel, s_light_definition.tint, s_light_definition.light_surface_saturation);
+    s_dark_panel = derive_panel(dark_panel, s_dark_definition.tint, s_dark_definition.dark_surface_saturation);
+}
+
+bool has_mod_theme()
+{
+    return s_has_mod_theme;
 }
 
 // NB: With increased contrast, the chrome stays neutral whatever the color theme.
@@ -510,7 +547,8 @@ Optional<QColor> const& desktop_accent()
 // The theme's accent clears 3:1 on the toolbar, darker on the light appearance and lighter on the dark one.
 static QColor accent(bool dark, QColor const& toolbar)
 {
-    if (auto const& base_color = s_color_theme.accent.has_value() ? s_color_theme.accent : s_desktop_accent; base_color.has_value())
+    auto const& theme_accent = definition(dark).accent;
+    if (auto const& base_color = theme_accent.has_value() ? theme_accent : s_desktop_accent; base_color.has_value())
         return with_contrast(*base_color, toolbar, 3, dark ? Adjustment::Lighten : Adjustment::Darken);
     auto const& accent = system_accent_color();
     return dark ? accent.dark : accent.light;
@@ -550,7 +588,7 @@ static TextSelectionColors text_selection(QPalette::ColorGroup group, bool dark,
 {
     // NB: The system's colors suit only chrome of the system's own appearance, which a private window may not have. A
     //     desktop accent is tinted like a theme's, as the desktop's own text fields show it.
-    if (!s_color_theme.accent.has_value() && !s_desktop_accent.has_value()) {
+    if (!definition(dark).accent.has_value() && !s_desktop_accent.has_value()) {
         auto system_palette = QGuiApplication::palette();
         auto system_is_dark = system_palette.color(QPalette::Window).lightness() < 128;
         if (system_is_dark == dark)
@@ -579,7 +617,8 @@ TextSelectionColors panel_text_selection(QPalette::ColorGroup group, QColor cons
 // The accent fills primary buttons, selected rows and checked buttons deep enough that white text on them clears 4.5:1.
 QColor accent_fill()
 {
-    if (auto const& base_color = s_color_theme.accent.has_value() ? s_color_theme.accent : s_desktop_accent; base_color.has_value())
+    auto const& theme_accent = definition(is_dark()).accent;
+    if (auto const& base_color = theme_accent.has_value() ? theme_accent : s_desktop_accent; base_color.has_value())
         return with_contrast(*base_color, Qt::white, 4.5f, Adjustment::Darken);
     auto const& accent = system_accent_color();
     return with_contrast(is_dark() ? accent.dark : accent.light, Qt::white, 4.5f, Adjustment::Darken);
@@ -587,7 +626,7 @@ QColor accent_fill()
 
 QColor primary()
 {
-    if (s_color_theme.accent.has_value())
+    if (definition(is_dark()).accent.has_value())
         return accent_fill();
     return rgb(0x0a66d0);
 }
@@ -595,7 +634,7 @@ QColor primary()
 // A selected row is filled with the primary blue, a little softer on the dark appearance.
 QColor selected_row()
 {
-    if (s_color_theme.accent.has_value())
+    if (definition(is_dark()).accent.has_value())
         return accent_fill();
     return is_dark() ? rgb(0x2463b8) : primary();
 }
@@ -609,12 +648,13 @@ LogomarkColors logomark()
         color = with_contrast(color, chrome().strip, minimum_ratio, adjustment);
         return with_contrast(color, chrome().toolbar, minimum_ratio, adjustment);
     };
-    if (!s_color_theme.accent.has_value()) {
+    auto const& theme_accent = definition(is_dark()).accent;
+    if (!theme_accent.has_value()) {
         if (is_dark())
             return { with_contrast_on_chrome(rgb(0x8fa8ff), 3), with_contrast_on_chrome(rgb(0xb68cff), 3) };
         return { with_contrast_on_chrome(rgb(0x301c7b), 3), with_contrast_on_chrome(rgb(0x8966e4), 3) };
     }
-    auto color = with_contrast_on_chrome(*s_color_theme.accent, 4.5f);
+    auto color = with_contrast_on_chrome(*theme_accent, 4.5f);
     return { color, color };
 }
 

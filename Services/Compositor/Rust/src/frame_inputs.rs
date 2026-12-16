@@ -12,7 +12,7 @@ use ak::time::MonotonicTime;
 use libcompositing_rust::display_list::replay::ScrollbarShownByFrame;
 use libcompositing_rust::scrolling::ScrollStateSnapshot;
 use libcompositing_rust::visual_context::VisualContextTree;
-use libgfx_rust::AffineTransform;
+use libgfx_rust::{AffineTransform, FloatPoint};
 use std::sync::Arc;
 
 pub struct FrameInputs {
@@ -35,4 +35,15 @@ pub struct FrameInputs {
     pub painted_at: MonotonicTime,
     /// What the compositor draws over the page in the frame.
     pub overlays: OverlayPicture,
+    /// What the shader of a GX mod reads of the page in the frame, where one draws it.
+    pub page_shader_inputs: PageShaderInputs,
+}
+
+/// What the shader of a GX mod reads of the page, in device pixels: how far the page is scrolled, the size of the
+/// document, and where the pointer is on the page, if it is over it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PageShaderInputs {
+    pub scroll_offset: FloatPoint,
+    pub content_size: FloatPoint,
+    pub pointer: Option<FloatPoint>,
 }

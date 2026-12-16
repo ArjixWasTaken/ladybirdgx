@@ -28,6 +28,7 @@
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibWebCommon/SecureContexts/AbstractOperations.h>
 #include <LibWebCommon/WebDriver/Error.h>
+#include <LibWebCommon/WebExtensions/GXStore.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/AuthenticatorManager.h>
 #include <LibWebView/BlobURLStore.h>
@@ -53,6 +54,8 @@
 #include <LibWebView/ExtensionWebNavigation.h>
 #include <LibWebView/ExtensionWebRequests.h>
 #include <LibWebView/FileSystemStore.h>
+#include <LibWebView/GXModAppearance.h>
+#include <LibWebView/GXStore.h>
 #include <LibWebView/GamepadManager.h>
 #include <LibWebView/IndexedDBRegistry.h>
 #include <LibWebView/NavigationLoader.h>
@@ -1873,8 +1876,78 @@ void WebContentPage::did_request_file(ByteString path, i32 request_id)
 
 // A process that hosts an extension's pages may load each of its files, and any other only the web-accessible files of
 // extensions. The response does not tell a file the process may not load from one that does not exist.
+// The new tab page, and no other, may load the files of the active wallpaper of GX mods, which it names by their place in
+// the wallpaper: resource://gx-mod/wallpaper/<dark|light>/<image|first-frame>. A private window's too, as mods change
+// only how Ladybird looks.
+void WebContentPage::serve_gx_mod_wallpaper(URL::URL const& url, StringView method, Optional<Web::HTML::CrossProcessId> client_document_id, i32 request_id)
+{
+    auto refuse = [&] { async_handle_extension_resource_return(request_id, {}, {}); };
+    if (method != "GET"sv || client().hosted_web_ui() != "newtab"sv || !client_document_id.has_value())
+        return refuse();
+    // NB: Without site isolation, a process that hosted the new tab page goes on to host other pages, so the document
+    //     that asks must be the new tab page itself.
+    auto document = hosted_document_with_id(*client_document_id);
+    if (!document || document->web_ui_host() != "newtab"sv)
+        return refuse();
+    if (url.path_segment_count() != 3 || url.path_segment_at_index(0) != "wallpaper"sv)
+        return refuse();
+    auto file = Application::extension_registry().gx_wallpaper_file(url.path_segment_at_index(1), url.path_segment_at_index(2));
+    if (!file.has_value())
+        return refuse();
+
+    GXModAppearance::read_wallpaper_file(*file, gx_mod_file_responder(file->mime, request_id));
+}
+
+// Answers a request for a file of a mod with its bytes, once they are read.
+Function<void(Optional<ByteBuffer>)> WebContentPage::gx_mod_file_responder(String const& mime, i32 request_id)
+{
+    return [page = NonnullRefPtr { *this }, mime = mime.to_byte_string(), request_id](Optional<ByteBuffer> bytes) {
+        if (!page->is_open())
+            return;
+        if (!bytes.has_value()) {
+            page->async_handle_extension_resource_return(request_id, {}, {});
+            return;
+        }
+        Vector<HTTP::Header> headers;
+        headers.append({ "Content-Type"sv, mime });
+        headers.append({ "Content-Length"sv, ByteString::number(bytes->size()) });
+        headers.append({ "X-Content-Type-Options"sv, "nosniff"sv });
+        headers.append({ "Cache-Control"sv, "no-cache"sv });
+        page->async_handle_extension_resource_return(request_id, bytes.release_value(), move(headers));
+    };
+}
+
+// The page that plays the sounds of GX mods, in the browser's own view of it and no other, may load the active sounds,
+// which it names by their feature, event and place: resource://gx-mod/sound/<feature>/<event>/<index>.
+void WebContentPage::serve_gx_mod_sound(URL::URL const& url, StringView method, Optional<Web::HTML::CrossProcessId> client_document_id, i32 request_id)
+{
+    auto refuse = [&] { async_handle_extension_resource_return(request_id, {}, {}); };
+    if (method != "GET"sv || client().hosted_web_ui() != "mod-sounds"sv || !client_document_id.has_value() || !view().is_gx_mod_sounds_page())
+        return refuse();
+    auto document = hosted_document_with_id(*client_document_id);
+    if (!document || document->web_ui_host() != "mod-sounds"sv)
+        return refuse();
+    if (url.path_segment_count() != 4)
+        return refuse();
+    auto index = url.path_segment_at_index(3).to_number<size_t>();
+    if (!index.has_value())
+        return refuse();
+    auto file = Application::extension_registry().gx_sound_file(url.path_segment_at_index(1), url.path_segment_at_index(2), *index);
+    if (!file.has_value())
+        return refuse();
+
+    GXModAppearance::read_file(*file, GXModAppearance::maximum_sound_file_size, gx_mod_file_responder(file->mime, request_id));
+}
+
 void WebContentPage::did_request_extension_resource(URL::URL url, ByteString method, Optional<Web::HTML::CrossProcessId> client_document_id, Optional<URL::URL> document_url, Optional<URL::URL> url_that_redirected, ByteString web_request_type, i32 request_id)
 {
+    if (url.scheme() == "resource"sv && url.serialized_host() == "gx-mod"sv) {
+        if (url.path_segment_count() > 0 && url.path_segment_at_index(0) == "sound"sv)
+            serve_gx_mod_sound(url, method, client_document_id, request_id);
+        else
+            serve_gx_mod_wallpaper(url, method, client_document_id, request_id);
+        return;
+    }
     auto extension = Application::extension_registry().extension_for_url(url);
     // FIXME: Let extensions run in private sessions once the user can allow them to.
     if (!extension || !HTTP::is_method(method) || client().is_private() == IsPrivate::Yes) {
@@ -1905,6 +1978,13 @@ void WebContentPage::did_request_extension_resource(URL::URL url, ByteString met
             web_request.parent_frame_id = frame.parent_frame_id;
         }
     }
+    // NB: A page that the active page style of GX mods restyles may load the images and fonts next to the mod's style
+    //     sheets, which the mod does not list as web-accessible, as the sheets that it was given name them.
+    if (access == ExtensionResourceAccess::WebAccessibleOnly && !url_that_redirected.has_value()
+        && web_request.document_url.has_value()
+        && Application::extension_registry().may_load_gx_web_mod_asset(extension->id(), url.serialize_path(), *web_request.document_url))
+        access = ExtensionResourceAccess::All;
+
     // NB: The process can only narrow what it loads by naming the URL that redirected: the extension's own process may
     //     load every file of the extension anyway.
     if (url_that_redirected.has_value() && !extension->narrow_access_after_redirect(url.serialize_path(), *url_that_redirected, access, requester)) {
@@ -2016,6 +2096,20 @@ void WebContentPage::did_send_extension_api_request(Web::HTML::CrossProcessId do
     // NB: The Hub reads only what it has a function for, and no more of it than that function takes.
     if (auto error = Extension::check_api_request(namespace_name, function_name, arguments_json.bytes().size()); error.has_value()) {
         async_deliver_extension_api_response(document_id, content_script_extension_uuid, request_id, move(error), {});
+        return;
+    }
+
+    // NB: The Opera GX store gets the API it expects of Opera GX in its top-level documents only, by the origin that the
+    //     browser knows each to have, and never in private windows.
+    if (namespace_name == "gxStore"sv) {
+        auto sender = extension_request_sender(*this, document_id, [](CanonicalNavigable const& navigable, CanonicalDocument const& document) {
+            return navigable.is_top_level_traversable() && Web::WebExtensions::is_gx_store_origin(document.origin());
+        });
+        if (content_script_extension_uuid.has_value() || client().is_private() == IsPrivate::Yes || !sender.has_value()) {
+            async_deliver_extension_api_response(document_id, content_script_extension_uuid, request_id, "The document cannot use the API of the GX store"_string, {});
+            return;
+        }
+        GXStore::handle_request(*this, document_id, request_id, function_name, arguments_json);
         return;
     }
 
@@ -5327,7 +5421,7 @@ Messages::WebContentClient::DidRequestNewWebViewResponse WebContentPage::did_req
 
     // AD-HOC: The background page of a WebExtension has no window, and nothing would show one that it opens.
     // FIXME: Open a tab through the browser UI instead, as tabs.create() does.
-    if (view().is_extension_background_page())
+    if (view().is_extension_background_page() || view().is_gx_mod_sounds_page())
         return { {}, {}, {}, {}, {}, {}, {}, Web::HTML::VisibilityState::Hidden, {} };
 
     Optional<CanonicalNavigable&> picture_in_picture_navigable;

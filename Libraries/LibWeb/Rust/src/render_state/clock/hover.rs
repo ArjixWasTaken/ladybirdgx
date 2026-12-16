@@ -101,44 +101,60 @@ pub enum StandardCursor {
     Eyedropper,
     ZoomIn,
     ZoomOut,
+    Cell,
+    ContextMenu,
+    VerticalText,
+    NoDrop,
+    AllScroll,
+    ResizeNorth,
+    ResizeEast,
+    ResizeSouth,
+    ResizeWest,
+    ResizeNorthEast,
+    ResizeNorthWest,
+    ResizeSouthEast,
+    ResizeSouthWest,
 }
 
-/// The cursor the client shows for the CSS predefined cursor `css_cursor`, or None for `auto` and `context-menu`.
+/// The cursor the client shows for the CSS predefined cursor `css_cursor`, or None for `auto`.
 pub(crate) fn standard_cursor_for_css_cursor(css_cursor: u8) -> StandardCursor {
     use crate::css::css_enums::cursor_predefined;
     match css_cursor {
-        cursor_predefined::CROSSHAIR | cursor_predefined::CELL => StandardCursor::Crosshair,
+        cursor_predefined::CROSSHAIR => StandardCursor::Crosshair,
+        cursor_predefined::CELL => StandardCursor::Cell,
+        cursor_predefined::CONTEXT_MENU => StandardCursor::ContextMenu,
         cursor_predefined::GRAB => StandardCursor::OpenHand,
         cursor_predefined::GRABBING => StandardCursor::Drag,
         cursor_predefined::POINTER => StandardCursor::Hand,
         cursor_predefined::HELP => StandardCursor::Help,
         cursor_predefined::NONE => StandardCursor::Hidden,
-        cursor_predefined::NOT_ALLOWED | cursor_predefined::NO_DROP => StandardCursor::Disallowed,
-        cursor_predefined::TEXT | cursor_predefined::VERTICAL_TEXT => StandardCursor::IBeam,
-        cursor_predefined::MOVE | cursor_predefined::ALL_SCROLL => StandardCursor::Move,
+        cursor_predefined::NOT_ALLOWED => StandardCursor::Disallowed,
+        cursor_predefined::NO_DROP => StandardCursor::NoDrop,
+        cursor_predefined::TEXT => StandardCursor::IBeam,
+        cursor_predefined::VERTICAL_TEXT => StandardCursor::VerticalText,
+        cursor_predefined::MOVE => StandardCursor::Move,
+        cursor_predefined::ALL_SCROLL => StandardCursor::AllScroll,
         cursor_predefined::PROGRESS => StandardCursor::Progress,
         cursor_predefined::WAIT => StandardCursor::Wait,
         cursor_predefined::COL_RESIZE => StandardCursor::ResizeColumn,
-        cursor_predefined::E_RESIZE | cursor_predefined::W_RESIZE | cursor_predefined::EW_RESIZE => {
-            StandardCursor::ResizeHorizontal
-        }
+        cursor_predefined::EW_RESIZE => StandardCursor::ResizeHorizontal,
+        cursor_predefined::E_RESIZE => StandardCursor::ResizeEast,
+        cursor_predefined::W_RESIZE => StandardCursor::ResizeWest,
         cursor_predefined::ROW_RESIZE => StandardCursor::ResizeRow,
-        cursor_predefined::N_RESIZE | cursor_predefined::S_RESIZE | cursor_predefined::NS_RESIZE => {
-            StandardCursor::ResizeVertical
-        }
-        cursor_predefined::NE_RESIZE | cursor_predefined::SW_RESIZE | cursor_predefined::NESW_RESIZE => {
-            StandardCursor::ResizeDiagonalBLTR
-        }
-        cursor_predefined::NW_RESIZE | cursor_predefined::SE_RESIZE | cursor_predefined::NWSE_RESIZE => {
-            StandardCursor::ResizeDiagonalTLBR
-        }
+        cursor_predefined::NS_RESIZE => StandardCursor::ResizeVertical,
+        cursor_predefined::N_RESIZE => StandardCursor::ResizeNorth,
+        cursor_predefined::S_RESIZE => StandardCursor::ResizeSouth,
+        cursor_predefined::NESW_RESIZE => StandardCursor::ResizeDiagonalBLTR,
+        cursor_predefined::NE_RESIZE => StandardCursor::ResizeNorthEast,
+        cursor_predefined::SW_RESIZE => StandardCursor::ResizeSouthWest,
+        cursor_predefined::NWSE_RESIZE => StandardCursor::ResizeDiagonalTLBR,
+        cursor_predefined::NW_RESIZE => StandardCursor::ResizeNorthWest,
+        cursor_predefined::SE_RESIZE => StandardCursor::ResizeSouthEast,
         cursor_predefined::ZOOM_IN => StandardCursor::ZoomIn,
         cursor_predefined::ZOOM_OUT => StandardCursor::ZoomOut,
         cursor_predefined::COPY => StandardCursor::DragCopy,
         cursor_predefined::ALIAS => StandardCursor::DragLink,
         cursor_predefined::DEFAULT => StandardCursor::Arrow,
-        // FIXME: No corresponding Gfx standard cursor, fall through to None.
-        // cursor_predefined::CONTEXT_MENU
         _ => StandardCursor::None,
     }
 }

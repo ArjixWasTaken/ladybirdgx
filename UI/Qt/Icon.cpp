@@ -399,8 +399,24 @@ static constexpr auto HUB_ICON_PATH = "M7.5 5.5a2 2 0 1 1 0 4a2 2 0 1 1 0-4zM7.5
 static constexpr auto IMAGE_ICON_PATH = "M2.5 2.5h11a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM1.5 11.5l3.5-3.5 5.5 5.5M9.5 9.5l2-2 3 3M10.5 5.5v.01"sv;
 static constexpr auto FOLDER_ICON_PATH = "M2.5 2.5h3l2 2h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z"sv;
 static constexpr auto FEEDBACK_ICON_PATH = "M4 1.5h7a2.5 2.5 0 0 1 2.5 2.5v5a2.5 2.5 0 0 1-2.5 2.5H7l-2.5 2.5v-2.5H4a2.5 2.5 0 0 1-2.5-2.5V4a2.5 2.5 0 0 1 2.5-2.5zM7.5 4.25v1.6M7.5 8.75v.01"sv;
-// A puzzle piece, with a knob on its top and its right.
-static constexpr auto EXTENSIONS_ICON_PATH = "M2.5 4.5h3a1.5 1.5 0 1 1 3 0h3v3a1.5 1.5 0 1 1 0 3v3h-9z"sv;
+// The puzzle piece of Material Symbols ("extension", Apache License 2.0), which other browsers show for extensions too.
+// It is the outline of its lines on a grid of 24, and it is filled rather than stroked (see is_filled_outline_icon()).
+static constexpr auto EXTENSIONS_ICON_PATH = "M5,19H18V14.4l1.13-0.55q0.4-0.2 0.64-0.55T20,12.5q0-0.43-0.24-0.79t-0.64-0.56L18,10.63V6H13.2L12.95,4.3q-0.08-0.55-0.49-0.92T11.5,3q-0.57,0-0.99,0.38T10.03,4.3L9.78,6H5V8.15q1.4,0.53 2.2,1.7Q8,11.02 8,12.5Q8,14 7.2,15.18T5,16.88V19Zm0,2q-0.85,0-1.42-0.57T3,19V15.2q1.2,0 2.1-0.76T6,12.5q0-1.15-0.9-1.9T3,9.8V6Q3,5.18 3.59,4.59T5,4H8.05Q8.23,2.72 9.2,1.86T11.5,1q1.3,0 2.28,0.86T14.95,4H18q0.82,0 1.41,0.59Q20,5.18 20,6V9.35q0.9,0.45 1.45,1.3T22,12.5q0,1.02-0.55,1.88T20,15.65V19q0,0.85-0.59,1.43T18,21H5Zm7.5-8.5Z"sv;
+static constexpr qreal FILLED_OUTLINE_ICON_GRID_SIZE = 24;
+// A chip with an M on it and two legs on each side, for the mods of GX.
+static constexpr auto MODS_ICON_PATH = "M3.5 3.5h8v8h-8zM5.5 9.5v-4l2 2 2-2v4M1.5 5.5h2M1.5 9.5h2M11.5 5.5h2M11.5 9.5h2"sv;
+// A square crossed by diagonal stripes, for the shaders of GX mods.
+static constexpr auto SHADERS_ICON_PATH = "M2.5 2.5h10v10h-10zM2.5 7.5l5-5M2.5 12.5l10-10M7.5 12.5l5-5"sv;
+// A clock, with an arrow that turns back around it.
+static constexpr auto HISTORY_ICON_PATH = "M2.1 9.5a5.6 5.6 0 1 0 .9-5M2.5 1.5v3h3M7.5 4.5v3l2 1.5"sv;
+// A gear: its hub, and eight teeth around it.
+static constexpr auto SETTINGS_ICON_PATH = "M10 7.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M7.5 1.5v2M7.5 11.5v2M1.5 7.5h2M11.5 7.5h2M3.25 3.25l1.4 1.4M10.35 10.35l1.4 1.4M3.25 11.75l1.4-1.4M10.35 4.65l1.4-1.4"sv;
+// A note of music, its head at the bottom and its flag at the top, struck through, for music that is off.
+static constexpr auto MUSIC_OFF_ICON_PATH = "M7.5 11.5a2 2 0 1 1-4 0a2 2 0 1 1 4 0M7.5 11.5v-9l4 2M2.5 3.5l10 10"sv;
+// A pushpin, its head at the top and its point at the bottom.
+static constexpr auto PIN_ICON_PATH = "M5.5 1.5h5M6.5 1.5v4l-2 3h7l-2-3v-4M8 8.5v6"sv;
+// Three dots in a row, as the button of more choices.
+static constexpr auto MORE_ICON_PATH = "M3.5 8h.01M8 8h.01M12.5 8h.01"sv;
 static constexpr auto EXTERNAL_LINK_ICON_PATH = "M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3M9.5 1.5h4v4M13.5 1.5l-6 6"sv;
 
 // The window controls of Windows and Linux are drawn on a 10 px box in the middle of the icon.
@@ -502,6 +518,20 @@ static StringView chrome_icon_path(ChromeIcon icon)
         return EXTENSIONS_ICON_PATH;
     case ChromeIcon::ExternalLink:
         return EXTERNAL_LINK_ICON_PATH;
+    case ChromeIcon::Pin:
+        return PIN_ICON_PATH;
+    case ChromeIcon::More:
+        return MORE_ICON_PATH;
+    case ChromeIcon::Mods:
+        return MODS_ICON_PATH;
+    case ChromeIcon::Shaders:
+        return SHADERS_ICON_PATH;
+    case ChromeIcon::History:
+        return HISTORY_ICON_PATH;
+    case ChromeIcon::Settings:
+        return SETTINGS_ICON_PATH;
+    case ChromeIcon::MusicOff:
+        return MUSIC_OFF_ICON_PATH;
     case ChromeIcon::ZoomOut:
         return ZOOM_OUT_ICON_PATH;
     case ChromeIcon::Sidebar:
@@ -885,9 +915,24 @@ static QPixmap create_chrome_icon_pixmap(QColor color, qreal device_pixel_ratio,
     return pixmap;
 }
 
+// An icon taken as it is drawn elsewhere, as the outline of its lines, which is filled. Its lines keep their width as
+// the icon is scaled, and are not fitted to the pixels.
+static bool is_filled_outline_icon(ChromeIcon icon)
+{
+    return icon == ChromeIcon::Extensions;
+}
+
 static QPixmap create_chrome_icon_pixmap(ChromeIcon icon, QPainterPath const& path, QColor color, qreal device_pixel_ratio, int logical_size)
 {
     return create_chrome_icon_pixmap(color, device_pixel_ratio, logical_size, [&](qreal scale, int stroke_width, int canvas_size) {
+        if (is_filled_outline_icon(icon)) {
+            auto grid_scale = scale * CHROME_ICON_CANVAS_SIZE / FILLED_OUTLINE_ICON_GRID_SIZE;
+            auto outline = QTransform::fromScale(grid_scale, grid_scale).map(path);
+            // NB: The inside of the outline is a hole, whichever way it runs.
+            outline.setFillRule(Qt::OddEvenFill);
+            return outline.simplified();
+        }
+
         auto fitted_path = fit_icon_path_to_pixels(path, scale, stroke_width, canvas_size);
         auto outline = icon_outline(fitted_path, stroke_width);
         if (icon == ChromeIcon::StarFilled)
@@ -1237,6 +1282,24 @@ QIcon create_translate_icon(QPalette const& palette, bool)
     return create_chrome_icon(ChromeIcon::Globe, palette);
 }
 #endif
+
+QIcon create_filled_svg_path_icon(StringView path_data, qreal grid_size, QColor const& color, int logical_size)
+{
+    auto path = parse_svg_path(path_data);
+    path.setFillRule(Qt::WindingFill);
+    QIcon icon;
+    for (auto device_pixel_ratio : ICON_DEVICE_PIXEL_RATIOS) {
+        QPixmap pixmap(physical_size_for_device_pixel_ratio({ logical_size, logical_size }, device_pixel_ratio));
+        pixmap.setDevicePixelRatio(device_pixel_ratio);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(logical_size / grid_size, logical_size / grid_size);
+        painter.fillPath(path, color);
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}
 
 QIcon create_chrome_icon(ChromeIcon icon, QColor const& color)
 {

@@ -6,8 +6,11 @@
 
 #pragma once
 
+#include <AK/Array.h>
+#include <AK/ByteBuffer.h>
 #include <AK/ByteString.h>
 #include <AK/Error.h>
+#include <AK/JsonValue.h>
 #include <AK/NonnullRefPtr.h>
 #include <AK/Optional.h>
 #include <AK/RefPtr.h>
@@ -77,6 +80,10 @@ struct InstalledExtension {
     bool removed { false };
     // Removed, and deleted at the next start, rather than removed by a removal that failed.
     bool is_removal_pending { false };
+    // An Opera GX mod, rather than an extension. See gx_mod.rs.
+    bool is_gx_mod { false };
+    // The CRX ID of a GX mod, which its ID is made from, and which the GX store knows it by.
+    Optional<String> crx_id;
 };
 
 // What became of an extension that the user installed, enabled or removed.
@@ -165,6 +172,8 @@ public:
     ErrorOr<NonnullRefPtr<Extension>, ExtensionError> load_installed(StringView id);
     // Copies the package at the path into the profile and checks it, for the user to accept or decline.
     ErrorOr<ExtensionInstallPrompt, ExtensionError> begin_install(StringView path);
+    // As begin_install(), for a package that the browser downloaded, which must be the GX mod with the ID.
+    ErrorOr<ExtensionInstallPrompt, ExtensionError> begin_gx_mod_install(ReadonlyBytes package, StringView expected_id);
     struct InstallAnswer {
         String id;
         InstalledExtensionChange change { InstalledExtensionChange::Nothing };
@@ -180,6 +189,74 @@ public:
     ErrorOr<String> change_granted_permissions(Extension&, StringView permissions_json, bool is_grant);
     // What the installed extension with the ID may do, in plain words, as its package tells.
     ErrorOr<Vector<ExtensionPermissionGroup>, String> installed_permissions(StringView id) const;
+    // What the installed GX mod with the ID holds, one line for each part, as its package tells.
+    ErrorOr<Vector<String>, String> installed_gx_mod_contents(StringView id) const;
+
+    // What about:mods shows of the features of GX mods, and the picks of the user. See gx_mod.rs and
+    // gx_mod_selection.rs.
+    JsonValue gx_mod_hub() const;
+    // Whether each feature of GX mods is on, available and active, for the UI's controls of them:
+    // [{"key","name","category","enabled","available","active"}].
+    JsonValue gx_mod_feature_states() const;
+    // Changes the picks of the user, by a JSON command that about:mods sends. See registry.rs.
+    ErrorOr<void, String> change_gx_mod_selection(StringView command_json);
+    // The packages to read the preview images of mods from, for pairs of a mod's ID and an image's path, or none for
+    // each that about:mods may not read.
+    Vector<Optional<ByteString>> gx_mod_preview_files(Vector<Array<String, 2>> const& items) const;
+
+    // What the browser applies of GX mods: {"theme": …, "wallpaper": …}, each null while it is off.
+    JsonValue active_gx_appearance() const;
+    // The active shader of GX mods, with its SkSL source, or null: see the crate's active_gx_shader().
+    JsonValue active_gx_shader() const;
+    // Every shader of the enabled GX mods, with its SkSL or why it cannot be read: see the crate's gx_shader_sources().
+    JsonValue gx_shader_sources() const;
+
+    // The files of the active cursors of GX mods: the package, and the cursor type (such as "POINTER") and path of each.
+    struct GxCursorFiles {
+        String mod_id;
+        String variant;
+        // Changes as the cursors do.
+        String version;
+        ByteString package;
+        Vector<Array<String, 2>> items;
+    };
+    Optional<GxCursorFiles> active_gx_cursors() const;
+
+    struct GxModFile {
+        ByteString package;
+        String path;
+        String mime;
+        // Changes as the file does.
+        String key;
+    };
+    // The file of the active wallpaper of GX mods at the mode ("dark" or "light") and the slot ("image" or
+    // "first-frame"), if there is one.
+    Optional<GxModFile> gx_wallpaper_file(StringView mode, StringView slot) const;
+    // The sounds of GX mods that the browser plays, with their URLs and volumes. See registry.rs.
+    JsonValue active_gx_sounds() const;
+    // The file of an active sound of GX mods, by its feature's key, its event and its place, if there is one.
+    Optional<GxModFile> gx_sound_file(StringView feature, StringView event, size_t index) const;
+
+    // The active page style of GX mods: the mod, a key that changes with it, and the path and text of each style sheet.
+    struct GxPageStyle {
+        String mod_id;
+        String key;
+        // The match patterns of the documents it goes into, as JSON.
+        String matches_json;
+        Vector<Array<String, 2>> sheets;
+    };
+    // The active page styles, one for each site whose pick is a mod's, that go into the document with the URL, or with
+    // no URL, all of them.
+    Vector<GxPageStyle> gx_page_styles(Optional<URL::URL> const& url = {}, Optional<URL::URL> const& principal_url = {}, bool is_top_level = true) const;
+    // Whether the page style goes into the document with the URL, whether it is still active or not.
+    static bool gx_page_style_applies(GxPageStyle const&, URL::URL const& url, Optional<URL::URL> const& principal_url, bool is_top_level);
+    // Whether the page with the URL may load the file of the GX mod at the path, for the page style that restyles it.
+    bool may_load_gx_web_mod_asset(StringView mod_id, StringView path, URL::URL const& requester_url) const;
+
+    // Reads the files of the package at the path, each if it is no longer than the length. Safe on any thread.
+    static Vector<Optional<ByteBuffer>> read_package_files(StringView package_path, Vector<String> const& paths, u64 max_length);
+    // The mods that a listing of the GX store suggests, at most so many, without those whose CRX IDs are given.
+    static ErrorOr<JsonValue, String> parse_gx_store_listing(ReadonlyBytes listing, Vector<String> const& installed_crx_ids, size_t max);
     ErrorOr<InstalledExtensionChange, String> set_installed_enabled(StringView id, bool enabled);
     ErrorOr<InstalledExtensionChange, String> remove_installed(StringView id);
 

@@ -28,6 +28,7 @@
 #include <LibWebView/DefaultBrowser.h>
 #include <LibWebView/ExtensionPlaces.h>
 #include <LibWebView/ExtensionTabs.h>
+#include <LibWebView/GXCursors.h>
 #include <LibWebView/HistoryVisitTransition.h>
 #include <LibWebView/ProcessSnapshot.h>
 #include <LibWebView/SessionHistory.h>
@@ -147,6 +148,7 @@ struct Hub::NewViewRequest {
     Optional<u64> page_host_id;
     bool websites_prefer_dark;
     bool is_tab;
+    bool is_sidebar_panel;
 }
 
 // What the UI asks of the Hub.
@@ -157,6 +159,19 @@ endpoint HubServer
     view_description(u64 view_id) => (Hub::ViewState state)
     ui_did_start() =|
     add_web_ui_page(String host, String title) =|
+    // What the sounds of GX mods follow: a control or a key of the kind that the event names, how active the user is,
+    // and whether a window of Ladybird, and a private one, has the focus. Never which key, or where.
+    gx_mod_sound(String event) =|
+    gx_mod_activity(float amount) =|
+    gx_mod_sound_context(bool focused, bool private_focused) =|
+    // Turns a feature of GX mods on or off, as its switch in about:mods does.
+    gx_mod_set_feature(String key, bool enabled) =|
+    // Turns the feature on with the variant of the mod, as picking it in about:mods does.
+    gx_mod_choose_variant(String key, String mod_id, String variant) =|
+    // Whether a window of the UI shows how loud the music of GX mods is, which it then gets with gx_mod_music_levels.
+    gx_mod_music_meter(bool wanted) =|
+    // Reads the active cursors of GX mods, which gx_mod_cursors_loaded() gives back.
+    gx_mod_load_cursors(u64 request_id) =|
     send_web_ui_message(u64 web_ui_id, String name, JsonValue data) =|
     web_ui_consume_user_activation(u64 web_ui_id) => (bool consumed)
     fetch_search_suggestions(u64 request_id, String engine_name, String query, WebView::IsPrivate is_private) =|

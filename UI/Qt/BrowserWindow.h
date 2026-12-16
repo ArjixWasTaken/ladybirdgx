@@ -9,6 +9,7 @@
 
 #include <AK/Array.h>
 #include <AK/Optional.h>
+#include <AK/OwnPtr.h>
 #include <AK/ScopeGuard.h>
 #include <AK/kmalloc.h>
 #include <LibURL/URL.h>
@@ -22,6 +23,8 @@
 #include <UI/Qt/MacWindow.h>
 #include <UI/Qt/PageCard.h>
 #include <UI/Qt/SessionStore.h>
+#include <UI/Qt/SharedNewTab.h>
+#include <UI/Qt/SidebarPanel.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/TabBar.h>
 #include <UI/Qt/WindowCloseCoordinator.h>
@@ -46,6 +49,10 @@ class TabBarButton;
 class WebContentView;
 class BrowserWindow;
 class DevToolsBanner;
+class GXSidebar;
+class SharedNewTab;
+class TabIslandPopover;
+struct TabIsland;
 
 // A toast at the top of the page that says which site went full screen or has control of the pointer, and how to take
 // it back.
@@ -148,6 +155,7 @@ public:
             End,
             AfterCurrentTab,
             AfterTab,
+            OpenedFrom,
             AtIndex,
         };
 
@@ -155,6 +163,8 @@ public:
         static TabLocation end() { return { Kind::End, nullptr }; }
         static TabLocation after_current_tab() { return { Kind::AfterCurrentTab, nullptr }; }
         static TabLocation after_tab(Tab& tab) { return { Kind::AfterTab, &tab }; }
+        // After the tab that a page opened the new one from, in the island of that tab (see TabIsland).
+        static TabLocation opened_from(Tab& tab) { return { Kind::OpenedFrom, &tab }; }
         static TabLocation at_index(int index) { return { Kind::AtIndex, nullptr, index }; }
 
     private:
@@ -179,6 +189,8 @@ public:
 
     WebContentView& view() const { return m_current_tab->view(); }
     WebView::IsPrivate is_private() const { return m_is_private; }
+    GXSidebar* gx_sidebar() const { return m_gx_sidebar; }
+    SidebarPanel* sidebar_panel() const { return m_sidebar_panel; }
     SessionStore& session() const;
     Optional<WebView::HistoryEntry> history_entry_for_url(URL::URL const&) const;
     QIcon favicon_for_unloaded_tab(URL::URL const&, Optional<WebView::HistoryEntry> const&) const;
@@ -205,6 +217,50 @@ public:
     void unpin_tab(Tab&);
     void activate_first_unpinned_tab();
 
+    // The islands of the window's tabs, as GX's tab islands (see TabIsland). Each change keeps them whole: an island's
+    // tabs stay together, no pinned tab is in one, an island of fewer than two tabs goes away, and the current tab is
+    // never hidden in a collapsed one.
+    u64 create_island(Vector<Tab*> const&);
+    void add_tab_to_island(Tab&, u64 island_id);
+    void remove_tab_from_island(Tab&);
+    void set_island_name(u64 island_id, String);
+    void set_island_colour(u64 island_id, u8 colour);
+    void set_island_collapsed(u64 island_id, bool);
+    void close_island(u64 island_id);
+    void open_new_tab_in_island(u64 island_id);
+    Vector<Tab*> tabs_of_island(u64 island_id) const;
+    TabIsland const* island(u64 island_id) const;
+    Vector<TabIsland const*> islands_in_order() const;
+    // A menu that the pointer opened by resting on the handle closes once the pointer leaves it, as in GX.
+    enum class IslandMenuOpenedBy : u8 {
+        Request,
+        Hover,
+    };
+    void show_island_menu(u64 island_id, IslandMenuOpenedBy = IslandMenuOpenedBy::Request);
+    // Puts tabs back in the islands they were saved in. Each saved island is made again, unless only an island the
+    // window already has may be joined, as by a tab reopened into the window it closed in.
+    enum class MayRecreateIslands : u8 {
+        No,
+        Yes,
+    };
+    void restore_islands(Vector<Tab*> const&, Vector<Optional<SessionTabIsland>> const&, MayRecreateIslands);
+    // Puts the tabs of a window that comes back whole back in the split screens they were saved in.
+    void restore_splits(Vector<Tab*> const&, Vector<Optional<SessionTabSplit>> const&);
+
+    // Split screens, as GX's: two tabs next to each other in the strip whose pages show side by side while either is
+    // current. Each change keeps them whole: a split has two unpinned tabs, side by side and in the same island, or it
+    // ends.
+    u64 create_split(Tab& left, Tab& right);
+    // Splits the tab with the current one, beside it on its right, and makes it current, as GX's tab menu does.
+    void split_with_current_tab(Tab&);
+    // A tab dropped on the page area takes the side it was dropped on, beside the tab shown there.
+    void split_with_dropped_tab(Tab& dropped, Tab& beside, SplitSide);
+    void end_split(u64 split_id);
+    void swap_split(u64 split_id);
+    void set_split_fraction(u64 split_id, float);
+    Tab* other_tab_in_split(Tab const&) const;
+    void splits_changed();
+
     Tab& create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocation, Optional<SessionStore::ReopenedTab> = {});
     // A tab opened in the background waits to load until it's selected, or until the background tab loader gets to it.
     Tab& create_deferred_tab(Variant<URL::URL, Web::HTML::PreparedNavigationDescriptor> first_load, TabLocation);
@@ -214,6 +270,7 @@ public:
     // Opens a window's restored tabs, keeping the session rows the store re-adopted for them.
     void restore_tabs(Vector<RestoredSessionTab> const&, i64 active_tab_index);
     Tab* current_tab() const { return m_current_tab; }
+    SharedNewTab& shared_new_tab() { return *m_shared_new_tab; }
 
     enum class PageCardSlot : u8 {
         RestoreSession,
@@ -228,7 +285,11 @@ public:
     void raise_for_close_prompt();
     // The tab showing this view, if it's one of this window's.
     Tab* tab_for_view(RemoteView const&) const;
-    Tab& create_new_tab(Web::HTML::ActivateTab, Optional<u64> hub_view_id);
+    Tab& create_new_tab(Web::HTML::ActivateTab, Optional<u64> hub_view_id, Tab* opener = nullptr);
+    // A view that a page opened, as a popup window of its own, or as a tab of this window.
+    void open_new_view(Web::HTML::ActivateTab, Web::HTML::WebViewHints, u64 hub_view_id, Tab* opener = nullptr);
+    // Where a tab that the view of this window opened goes: after the view's tab, or after the current tab.
+    TabLocation location_opened_from(Optional<u64> source_view_id);
     virtual bool is_window_close_approved() const override { return m_window_close_approved; }
     void report_activation_to_session_store();
     virtual void cancel_window_close_preflight() override;
@@ -244,6 +305,15 @@ public:
     void window_control_buttons_changed();
 
     void show_window_context_menu(QPoint global_position);
+
+    template<typename Callback>
+    void for_each_view(Callback&& callback)
+    {
+        for_each_tab([&](Tab& tab) { callback(tab.view()); });
+        m_shared_new_tab->for_each_view(callback);
+        if (m_sidebar_panel)
+            m_sidebar_panel->for_each_view(callback);
+    }
 
     template<typename Callback>
     void for_each_tab(Callback&& callback)
@@ -323,6 +393,8 @@ public:
 private:
     void update_pointer_lock_toast();
     bool close_tab(int index, SessionStore::KeepForReopening);
+    bool replace_last_tab_with_a_new_tab(int index, SessionStore::KeepForReopening);
+    void record_closed_tab(Tab&, SessionStore::KeepForReopening);
     virtual bool event(QEvent*) override;
     virtual bool eventFilter(QObject*, QEvent*) override;
     virtual void resizeEvent(QResizeEvent*) override;
@@ -340,6 +412,8 @@ private:
     Tab& insert_new_tab(Tab&, Web::HTML::ActivateTab, TabLocation, Optional<SessionStore::ReopenedTab>);
     void initialize_tab(Tab*, Optional<SessionStore::ReopenedTab> = {});
     void initialize_tab_view(Tab*);
+    // The current tab's own page, or the shared new tab page in its place.
+    void show_page_of_current_tab();
     void uninitialize_tab(Tab*);
     void update_window_title(QString const&);
     void register_window_with_session_store();
@@ -373,6 +447,21 @@ private:
     void update_chrome_style();
 
     int constrain_insertion_index(int index, bool pinned) const;
+    void islands_changed();
+    void normalize_islands();
+    void normalize_splits();
+    void schedule_splits_change();
+    // Marks the tabs whose pages the page area shows as visible, and those it stopped showing as hidden.
+    void update_visibility_of_shown_tabs();
+    Vector<QPointer<Tab>> m_shown_tabs;
+    u64 m_next_split_id { 1 };
+    bool m_splits_change_is_pending { false };
+    // The store hears of a split's new size once the grip rests, rather than at each step of a drag.
+    QTimer* m_split_session_write_timer { nullptr };
+    void write_splits_to_session();
+    // A tab that moves takes the island of the tabs it lands between.
+    void update_island_of_moved_tab(Tab&);
+    void join_island_of_opener(Tab&, Tab& opener);
     void pinned_state_changed(Tab&);
 
     void initialize_tab_buttons(Tab*);
@@ -402,6 +491,7 @@ private:
     WebView::IsPrivate m_is_private { WebView::IsPrivate::No };
 
     TabWidget* m_tabs_container { nullptr };
+    OwnPtr<SharedNewTab> m_shared_new_tab;
     Tab* m_current_tab { nullptr };
 
     struct SidebarLayout {
@@ -415,7 +505,12 @@ private:
     Array<QPointer<PageCard>, 2> m_page_cards;
     QPointer<WebContentView> m_page_cards_view;
     Vector<QPointer<Tab>> m_background_tabs_from_current_tab;
+    u64 m_next_island_id { 1 };
+    bool m_islands_change_is_pending { false };
+    QPointer<TabIslandPopover> m_island_popover;
     DevToolsBanner* m_devtools_banner { nullptr };
+    GXSidebar* m_gx_sidebar { nullptr };
+    SidebarPanel* m_sidebar_panel { nullptr };
 
     QWidget* m_menu_bar_window_controls { nullptr };
     QToolButton* m_menu_bar_minimize_window_button { nullptr };

@@ -49,7 +49,8 @@ struct UpdateCheckResult {
 
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
 
-constexpr StringView RELEASES_FEED_URL = "https://download.ladybird.org/releases.json"sv;
+// The releases of the fork's repository on GitHub (see Repository.h).
+constexpr StringView RELEASES_FEED_URL = "https://api.github.com/repos/ArjixWasTaken/ladybirdgx/releases?per_page=30"sv;
 
 WEBVIEW_API Optional<Vector<u64>> parse_version(StringView);
 WEBVIEW_API bool is_newer_version(StringView candidate, StringView current);

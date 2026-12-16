@@ -51,7 +51,15 @@ set(ABOUT_PAGES
     licenses.html
     logomark-bright.svg
     logomark-dark.svg
+    mod-sounds.html
+    mod-sounds.js
+    mod-theme.js
+    mods.css
+    mods.html
+    mods.js
+    newtab.css
     newtab.html
+    newtab.js
     settings.html
     support.html
     version.html

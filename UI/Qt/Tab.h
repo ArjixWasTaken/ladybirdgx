@@ -107,6 +107,11 @@ public:
     void ensure_loaded();
 
     URL::URL url() const;
+    // Whether the window shows its shared new tab page in this tab's place, as its own page is the new tab page.
+    bool shows_shared_new_tab() const;
+    // The view of the shared new tab page, while this tab shows it in place of its own.
+    WebContentView* shown_shared_new_tab_view() const;
+    bool suggestions_are_over_page() const;
 
     Optional<SessionTabId> session_tab_id() const;
     void set_session_tab_id(SessionTabId);
@@ -169,6 +174,14 @@ public:
     // BrowserWindow pins and unpins tabs, since it keeps each window's pinned tabs at the start of its strip.
     void set_pinned(bool);
 
+    // The island of the window that the tab is in, if any. BrowserWindow puts tabs in islands and takes them out, since it
+    // keeps each island's tabs together.
+    Optional<u64> island_id() const { return m_island_id; }
+    void set_island_id(Optional<u64> island_id) { m_island_id = island_id; }
+    // The split screen that the tab shows in, beside the other tab of it. See BrowserWindow::create_split().
+    Optional<u64> split_id() const { return m_split_id; }
+    void set_split_id(Optional<u64> split_id) { m_split_id = split_id; }
+
     bool url_is_hidden() const { return m_location_edit->url_is_hidden(); }
     void set_url_is_hidden(bool url_is_hidden) { m_location_edit->set_url_is_hidden(url_is_hidden); }
 
@@ -196,11 +209,14 @@ signals:
     void loading_changed();
     void performance_stats_changed();
     void loaded();
+    // The tab may now show the shared new tab page of its window, or no longer show it.
+    void shared_new_tab_may_have_changed();
 
 private:
     void create_tab_shell();
     void create_tab_context_menu();
     void initialize(Optional<u64> hub_view_id);
+    void set_suggestions_over_page(bool);
     FindInPageWidget& ensure_find_in_page();
 
     void location_edit_return_pressed(String, Optional<URL::URL>, WebView::OmniboxDestinationKind);
@@ -241,6 +257,8 @@ private:
     QPointer<BookmarkPopover> m_bookmark_popover;
     QPointer<Tab> m_tab_to_activate_on_close;
     QPointer<LocationEdit> m_location_edit;
+    // Whether the tab's last navigation went to the new tab page, which it shows before its own page gets there.
+    bool m_goes_to_shared_new_tab { false };
     WebContentView* m_view { nullptr };
     FindInPageWidget* m_find_in_page { nullptr };
     Optional<WakeLock::DisplaySleepInhibitor> m_screen_display_sleep_inhibitor;
@@ -279,6 +297,8 @@ private:
 
     bool m_window_is_closing { false };
     bool m_is_pinned { false };
+    Optional<u64> m_island_id;
+    Optional<u64> m_split_id;
 
     Optional<SessionTabId> m_session_tab_id;
     Optional<DeferredTab> m_deferred_tab;

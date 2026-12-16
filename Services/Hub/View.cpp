@@ -108,6 +108,7 @@ View::View(InitialState initial_state)
     , m_screen_rects(move(initial_state.screen_rects))
     , m_websites_prefer_dark(initial_state.websites_prefer_dark)
     , m_is_tab(initial_state.is_tab)
+    , m_is_sidebar_panel(initial_state.is_sidebar_panel)
 {
     m_device_pixel_ratio = initial_state.device_pixel_ratio;
     m_is_extension_popup = initial_state.is_extension_popup;
@@ -241,20 +242,9 @@ void View::forward_callbacks_to_ui(bool is_tab)
             } },
     });
 
-    // NB: What the view does differs on whether it has these, so a view that the UI will not answer for must not.
-    if (is_tab) {
-        on_request_before_unload = [this](String const& source, Function<void(bool)> on_complete) {
-            auto* ui = ConnectionFromUI::the();
-            if (!ui) {
-                on_complete(true);
-                return;
-            }
-            auto answer_id = m_next_answer_id++;
-            m_pending_answers.set(answer_id, move(on_complete));
-            push_state_to_ui();
-            ui->async_view_request_before_unload(view_id(), answer_id, source);
-        };
-
+    // NB: What the view does differs on whether it has these, so a view that the UI will not answer for must not. The UI
+    //     answers for a tab, and for the panel of a site in the GX sidebar.
+    if (is_tab || m_is_sidebar_panel) {
         on_request_external_url_confirmation = [this](URL::URL const& url, URL::Origin const& initiator_origin, WebView::ExternalURLHandler const& handler, Function<void(bool)> on_complete) {
             auto* ui = ConnectionFromUI::the();
             if (!ui) {
@@ -277,6 +267,27 @@ void View::forward_callbacks_to_ui(bool is_tab)
             m_pending_permission_answers.set(answer_id, move(on_outcome));
             push_state_to_ui();
             ui->async_view_request_permission(view_id(), answer_id, request);
+        };
+
+        on_request_date_picker = [this](auto const&... arguments) {
+            if (auto* ui = ConnectionFromUI::the()) {
+                push_state_to_ui();
+                ui->async_view_request_date_picker(view_id(), arguments...);
+            }
+        };
+    }
+
+    if (is_tab) {
+        on_request_before_unload = [this](String const& source, Function<void(bool)> on_complete) {
+            auto* ui = ConnectionFromUI::the();
+            if (!ui) {
+                on_complete(true);
+                return;
+            }
+            auto answer_id = m_next_answer_id++;
+            m_pending_answers.set(answer_id, move(on_complete));
+            push_state_to_ui();
+            ui->async_view_request_before_unload(view_id(), answer_id, source);
         };
 
         on_request_security_key_prompt = [this](WebView::SecurityKeyPromptKind kind, String const& rp_id, ReadonlyBytes qr_code, Function<void()> on_cancel) {
@@ -337,19 +348,26 @@ void View::forward_callbacks_to_ui(bool is_tab)
             ui->async_view_request_passkey_choice(view_id(), answer_id, kind, rp_id, options);
         };
 
-        on_request_date_picker = [this](auto const&... arguments) {
-            if (auto* ui = ConnectionFromUI::the()) {
-                push_state_to_ui();
-                ui->async_view_request_date_picker(view_id(), arguments...);
-            }
-        };
-
         on_new_web_view = [this](Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints hints, WebView::CanonicalTraversable& traversable) {
             auto& view = Application::the().create_view(initial_state_for_related_view(), traversable);
             if (auto* ui = ConnectionFromUI::the()) {
                 push_state_to_ui();
                 ui->async_view_open_new_view(view_id(), view.view_id(), view.current_state(), activate_tab, hints);
             }
+            return view.handle();
+        };
+    } else if (m_is_sidebar_panel) {
+        // A page that a panel of the sidebar opens, by window.open() or a link, opens in a tab of the panel's window.
+        on_new_web_view = [this](Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints hints, WebView::CanonicalTraversable& traversable) -> String {
+            auto* ui = ConnectionFromUI::the();
+            if (!ui)
+                return {};
+            auto initial_state = initial_state_for_related_view();
+            // NB: The tab shows in the window's page area, not in the panel's own page host.
+            initial_state.page_host_id = {};
+            auto& view = Application::the().create_view(move(initial_state), traversable);
+            push_state_to_ui();
+            ui->async_view_open_new_view(view_id(), view.view_id(), view.current_state(), activate_tab, hints);
             return view.handle();
         };
     } else if (is_extension_popup()) {

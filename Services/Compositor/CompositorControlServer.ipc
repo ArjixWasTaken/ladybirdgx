@@ -46,5 +46,10 @@ endpoint CompositorControlServer
     cancel_screenshot(Compositing::ScreenshotRequestId request_id) =|
     [RustReceiver] set_context_presents_from_cpu_memory(Web::CompositorContextId context_id, bool presents_from_cpu_memory) =|
     [RustReceiver] set_context_scales_frames_to_fit(Web::CompositorContextId context_id, bool scales_frames_to_fit) =|
+    // The SkSL of the shader of a GX mod, which every page presented to a client is drawn through, or none. Its frame
+    // counter runs from 0 to the steps over the duration in seconds, where both are positive.
+    // Checks whether each shader of GX mods can be drawn, which did_check_page_shaders() answers.
+    check_page_shaders(u64 request_id, Vector<String> sources) =|
+    [RustReceiver] set_page_shader(Optional<String> source, double animation_duration, double animation_steps) =|
     crash() =|
 }

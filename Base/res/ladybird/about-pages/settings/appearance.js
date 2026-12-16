@@ -13,6 +13,14 @@ const colorTheme = document.querySelector("#color-theme");
 
 const WINDOW_DECORATIONS_VARIABLE = "ui.window.use_client_side_decorations";
 
+// NB: The colors of a GX mod's theme win over the color theme while it is on. See mod-theme.js.
+function showModThemeNote(modName) {
+    document.querySelector("#color-theme-mod-name").textContent = modName ?? "";
+    document.querySelector("#color-theme-mod-note").hidden = modName === null || modName === undefined;
+}
+document.addEventListener("ladybird-mod-theme", event => showModThemeNote(event.detail));
+showModThemeNote(window.ladybirdModTheme);
+
 function segmentedValue(control) {
     return control.querySelector("input:checked")?.value;
 }
