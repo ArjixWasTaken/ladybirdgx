@@ -173,6 +173,8 @@ GXSidebar::GXSidebar(QWidget* parent, bool is_private)
     layout->setSpacing(4);
 
     auto add = [&](QToolButton* button) { layout->addWidget(button, 0, Qt::AlignHCenter); };
+    // NB: The buttons stand in the middle of the sidebar, as GX's do, with the music and the GX button at its bottom.
+    layout->addStretch(1);
     add(add_button(ChromeIcon::Mods, "LadybirdGXSidebarModsButton", "Mods", on_mods));
     m_on_shaders = [this] { show_shaders(); };
     m_shaders_button = add_button(ChromeIcon::Shaders, "LadybirdGXSidebarShadersButton", "Shaders", m_on_shaders);

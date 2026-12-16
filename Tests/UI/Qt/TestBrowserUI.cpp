@@ -132,6 +132,15 @@ TEST_CASE(gx_sidebar_runs_beside_the_page_below_the_tab_strip)
     auto page_left = window.view().mapTo(&window, QPoint(0, 0)).x();
     EXPECT(page_left >= top_left.x() + GXSidebar::width);
 
+    // NB: The buttons stand in the middle of the room above the music, as GX's do.
+    auto* mods = sidebar->findChild<QWidget*>("LadybirdGXSidebarModsButton");
+    auto* settings = sidebar->findChild<QWidget*>("LadybirdGXSidebarSettingsButton");
+    VERIFY(mods && settings);
+    auto room_above = mods->geometry().top();
+    auto room_below = sidebar->music_meter().geometry().top() - settings->geometry().bottom();
+    EXPECT(room_above > 20);
+    EXPECT(abs(room_above - room_below) <= 6);
+
     // NB: A picture of the window, to look at, where a path is given.
     if (auto path = qgetenv("LADYBIRD_GX_SIDEBAR_SCREENSHOT"); !path.isEmpty())
         window.grab().save(QString::fromUtf8(path));
