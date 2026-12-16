@@ -95,6 +95,8 @@ namespace Ladybird {
 // The divider pill between the tabs of a split screen in the strip.
 static constexpr int SPLIT_DIVIDER_WIDTH = 6;
 static constexpr int SPLIT_DIVIDER_HEIGHT = 22;
+// The tabs of a split screen are cards with GX's slightly rounded corners.
+static constexpr qreal SPLIT_TAB_RADIUS = 5;
 
 static constexpr auto LADYBIRD_TAB_MIME_TYPE = "application/x-ladybird-tab";
 static constexpr int HORIZONTAL_TAB_STRIP_HEIGHT = 35;
@@ -125,7 +127,8 @@ static constexpr qreal UNLOADED_TAB_FAVICON_OPACITY = 0.5;
 static constexpr int HORIZONTAL_TAB_STRIP_FADE_WIDTH = 28;
 // Below this content width, a horizontal tab shows its favicon alone.
 static constexpr int HORIZONTAL_TAB_MIN_CONTENT_WIDTH_FOR_TITLE = 48;
-static constexpr int HORIZONTAL_TAB_MAX_WIDTH = 232;
+// NB: As narrow as GX's tabs.
+static constexpr int HORIZONTAL_TAB_MAX_WIDTH = 200;
 static constexpr int HORIZONTAL_TAB_MIN_WIDTH_SMALL = HORIZONTAL_TAB_FAVICON_ONLY_WIDTH;
 static constexpr int HORIZONTAL_TAB_MIN_WIDTH_MEDIUM = 112;
 static constexpr int HORIZONTAL_TAB_MIN_WIDTH_LARGE = HORIZONTAL_TAB_MAX_WIDTH;
@@ -1589,15 +1592,20 @@ void TabBar::paintEvent(QPaintEvent*)
             auto const* tab_island = shows_islands() ? island_of_tab(index) : nullptr;
             return tab_island ? tab_island_colour(tab_island->colour, Theme::is_dark(Theme::chrome_palette(*this))) : ChromeStyle::chrome_accent();
         };
+        // NB: A title on the accent's fill of the split screen shown takes the colour that reads on it, as GX's white.
+        auto title_color = tab_text_color;
+        if (is_in_shown_split)
+            title_color = split_accent().lightnessF() > 0.6 ? QColor(20, 20, 20) : QColor(Qt::white);
         if (split_tab && split_tab->split_id().has_value() && selection < 1.0) {
+            // NB: Both tabs take the same fill, whichever pane is focused.
             auto fill = split_accent();
-            fill.setAlphaF(is_in_shown_split ? 0.45 : 0.22);
+            fill.setAlphaF(is_in_shown_split ? 0.85 : 0.3);
             painter.setPen(Qt::NoPen);
             painter.setBrush(fill);
             if (is_vertical)
                 painter.drawPath(tab_path);
             else
-                painter.drawRoundedRect(shape_rect, HORIZONTAL_SELECTED_TAB_RADIUS, HORIZONTAL_SELECTED_TAB_RADIUS);
+                painter.drawRoundedRect(shape_rect, SPLIT_TAB_RADIUS, SPLIT_TAB_RADIUS);
         }
         if (selection > 0.0) {
             painter.save();
@@ -1621,13 +1629,6 @@ void TabBar::paintEvent(QPaintEvent*)
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(tab_island ? tab_island_colour(tab_island->colour, Theme::is_dark(Theme::chrome_palette(*this))) : ChromeStyle::chrome_accent());
                 painter.drawRoundedRect(mark, 1, 1);
-            }
-            if (is_in_shown_split) {
-                auto tint = split_accent();
-                tint.setAlphaF(0.3);
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(tint);
-                painter.drawPath(tab_path);
             }
             painter.restore();
         }
@@ -1788,7 +1789,7 @@ void TabBar::paintEvent(QPaintEvent*)
             QPointF title_position(contents_rect.left(), contents_rect.top() + ((contents_rect.height() - title_line_height) / 2));
 
             painter.save();
-            painter.setPen(tab_text_color);
+            painter.setPen(title_color);
             painter.setOpacity(is_vertical && m_tab_widget ? m_tab_widget->vertical_tab_title_opacity() : 1.0);
 
             // A title too long for its tab fades out toward the tab's end, rather than being cut short with an ellipsis.
@@ -1818,7 +1819,7 @@ void TabBar::paintEvent(QPaintEvent*)
                 {
                     QPainter fade_painter(&fade_image);
                     fade_painter.setFont(title_font);
-                    fade_painter.setPen(tab_text_color);
+                    fade_painter.setPen(title_color);
                     fade_painter.drawStaticText(title_position - QPointF(fade_rect.topLeft()), title_text);
 
                     QLinearGradient fade(0, 0, fade_rect.width(), 0);
@@ -2808,6 +2809,12 @@ qreal TabBar::selection_of(int index) const
 {
     if (index == m_tab_painted_unselected)
         return 0.0;
+    // NB: The tabs of the split screen shown are alike, as in GX: neither takes the selected tab's shape.
+    if (m_tab_widget && m_tab_widget->shown_split().has_value()) {
+        auto const& split = *m_tab_widget->shown_split();
+        if (auto* tab = m_tab_widget->tab(index); tab && (tab == split.left || tab == split.right))
+            return 0.0;
+    }
     auto previously_selected_index = m_previously_selected_tab && m_tab_widget ? m_tab_widget->index_of(m_previously_selected_tab) : -1;
     if (index == currentIndex())
         return m_selection_animation->state() == QAbstractAnimation::Running ? m_selection_progress : 1.0;
