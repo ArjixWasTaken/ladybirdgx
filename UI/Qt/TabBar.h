@@ -340,6 +340,7 @@ private:
     QTimer* m_island_hover_timer { nullptr };
     bool m_animates_next_layout { false };
     HorizontalTabEndRoom horizontal_island_room(int index) const;
+    HorizontalTabEndRoom horizontal_island_room_alone(int index) const;
     int collapsed_island_width(TabIsland const&) const;
     // The width inside a collapsed island's frame that its handle and name take.
     int collapsed_island_handle_width(TabIsland const&) const;

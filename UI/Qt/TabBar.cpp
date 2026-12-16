@@ -92,9 +92,13 @@
 
 namespace Ladybird {
 
-// The divider pill between the tabs of a split screen in the strip.
-static constexpr int SPLIT_DIVIDER_WIDTH = 6;
-static constexpr int SPLIT_DIVIDER_HEIGHT = 22;
+// The divider between the tabs of a split screen in the strip.
+static constexpr int SPLIT_DIVIDER_WIDTH = 16;
+static constexpr int SPLIT_DIVIDER_MINIMUM_HEIGHT = 16;
+static constexpr int SPLIT_DIVIDER_CARD_INSET = 4;
+// The room that the divider takes between the two tabs, with a little space on each side of it.
+static constexpr int SPLIT_DIVIDER_ROOM = SPLIT_DIVIDER_WIDTH + 4;
+static QPainterPath const& split_divider_icon_path();
 // The tabs of a split screen are cards with GX's slightly rounded corners.
 static constexpr qreal SPLIT_TAB_RADIUS = 5;
 
@@ -1844,14 +1848,35 @@ void TabBar::paintEvent(QPaintEvent*)
     m_tabs_with_cut_titles = AK::move(tabs_with_cut_titles);
 
     painter.setClipping(false);
-    // The divider between the tabs of a split screen shows as the pointer rests between them.
-    if (m_hovered_split_divider.has_value()) {
-        if (auto rect = split_divider_rect(*m_hovered_split_divider); rect.has_value()) {
+    // Between the tabs of a split screen sits its divider, as in GX, which lights up as the pointer rests on it.
+    if (!is_vertical && m_tab_widget) {
+        auto const& shown_split = m_tab_widget->shown_split();
+        for (int index = 0; index + 1 < count(); ++index) {
+            auto* left = m_tab_widget->tab(index);
+            auto* right = m_tab_widget->tab(index + 1);
+            if (!left || !right || !left->split_id().has_value() || left->split_id() != right->split_id())
+                continue;
+            auto rect = split_divider_rect(*left->split_id());
+            if (!rect.has_value())
+                continue;
+            auto const* tab_island = shows_islands() ? island_of_tab(index) : nullptr;
+            auto accent = tab_island ? tab_island_colour(tab_island->colour, Theme::is_dark(Theme::chrome_palette(*this))) : ChromeStyle::chrome_accent();
+            auto is_shown = shown_split.has_value() && shown_split->left == left;
+            auto is_hovered = m_hovered_split_divider == left->split_id();
+            auto fill = accent.lighter(is_hovered ? 145 : 120);
+            fill.setAlphaF(is_shown ? 1.0 : 0.45);
             painter.setPen(Qt::NoPen);
-            painter.setBrush(chrome.text);
-            painter.drawRoundedRect(QRectF(*rect), SPLIT_DIVIDER_WIDTH / 2.0, SPLIT_DIVIDER_WIDTH / 2.0);
-            painter.setBrush(ChromeStyle::chrome_accent());
-            painter.drawRoundedRect(QRectF(*rect).adjusted(1.5, 1.5, -1.5, -1.5), (SPLIT_DIVIDER_WIDTH - 3) / 2.0, (SPLIT_DIVIDER_WIDTH - 3) / 2.0);
+            painter.setBrush(fill);
+            painter.drawRoundedRect(QRectF(*rect), 3, 3);
+
+            painter.save();
+            auto icon_rect = QRectF(0, 0, 12.6, 9.6);
+            icon_rect.moveCenter(QRectF(*rect).center());
+            painter.translate(icon_rect.topLeft());
+            painter.scale(icon_rect.width() / 21.0, icon_rect.height() / 16.0);
+            painter.setBrush(accent.lightnessF() > 0.6 && is_shown ? QColor(20, 20, 20) : QColor(Qt::white));
+            painter.drawPath(split_divider_icon_path());
+            painter.restore();
         }
     }
     // While the strip scrolls, it fades out at each end that has more tabs beyond it.
@@ -2575,6 +2600,19 @@ int TabBar::collapsed_island_handle_width(TabIsland const& island) const
 
 HorizontalTabEndRoom TabBar::horizontal_island_room(int index) const
 {
+    auto room = horizontal_island_room_alone(index);
+    // NB: The left tab of a split screen leaves room after it for the divider between it and the other.
+    if (m_tab_widget) {
+        auto* tab = m_tab_widget->tab(index);
+        auto* next = index + 1 < count() ? m_tab_widget->tab(index + 1) : nullptr;
+        if (tab && next && tab->split_id().has_value() && tab->split_id() == next->split_id())
+            room.right += SPLIT_DIVIDER_ROOM;
+    }
+    return room;
+}
+
+HorizontalTabEndRoom TabBar::horizontal_island_room_alone(int index) const
+{
     if (!shows_islands())
         return {};
     auto const* island = island_of_tab(index);
@@ -2659,6 +2697,21 @@ Optional<QRect> TabBar::island_handle_rect(u64 island_id) const
     return {};
 }
 
+// Two bars with an arrow out of each side, which the divider of a split screen shows, in a 21 by 16 box.
+static QPainterPath const& split_divider_icon_path()
+{
+    static QPainterPath path = [] {
+        QPainterPath icon;
+        icon.addRect(8, 0, 2, 16);
+        icon.addRect(11, 0, 2, 16);
+        icon.addPolygon(QPolygonF({ { 7, 7 }, { 3.8, 7 }, { 5.4, 5.4 }, { 4, 4 }, { 0, 8 }, { 4, 12 }, { 5.4, 10.6 }, { 3.85, 9 }, { 7, 9 }, { 7, 7 } }));
+        icon.addPolygon(QPolygonF({ { 21, 8 }, { 17, 4 }, { 15.6, 5.4 }, { 17.2, 7 }, { 14, 7 }, { 14, 9 }, { 17.2, 9 }, { 15.6, 10.6 }, { 17, 12 }, { 21, 8 } }));
+        icon.setFillRule(Qt::WindingFill);
+        return icon;
+    }();
+    return path;
+}
+
 Optional<QRect> TabBar::split_divider_rect(u64 split_id) const
 {
     if (tab_layout() != TabLayout::Horizontal || !m_tab_widget)
@@ -2672,9 +2725,14 @@ Optional<QRect> TabBar::split_divider_rect(u64 split_id) const
         auto right_rect = shifted_tab_rect(index + 1);
         if (!left_rect.isValid() || !right_rect.isValid())
             return {};
-        auto x = (left_rect.right() + 1 + right_rect.left()) / 2;
-        auto center_y = left_rect.center().y();
-        return QRect { x - (SPLIT_DIVIDER_WIDTH / 2), center_y - (SPLIT_DIVIDER_HEIGHT / 2), SPLIT_DIVIDER_WIDTH, SPLIT_DIVIDER_HEIGHT };
+        // NB: The divider sits in the middle of the room between the two cards.
+        auto left_card = horizontal_tab_card_shape_rect(QRectF(left_rect), horizontal_tab_end_room(index));
+        auto right_card = horizontal_tab_card_shape_rect(QRectF(right_rect), horizontal_tab_end_room(index + 1));
+        auto x = qRound((left_card.right() + right_card.left()) / 2);
+        auto center_y = qRound(left_card.center().y());
+        // NB: The divider is a little shorter than the cards beside it.
+        auto height = max(SPLIT_DIVIDER_MINIMUM_HEIGHT, qRound(left_card.height()) - SPLIT_DIVIDER_CARD_INSET);
+        return QRect { x - (SPLIT_DIVIDER_WIDTH / 2), center_y - (height / 2), SPLIT_DIVIDER_WIDTH, height };
     }
     return {};
 }
