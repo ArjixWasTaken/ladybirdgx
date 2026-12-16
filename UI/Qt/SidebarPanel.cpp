@@ -165,6 +165,14 @@ SidebarPanel::SidebarPanel(BrowserWindow& window)
     m_settings_write_timer->setInterval(SETTINGS_WRITE_DELAY_MS);
     QObject::connect(m_settings_write_timer, &QTimer::timeout, this, [this] { write_shown_item_settings(); });
 
+    // NB: The floating address field raises itself as it is placed, and would then lie over the panel, which lies over
+    //     the toolbar, as GX's does. See eventFilter().
+    window.installEventFilter(this);
+    for (auto* sibling : window.findChildren<QWidget*>(Qt::FindDirectChildrenOnly)) {
+        if (sibling != this)
+            sibling->installEventFilter(this);
+    }
+
     update_icons();
     update_header();
 }
@@ -608,8 +616,21 @@ void SidebarPanel::place_resize_edge()
 // Dragging the panel's edge toward the page widens it, and away narrows it.
 bool SidebarPanel::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched != m_resize_edge)
+    if (watched == &m_window) {
+        if (event->type() == QEvent::ChildAdded) {
+            if (auto* child = qobject_cast<QWidget*>(static_cast<QChildEvent*>(event)->child()); child && child != this)
+                child->installEventFilter(this);
+        }
         return QWidget::eventFilter(watched, event);
+    }
+    if (watched != m_resize_edge) {
+        if (event->type() == QEvent::ZOrderChange && isVisible() && watched->objectName() == QLatin1StringView("LadybirdFieldPanel"))
+            QTimer::singleShot(0, this, [this] {
+                if (isVisible())
+                    raise();
+            });
+        return QWidget::eventFilter(watched, event);
+    }
     switch (event->type()) {
     case QEvent::MouseButtonPress: {
         auto* mouse_event = static_cast<QMouseEvent*>(event);

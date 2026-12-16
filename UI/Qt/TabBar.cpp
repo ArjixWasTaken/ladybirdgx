@@ -6994,13 +6994,12 @@ void TabWidget::update_vertical_tabs_content_overlay()
         panel_right = m_sidebar_panel->mapTo(window(), QPoint(m_sidebar_panel->width(), 0)).x();
     auto* leftmost = m_shown_split.has_value() ? m_shown_split->left : tab(index);
     auto* rightmost = m_shown_split.has_value() ? m_shown_split->right : tab(index);
-    auto insets_for = [&](Tab& shown) -> QPair<int, int> {
+    auto insets_for = [&](Tab& shown, WebContentView& view) -> QPair<int, int> {
         // NB: Hover-expanded vertical tabs lie over the pane on their side.
         auto base_left = &shown == leftmost ? left : 0;
         auto base_right = &shown == rightmost ? right : 0;
         if (!panel_right.has_value())
             return { base_left, base_right };
-        auto& view = shown.view();
         auto view_left = view.mapTo(window(), QPoint()).x();
         auto covered = clamp(*panel_right - view_left, 0, view.width());
         return { max(base_left, covered), base_right };
@@ -7012,8 +7011,13 @@ void TabWidget::update_vertical_tabs_content_overlay()
                 other_tab->view().set_vertical_tab_overlay_insets(0, 0);
             continue;
         }
-        auto [shown_left, shown_right] = insets_for(*other_tab);
+        auto [shown_left, shown_right] = insets_for(*other_tab, other_tab->view());
         other_tab->view().set_vertical_tab_overlay_insets(shown_left, shown_right);
+        // NB: A new tab shows the shared new tab page in place of its own view, which must leave room too.
+        if (auto* shared = other_tab->shown_shared_new_tab_view()) {
+            auto [shared_left, shared_right] = insets_for(*other_tab, *shared);
+            shared->set_vertical_tab_overlay_insets(shared_left, shared_right);
+        }
     }
 }
 

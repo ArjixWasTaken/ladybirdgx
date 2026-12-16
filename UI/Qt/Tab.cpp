@@ -1309,6 +1309,12 @@ bool Tab::suggestions_are_over_page() const
     return m_location_edit && m_location_edit->property("autocompleteOpen").toBool();
 }
 
+WebContentView* Tab::shown_shared_new_tab_view() const
+{
+    auto& shared_new_tab = m_window->shared_new_tab();
+    return shared_new_tab.shown_in() == this ? shared_new_tab.view() : nullptr;
+}
+
 bool Tab::shows_shared_new_tab() const
 {
     if (!is_loaded())

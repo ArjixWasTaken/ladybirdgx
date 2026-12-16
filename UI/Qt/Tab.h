@@ -114,6 +114,8 @@ public:
     URL::URL url() const;
     // Whether the window shows its shared new tab page in this tab's place, as its own page is the new tab page.
     bool shows_shared_new_tab() const;
+    // The view of the shared new tab page, while this tab shows it in place of its own.
+    WebContentView* shown_shared_new_tab_view() const;
     bool suggestions_are_over_page() const;
 
     Optional<SessionTabId> session_tab_id() const;

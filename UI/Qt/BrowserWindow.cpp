@@ -1295,6 +1295,7 @@ void BrowserWindow::initialize_tab(Tab* tab, Optional<SessionStore::ReopenedTab>
     QObject::connect(tab, &Tab::shared_new_tab_may_have_changed, this, [this, tab] {
         if (tab == m_current_tab)
             show_page_of_current_tab();
+        m_tabs_container->update_page_overlays();
     });
 
     if (tab->is_loaded())

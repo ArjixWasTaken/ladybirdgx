@@ -690,6 +690,16 @@ TEST_CASE(gx_sidebar_setup_switches_items_and_adds_websites)
     EXPECT(Application::settings().sidebar().custom_sites.is_empty());
     EXPECT(QTest::qWaitFor([&] { return !sidebar.button_for_item(added); }));
 
+    // The panel lies over the floating address field, which raises itself as it is placed.
+    auto* field_panel = window.findChild<QWidget*>("LadybirdFieldPanel");
+    VERIFY(field_panel);
+    field_panel->raise();
+    auto stacks_above_field = [&] {
+        auto const& children = window.children();
+        return children.indexOf(&panel) > children.indexOf(field_panel);
+    };
+    EXPECT(QTest::qWaitFor(stacks_above_field));
+
     // The setup is one of the panel's items, so a site's panel takes its place.
     auto settings = Application::settings().sidebar();
     auto local = settings.add_custom_site("Local"_string, URL::Parser::basic_parse("http://127.0.0.1:9/"sv).release_value());

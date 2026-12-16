@@ -417,6 +417,7 @@ public:
     // The panel beside the rail, which lies over the page unless it is pinned. See SidebarPanel.
     void set_sidebar_panel(SidebarPanel*);
     bool sidebar_panel_lies_over_page() const;
+    void update_page_overlays() { update_vertical_tabs_content_overlay(); }
 
     enum class NotificationBarSlot : u8 {
         SandboxOff,
