@@ -533,7 +533,30 @@ void GXShaderPopover::rebuild()
         choice->setObjectName(QString("LadybirdGXShaderChoice_%1_%2").arg(qstring_of(variant.mod_id), qstring_of(variant.variant)));
         choice->setChecked(shaders->choice.has_value() && shaders->choice->mod_id == variant.mod_id && shaders->choice->variant == variant.variant);
         QObject::connect(choice, &QRadioButton::clicked, this, [variant] { GXModState::the().choose_variant(SHADERS_FEATURE, variant); });
-        m_choices->addWidget(choice);
+        if (!variant.broken.has_value()) {
+            m_choices->addWidget(choice);
+            continue;
+        }
+        // NB: A shader that the browser cannot draw stays in the list, with a warning that says why, but cannot be
+        //     picked.
+        auto tooltip = QString("This shader can’t be used. %1").arg(qstring_of(*variant.broken));
+        choice->setEnabled(false);
+        choice->setToolTip(tooltip);
+        auto* row = new QWidget(&card());
+        row->setObjectName("LadybirdGXShaderBrokenRow");
+        auto* row_layout = new QHBoxLayout(row);
+        row_layout->setContentsMargins(0, 0, 0, 0);
+        row_layout->setSpacing(6);
+        choice->setParent(row);
+        row_layout->addWidget(choice);
+        auto* warning = new QLabel(row);
+        warning->setObjectName("LadybirdGXShaderWarning");
+        warning->setPixmap(create_chrome_icon(ChromeIcon::Warning, Theme::chrome(*this).warning).pixmap(QSize(16, 16), devicePixelRatioF()));
+        warning->setToolTip(tooltip);
+        warning->setAccessibleName(tooltip);
+        row_layout->addWidget(warning);
+        row_layout->addStretch(1);
+        m_choices->addWidget(row);
     }
     adjustSize();
 }

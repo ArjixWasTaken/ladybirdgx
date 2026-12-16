@@ -127,6 +127,8 @@ public:
     // What the browser applies of GX mods: {"theme": …, "wallpaper": …}, each null while it is off. See
     // ExtensionRegistry::active_gx_appearance().
     JsonValue const& gx_appearance() const { return m_gx_appearance; }
+    // Why the Compositor cannot draw the shader of the mod, where it found that it cannot.
+    Optional<String> gx_shader_error(StringView mod_id, StringView variant) const;
     // Works out again what the browser applies of GX mods, as the picks or the installed mods changed, and tells the
     // pages and the UI if that changed.
     void gx_mods_did_change();
@@ -397,6 +399,9 @@ public:
     void update_compositor_context_presents_from_cpu_memory(Web::CompositorContextId, bool);
     void update_compositor_context_scales_frames_to_fit(Web::CompositorContextId, bool);
     void update_compositor_page_shader(bool even_if_unchanged = false);
+    void check_gx_shaders(bool even_if_unchanged = false);
+    void gx_shaders_were_checked(u64 request_id, Vector<String> errors);
+    void gx_shader_checks_did_change();
 
     struct RemoteLayer {
         u64 id { 0 };
@@ -801,6 +806,19 @@ private:
     JsonValue m_gx_appearance;
     // The shader of GX mods that the Compositor was last told to draw pages through.
     JsonValue m_gx_shader;
+    // What the Compositor found of each shader of the mods, by mod and variant, for the version of the mod it checked.
+    struct GxShaderCheck {
+        String version;
+        Optional<String> error;
+    };
+    HashMap<String, GxShaderCheck> m_gx_shader_checks;
+    String m_gx_shaders_checked;
+    struct GxShaderToCheck {
+        String key;
+        String version;
+    };
+    Vector<GxShaderToCheck> m_gx_shaders_being_checked;
+    u64 m_gx_shader_check_request { 0 };
     // Uninstall URLs of extensions that stopped for a removal that is not done yet, by extension ID.
     HashMap<String, String> m_uninstall_urls_of_removed_extensions;
     // Whether the extensions that load now do so as the browser starts.

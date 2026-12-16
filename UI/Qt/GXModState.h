@@ -29,6 +29,8 @@ public:
         String mod_name;
         String variant;
         String name;
+        // Why the browser cannot use it, where it found that it cannot, which leaves it shown but not to be picked.
+        Optional<String> broken;
     };
 
     struct Feature {

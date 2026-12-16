@@ -8,5 +8,7 @@ endpoint CompositorControlClient
     // Sent once at startup: the GPU that decoders must output to for their frames to be shown without a copy, and the
     // render node through which other processes reach it, where the system has them.
     gpu_device_reported(Optional<Gfx::GpuDeviceIdentity> identity, Optional<Gfx::DrmRenderNode> render_node) =|
+    // Why each shader that check_page_shaders() was given cannot be drawn, in its order, or nothing where it can.
+    did_check_page_shaders(u64 request_id, Vector<String> errors) =|
     did_take_screenshot(Compositing::ScreenshotRequestId request_id, Optional<Gfx::ShareableBitmap> screenshot) =|
 }

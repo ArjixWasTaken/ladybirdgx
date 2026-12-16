@@ -192,6 +192,8 @@ public:
     JsonValue active_gx_appearance() const;
     // The active shader of GX mods, with its SkSL source, or null: see the crate's active_gx_shader().
     JsonValue active_gx_shader() const;
+    // Every shader of the enabled GX mods, with its SkSL or why it cannot be read: see the crate's gx_shader_sources().
+    JsonValue gx_shader_sources() const;
 
     struct GxModFile {
         ByteString package;

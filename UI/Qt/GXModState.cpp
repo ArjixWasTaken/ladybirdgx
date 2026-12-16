@@ -45,7 +45,10 @@ void GXModState::set_features(JsonValue const& features)
                     if (!variant.is_object())
                         return;
                     auto const& entry = variant.as_object();
-                    variants.append({ string_of(entry, "mod"sv), string_of(entry, "modName"sv), string_of(entry, "variant"sv), string_of(entry, "name"sv) });
+                    Optional<String> broken;
+                    if (auto error = entry.get_string("broken"sv); error.has_value())
+                        broken = *error;
+                    variants.append({ string_of(entry, "mod"sv), string_of(entry, "modName"sv), string_of(entry, "variant"sv), string_of(entry, "name"sv), move(broken) });
                 });
             }
             Optional<Variant> choice;

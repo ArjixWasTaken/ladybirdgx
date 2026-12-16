@@ -814,6 +814,19 @@ pub unsafe extern "C" fn web_extensions_registry_active_gx_shader(
     abort_on_panic(|| report(ctx, on_json, &registry.active_gx_shader().to_string()));
 }
 
+/// Calls `on_json` with every shader of the enabled GX mods. See ExtensionRegistry::gx_shader_sources().
+///
+/// # Safety
+/// `registry` must be live, and `on_json` must be safe to call with `ctx`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn web_extensions_registry_gx_shader_sources(
+    registry: &ExtensionRegistry,
+    ctx: *mut c_void,
+    on_json: OnString,
+) {
+    abort_on_panic(|| report(ctx, on_json, &registry.gx_shader_sources().to_string()));
+}
+
 /// Calls `on_json` with {"package","path","mime","key"} for the file of the active wallpaper of GX mods at the mode and
 /// the slot, or not at all if there is none. See ExtensionRegistry::gx_wallpaper_file().
 ///

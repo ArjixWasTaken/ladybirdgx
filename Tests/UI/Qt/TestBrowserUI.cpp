@@ -247,7 +247,8 @@ TEST_CASE(gx_shaders_button_picks_among_the_shaders_of_mods)
          "variants":[
             {"mod":"a@crx","modName":"Glitchy","variant":"Color Glitch","name":"Color Glitch"},
             {"mod":"a@crx","modName":"Glitchy","variant":"Scanlines","name":"Scanlines"},
-            {"mod":"b@crx","modName":"Weather","variant":"Rain","name":"Rain"}
+            {"mod":"b@crx","modName":"Weather","variant":"Rain","name":"Rain"},
+            {"mod":"b@crx","modName":"Weather","variant":"Snow","name":"Snow","broken":"It reads the unknown uniform iSnow"}
          ],
          "choice":{"mod":"b@crx","variant":"Rain"}}
     ])"sv)));
@@ -261,7 +262,15 @@ TEST_CASE(gx_shaders_button_picks_among_the_shaders_of_mods)
     EXPECT(abs(card_top - shaders_button->mapToGlobal(shaders_button->rect().topLeft()).y()) <= 1);
 
     auto choices = popover->findChildren<QRadioButton*>();
-    EXPECT_EQ(choices.size(), 4);
+    EXPECT_EQ(choices.size(), 5);
+    // NB: A shader that cannot be drawn stays listed, with a warning that says why, and cannot be picked.
+    auto* snow = popover->findChild<QRadioButton*>("LadybirdGXShaderChoice_b@crx_Snow");
+    VERIFY(snow);
+    EXPECT(!snow->isEnabled());
+    EXPECT(snow->toolTip().contains("iSnow"));
+    auto warnings = popover->findChildren<QLabel*>("LadybirdGXShaderWarning");
+    EXPECT_EQ(warnings.size(), 1);
+    EXPECT(!warnings.first()->pixmap().isNull());
     auto* off = popover->findChild<QRadioButton*>("LadybirdGXShaderChoice_Off");
     auto* rain = popover->findChild<QRadioButton*>("LadybirdGXShaderChoice_b@crx_Rain");
     VERIFY(off && rain);

@@ -1110,11 +1110,127 @@ void Application::gx_mod_selection_did_change()
     gx_mods_did_change();
 }
 
+static String gx_shader_key(StringView mod_id, StringView variant)
+{
+    return MUST(String::formatted("{}\n{}", mod_id, variant));
+}
+
+Optional<String> Application::gx_shader_error(StringView mod_id, StringView variant) const
+{
+    auto check = m_gx_shader_checks.get(gx_shader_key(mod_id, variant));
+    if (!check.has_value())
+        return {};
+    return check->error;
+}
+
+// NB: The shaders that the Compositor cannot draw are marked, so that the UI shows them as such and lets none be picked.
 JsonValue Application::gx_mod_features() const
 {
     if (!m_extension_registry)
         return JsonArray {};
-    return m_extension_registry->gx_mod_feature_states();
+    auto features = m_extension_registry->gx_mod_feature_states();
+    if (!features.is_array())
+        return features;
+    features.as_array().for_each([&](JsonValue& feature) {
+        if (!feature.is_object())
+            return;
+        auto variants = feature.as_object().get_array("variants"sv);
+        if (!variants.has_value())
+            return;
+        variants->for_each([&](JsonValue& variant) {
+            if (!variant.is_object())
+                return;
+            auto& object = variant.as_object();
+            auto error = gx_shader_error(object.get_string("mod"sv).value_or({}), object.get_string("variant"sv).value_or({}));
+            if (error.has_value())
+                object.set("broken"sv, *error);
+        });
+    });
+    return features;
+}
+
+// NB: Each shader is checked once for each version of its mod, as soon as the mod is installed or changes, so that one
+//     that cannot be drawn is known before it is picked.
+void Application::check_gx_shaders(bool even_if_unchanged)
+{
+    if (!m_extension_registry)
+        return;
+    auto sources = m_extension_registry->gx_shader_sources();
+    if (!sources.is_array())
+        return;
+    StringBuilder checked;
+    sources.as_array().for_each([&](JsonValue const& entry) {
+        if (!entry.is_object())
+            return;
+        auto const& object = entry.as_object();
+        checked.appendff("{}\n{}\n{}\n", object.get_string("mod"sv).value_or({}), object.get_string("variant"sv).value_or({}), object.get_string("version"sv).value_or({}));
+    });
+    auto checked_string = checked.to_string_without_validation();
+    if (!even_if_unchanged && checked_string == m_gx_shaders_checked)
+        return;
+    m_gx_shaders_checked = move(checked_string);
+
+    Vector<GxShaderToCheck> to_check;
+    Vector<String> to_check_sources;
+    auto found_unreadable = false;
+    sources.as_array().for_each([&](JsonValue const& entry) {
+        if (!entry.is_object())
+            return;
+        auto const& object = entry.as_object();
+        auto key = gx_shader_key(object.get_string("mod"sv).value_or({}), object.get_string("variant"sv).value_or({}));
+        auto version = object.get_string("version"sv).value_or({});
+        if (auto error = object.get_string("error"sv); error.has_value()) {
+            m_gx_shader_checks.set(key, { version, *error });
+            found_unreadable = true;
+            return;
+        }
+        if (auto check = m_gx_shader_checks.get(key); check.has_value() && check->version == version)
+            return;
+        to_check.append({ move(key), move(version) });
+        to_check_sources.append(object.get_string("source"sv).value_or({}));
+    });
+    if (found_unreadable)
+        gx_shader_checks_did_change();
+    if (to_check.is_empty() || !m_compositor_client || !m_compositor_client->is_open())
+        return;
+    m_gx_shaders_being_checked = move(to_check);
+    m_compositor_client->async_check_page_shaders(++m_gx_shader_check_request, move(to_check_sources));
+}
+
+void Application::gx_shaders_were_checked(u64 request_id, Vector<String> errors)
+{
+    if (request_id != m_gx_shader_check_request || errors.size() != m_gx_shaders_being_checked.size())
+        return;
+    for (size_t i = 0; i < errors.size(); ++i) {
+        auto& entry = m_gx_shaders_being_checked[i];
+        Optional<String> error;
+        if (!errors[i].is_empty()) {
+            dbgln("The shader of a GX mod cannot be drawn: {}", errors[i]);
+            error = move(errors[i]);
+        }
+        m_gx_shader_checks.set(move(entry.key), { move(entry.version), move(error) });
+    }
+    m_gx_shaders_being_checked.clear();
+    gx_shader_checks_did_change();
+}
+
+// NB: A shader that cannot be drawn is not left picked, which would show the page plain while the UI says otherwise.
+void Application::gx_shader_checks_did_change()
+{
+    if (m_gx_shader.is_object()) {
+        auto const& shader = m_gx_shader.as_object();
+        if (gx_shader_error(shader.get_string("mod"sv).value_or({}), shader.get_string("variant"sv).value_or({})).has_value()) {
+            JsonObject command;
+            command.set("action"sv, "setFeature"sv);
+            command.set("feature"sv, "shaders"sv);
+            command.set("enabled"sv, false);
+            if (!m_extension_registry->change_gx_mod_selection(JsonValue { move(command) }.serialized()).is_error()) {
+                gx_mod_selection_did_change();
+                return;
+            }
+        }
+    }
+    gx_mod_features_did_change();
 }
 
 void Application::gx_mods_did_change()
@@ -1126,6 +1242,7 @@ void Application::gx_mods_did_change()
         GXModSounds::update(m_extension_registry->active_gx_sounds());
     ExtensionContentScripts::gx_page_style_may_have_changed();
     update_compositor_page_shader();
+    check_gx_shaders();
     gx_mod_features_did_change();
     auto appearance = m_extension_registry->active_gx_appearance();
     if (appearance.equals(m_gx_appearance))
@@ -2995,6 +3112,10 @@ ErrorOr<void> Application::launch_compositor_process()
 
     update_compositor_high_dynamic_range_surfaces();
     update_compositor_page_shader(true);
+    m_compositor_client->on_page_shaders_checked = [this](u64 request_id, Vector<String> errors) {
+        gx_shaders_were_checked(request_id, move(errors));
+    };
+    check_gx_shaders(true);
 
     auto presentation_or_error = m_compositor_client->try_create_presentation_connection(!platform_reports_scroll_momentum(), platform_scrolls_elastically());
     if (presentation_or_error.is_error())

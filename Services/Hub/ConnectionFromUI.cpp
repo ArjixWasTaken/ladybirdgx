@@ -737,6 +737,9 @@ void ConnectionFromUI::gx_mod_set_feature(String key, bool enabled)
 
 void ConnectionFromUI::gx_mod_choose_variant(String key, String mod_id, String variant)
 {
+    // NB: A shader that cannot be drawn cannot be picked.
+    if (key == "shaders"sv && Application::the().gx_shader_error(mod_id, variant).has_value())
+        return;
     JsonObject command;
     command.set("action"sv, "setFeature"sv);
     command.set("feature"sv, key);

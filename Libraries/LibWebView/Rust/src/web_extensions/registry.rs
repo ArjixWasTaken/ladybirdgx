@@ -18,7 +18,7 @@ use super::browser_settings;
 use super::content_scripts;
 use super::extension_files::{ExtensionFiles, FileReader, OpenError, ResolvedFile};
 use super::extension_uuids::{ExtensionUuids, UuidError, generate_uuid, is_valid_uuid};
-use super::gx_mod::{self, GxCategory, GxFeature, GxMod, Preview};
+use super::gx_mod::{self, GxCategory, GxFeature, GxMod, Preview, ShaderVariant};
 use super::gx_mod_selection::{self, CatalogMod, GxModSelection, VariantRef};
 use super::installed::{self, InstallPrompt, InstalledExtension, InstalledExtensions};
 use super::manifest::{self, Background, ContentScriptEntry, Manifest, ManifestError};
@@ -2097,8 +2097,6 @@ impl ExtensionRegistry {
         })
     }
 
-    /// The active page styles of GX mods, one for each site whose pick is a mod's, with their style sheets read, or
-    /// none while web modding is off.
     /// The active shader of GX mods, which the compositor draws pages through, or null while shaders are off:
     /// {"mod","variant","name","version","source","animation":{"duration","steps"}|null}. A shader whose file is
     /// missing, too long or not text is left out.
@@ -2109,18 +2107,7 @@ impl ExtensionRegistry {
         let Some((entry, variant_id, shader)) = active else {
             return Value::Null;
         };
-        let Some(package) = self.installed.package_path(entry) else {
-            return Value::Null;
-        };
-        let read =
-            super::extension_files::read_files(&package, std::slice::from_ref(&shader.path), MAX_GX_SHADER_LENGTH + 1);
-        let Some(source) = read
-            .into_iter()
-            .next()
-            .flatten()
-            .filter(|bytes| bytes.len() as u64 <= MAX_GX_SHADER_LENGTH)
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-        else {
+        let Ok(source) = self.read_gx_shader_source(entry, &shader) else {
             return Value::Null;
         };
         json!({
@@ -2136,6 +2123,51 @@ impl ExtensionRegistry {
         })
     }
 
+    /// The SkSL of the shader of the mod, or why it cannot be read.
+    fn read_gx_shader_source(
+        &self,
+        entry: &InstalledExtension,
+        shader: &ShaderVariant,
+    ) -> Result<String, &'static str> {
+        let package = self.installed.package_path(entry).ok_or("The mod has no package")?;
+        let read =
+            super::extension_files::read_files(&package, std::slice::from_ref(&shader.path), MAX_GX_SHADER_LENGTH + 1);
+        let bytes = read.into_iter().next().flatten().ok_or("Its file is missing")?;
+        if bytes.len() as u64 > MAX_GX_SHADER_LENGTH {
+            return Err("Its file is longer than 64 KiB");
+        }
+        String::from_utf8(bytes).map_err(|_| "Its file is not text")
+    }
+
+    /// Every shader of the enabled GX mods, which the compositor checks before any is picked:
+    /// [{"mod","variant","version","source"|null,"error"|null}], with the error where its file cannot be read.
+    pub fn gx_shader_sources(&self) -> Value {
+        let mut sources = Vec::new();
+        for entry in self.installed.entries() {
+            if entry.kind != installed::PackageKind::GxMod || !entry.enabled || entry.removed {
+                continue;
+            }
+            let shaders = self
+                .with_installed_package_info(entry, |info| info.gx_mod.as_ref().map(|gx_mod| gx_mod.shaders.clone()))
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            for shader in shaders {
+                let read = self.read_gx_shader_source(entry, &shader);
+                sources.push(json!({
+                    "mod": entry.id,
+                    "variant": shader.id,
+                    "version": gx_variant_version(entry, &shader.id),
+                    "source": read.as_ref().ok(),
+                    "error": read.as_ref().err(),
+                }));
+            }
+        }
+        Value::Array(sources)
+    }
+
+    /// The active page styles of GX mods, one for each site whose pick is a mod's, with their style sheets read, or
+    /// none while web modding is off.
     pub fn active_gx_page_styles(&self) -> Vec<std::rc::Rc<GxPageStyle>> {
         let catalog = self.gx_mod_catalog();
         let picks = gx_mod_selection::active_site_styles(
@@ -3333,6 +3365,11 @@ mod tests {
             json!([{ "mod": id.as_str(), "modName": "Anime", "variant": "0", "name": "Glow" }])
         );
         assert_eq!(state["choice"], json!({ "mod": id.as_str(), "variant": "0" }));
+        let sources = registry.gx_shader_sources();
+        assert_eq!(sources.as_array().unwrap().len(), 1);
+        assert_eq!(sources[0]["source"], "data");
+        assert_eq!(sources[0]["error"], Value::Null);
+        assert_eq!(sources[0]["version"], shader["version"]);
 
         registry
             .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "shaders", "enabled": false }))
