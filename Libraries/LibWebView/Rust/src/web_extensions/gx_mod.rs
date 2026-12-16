@@ -326,6 +326,25 @@ pub struct PathVariant {
     pub path: String,
 }
 
+/// How a shader animates: its frame counter runs from 0 to `steps` over `duration` seconds, then again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShaderAnimation {
+    pub duration: f64,
+    pub steps: f64,
+}
+
+/// A shader, which draws the page through a Skia runtime effect in SkSL, from a file of the mod.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShaderVariant {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub animation: Option<ShaderAnimation>,
+}
+
+/// The most shaders that a mod offers.
+pub const MAX_SHADERS: usize = 64;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stickers {
     pub id: String,
@@ -357,7 +376,8 @@ pub struct GxMod {
     pub splash_screen: Vec<PathVariant>,
     pub app_icon: Vec<PathVariant>,
     pub stickers: Vec<Stickers>,
-    /// The parts of the payload that the browser does not know, such as shaders or fonts, as the manifest has them.
+    pub shaders: Vec<ShaderVariant>,
+    /// The parts of the payload that the browser does not know, such as fonts, as the manifest has them.
     pub other: Map<String, Value>,
     /// The largest of the icons of the manifest that is an image, which shows the mod where a variant has no preview
     /// of its own, as a page style.
@@ -602,6 +622,7 @@ const KNOWN_PAYLOAD_KEYS: &[&str] = &[
     "splash_screen",
     "app_icon",
     "stickers",
+    "shaders",
 ];
 
 // Mods of the first schema give each part of the payload as one variant rather than as a list of them: the theme and
@@ -614,6 +635,27 @@ fn normalize_payload(payload: &Map<String, Value>) -> Map<String, Value> {
         let Some(value) = normalized.get_mut(*key) else {
             continue;
         };
+        // NB: The shaders of a mod of the first schema are an object of them, each under its name. One that names its
+        //     file itself is the only shader.
+        if let ("shaders", Value::Object(shaders)) = (*key, &*value) {
+            if !shaders.contains_key("path") {
+                let variants = shaders
+                    .iter()
+                    .map(|(name, shader)| {
+                        let mut variant = shader.as_object().cloned().unwrap_or_default();
+                        variant
+                            .entry("id".to_owned())
+                            .or_insert_with(|| Value::String(name.clone()));
+                        variant
+                            .entry("name".to_owned())
+                            .or_insert_with(|| Value::String(name.clone()));
+                        Value::Object(variant)
+                    })
+                    .collect();
+                *value = Value::Array(variants);
+                continue;
+            }
+        }
         let variant = match (*key, &*value) {
             ("background_music", Value::Array(tracks)) if !tracks.is_empty() && tracks.iter().all(Value::is_string) => {
                 let mut variant = Map::new();
@@ -730,6 +772,29 @@ impl GxMod {
                             preview: stickers.string("preview")?,
                         })
                     })?,
+                    shaders: {
+                        let mut shaders =
+                            payload.objects("shaders", |shader| {
+                                Ok(ShaderVariant {
+                                    id: shader.label("id")?,
+                                    name: shader.label("name")?,
+                                    path: shader.required_string("path")?,
+                                    animation: shader
+                                        .with_object("animation", |animation| {
+                                            let duration = animation.number("duration")?.unwrap_or(0.0);
+                                            let steps = animation.number("steps")?.unwrap_or(0.0);
+                                            Ok((duration.is_finite()
+                                                && duration > 0.0
+                                                && steps.is_finite()
+                                                && steps > 0.0)
+                                                .then_some(ShaderAnimation { duration, steps }))
+                                        })?
+                                        .flatten(),
+                                })
+                            })?;
+                        shaders.truncate(MAX_SHADERS);
+                        shaders
+                    },
                     other,
                     icon: icon.clone(),
                 })
@@ -817,6 +882,9 @@ impl GxMod {
                 paths.push((format!("{base}.stickers[{index}].preview"), preview.as_str()));
             }
         }
+        for (index, shader) in self.shaders.iter().enumerate() {
+            paths.push((format!("{base}.shaders[{index}].path"), shader.path.as_str()));
+        }
         paths
     }
 
@@ -866,6 +934,9 @@ impl GxMod {
         }
         if !self.app_icon.is_empty() {
             lines.push("App icon".to_owned());
+        }
+        if !self.shaders.is_empty() {
+            lines.push(counted("Shaders", self.shaders.len(), "shader", "shaders"));
         }
         if !self.other.is_empty() {
             let names: Vec<String> = self.other.keys().map(|key| key.replace('_', " ")).collect();
@@ -1189,7 +1260,6 @@ impl GxFeature {
     // NB: The names of some of these are not known for certain, so each that GX mods are seen to use is listed.
     fn other_keys(self) -> &'static [&'static str] {
         match self {
-            Self::Shaders => &["shaders"],
             Self::WebModding => &["web_modding", "page_styles", "web_mods"],
             Self::Fonts => &["fonts"],
             _ => &[],
@@ -1319,7 +1389,12 @@ impl GxMod {
                         .collect::<Vec<_>>()
                 })
                 .collect(),
-            GxFeature::Shaders | GxFeature::Fonts => {
+            GxFeature::Shaders => self
+                .shaders
+                .iter()
+                .map(|shader| variant(&shader.id, &shader.name, Preview::None))
+                .collect(),
+            GxFeature::Fonts => {
                 let Some(value) = feature.other_keys().iter().find_map(|key| self.other.get(*key)) else {
                     return Vec::new();
                 };
@@ -1548,7 +1623,8 @@ pub(crate) mod tests {
                     "image_overrides": [{ "id": "image_overrides_01", "name": "Anime",
                         "images": { "sidebar_history_button": "icons/gx_sidebar_history.json" } }],
                     "splash_screen": [{ "id": "splash_screen_01", "name": "Anime", "path": "splash/splash1.mp4" }],
-                    "shaders": [{ "id": "0", "name": "Glow" }]
+                    "shaders": [{ "id": "0", "name": "Glow", "path": "shaders/glow.txt",
+                        "animation": { "duration": 60, "steps": 3600 } }]
                 }
             }
         })
@@ -1566,6 +1642,7 @@ pub(crate) mod tests {
         "cursors/dark/pointer.cur",
         "icons/gx_sidebar_history.json",
         "splash/splash1.mp4",
+        "shaders/glow.txt",
     ];
 
     fn object_of(value: Value) -> Map<String, Value> {
@@ -1652,7 +1729,19 @@ pub(crate) mod tests {
         assert_eq!(events, ["CLICK", "HOVER"]);
         assert_eq!(gx_mod.cursors[0].items[0].kind, "POINTER");
         assert_eq!(gx_mod.splash_screen[0].path, "splash/splash1.mp4");
-        assert_eq!(gx_mod.other.keys().collect::<Vec<_>>(), ["shaders"]);
+        assert!(gx_mod.other.is_empty());
+        assert_eq!(
+            gx_mod.shaders,
+            [ShaderVariant {
+                id: "0".to_owned(),
+                name: "Glow".to_owned(),
+                path: "shaders/glow.txt".to_owned(),
+                animation: Some(ShaderAnimation {
+                    duration: 60.0,
+                    steps: 3600.0
+                }),
+            }]
+        );
 
         let mut paths: Vec<&str> = gx_mod.referenced_paths().into_iter().map(|(_, path)| path).collect();
         paths.sort_unstable();
@@ -1670,7 +1759,7 @@ pub(crate) mod tests {
                 "Cursors (1 set)",
                 "Icons",
                 "Splash screen",
-                "Other: shaders",
+                "Shaders (1 shader)",
             ]
         );
     }
@@ -2064,5 +2153,47 @@ pub(crate) mod tests {
             matches: vec!["https://*.opera.com/*".to_owned(), "https://*.discord.com/*".to_owned()],
         };
         assert_eq!(both.for_site("discord.com").matches, ["https://*.discord.com/*"]);
+    }
+
+    // NB: Mods of the first schema give their shaders as an object, each under its name, as the store's do.
+    #[test]
+    fn the_shaders_of_a_mod_of_the_first_schema_are_named_by_their_keys() {
+        let manifest = object_of(json!({
+            "mod": {
+                "schema_version": 1,
+                "payload": {
+                    "shaders": {
+                        "Color Glitch": { "path": "shader/colorglitch.txt", "animation": { "duration": 60, "steps": 3600 } },
+                        "Still": { "path": "shader/still.txt" },
+                        "Broken animation": { "path": "shader/broken.txt", "animation": { "duration": 0, "steps": 10 } }
+                    }
+                }
+            }
+        }));
+        let gx_mod = GxMod::from_manifest(&manifest).unwrap().unwrap();
+        let names: Vec<&str> = gx_mod.shaders.iter().map(|shader| shader.name.as_str()).collect();
+        assert_eq!(names, ["Color Glitch", "Still", "Broken animation"]);
+        assert_eq!(gx_mod.shaders[0].id, "Color Glitch");
+        assert_eq!(
+            gx_mod.shaders[0].animation,
+            Some(ShaderAnimation {
+                duration: 60.0,
+                steps: 3600.0
+            })
+        );
+        assert_eq!(gx_mod.shaders[1].animation, None);
+        assert_eq!(gx_mod.shaders[2].animation, None);
+        let variants = gx_mod.variants(GxFeature::Shaders);
+        assert_eq!(variants.len(), 3);
+        assert_eq!(variants[1].name.as_deref(), Some("Still"));
+
+        // One shader that names its file is the only one.
+        let manifest = object_of(json!({
+            "mod": { "schema_version": 1, "payload": { "shaders": { "path": "shader/only.txt" } } }
+        }));
+        let gx_mod = GxMod::from_manifest(&manifest).unwrap().unwrap();
+        assert_eq!(gx_mod.shaders.len(), 1);
+        assert_eq!(gx_mod.shaders[0].id, "0");
+        assert_eq!(gx_mod.shaders[0].path, "shader/only.txt");
     }
 }

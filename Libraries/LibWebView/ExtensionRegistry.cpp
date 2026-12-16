@@ -320,6 +320,14 @@ JsonValue ExtensionRegistry::active_gx_appearance() const
     return MUST(JsonValue::from_string(json));
 }
 
+JsonValue ExtensionRegistry::active_gx_shader() const
+{
+    String json;
+    FFI::web_extensions_registry_active_gx_shader(m_registry, &json, [](void* context, FFI::FfiBytes bytes) { *static_cast<String*>(context) = string_of(bytes); });
+    // NB: The crate made the JSON.
+    return MUST(JsonValue::from_string(json));
+}
+
 static Optional<ExtensionRegistry::GxModFile> gx_mod_file_of_json(String const& json)
 {
     if (json.is_empty())

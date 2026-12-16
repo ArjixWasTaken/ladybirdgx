@@ -190,6 +190,8 @@ public:
 
     // What the browser applies of GX mods: {"theme": …, "wallpaper": …}, each null while it is off.
     JsonValue active_gx_appearance() const;
+    // The active shader of GX mods, with its SkSL source, or null: see the crate's active_gx_shader().
+    JsonValue active_gx_shader() const;
 
     struct GxModFile {
         ByteString package;

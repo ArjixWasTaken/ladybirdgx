@@ -2079,6 +2079,43 @@ impl ExtensionRegistry {
 
     /// The active page styles of GX mods, one for each site whose pick is a mod's, with their style sheets read, or
     /// none while web modding is off.
+    /// The active shader of GX mods, which the compositor draws pages through, or null while shaders are off:
+    /// {"mod","variant","name","version","source","animation":{"duration","steps"}|null}. A shader whose file is
+    /// missing, too long or not text is left out.
+    pub fn active_gx_shader(&self) -> Value {
+        let active = self.active_gx_mod_variant(GxFeature::Shaders, |gx_mod, variant_id| {
+            gx_mod.shaders.iter().find(|shader| shader.id == variant_id).cloned()
+        });
+        let Some((entry, variant_id, shader)) = active else {
+            return Value::Null;
+        };
+        let Some(package) = self.installed.package_path(entry) else {
+            return Value::Null;
+        };
+        let read =
+            super::extension_files::read_files(&package, std::slice::from_ref(&shader.path), MAX_GX_SHADER_LENGTH + 1);
+        let Some(source) = read
+            .into_iter()
+            .next()
+            .flatten()
+            .filter(|bytes| bytes.len() as u64 <= MAX_GX_SHADER_LENGTH)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+        else {
+            return Value::Null;
+        };
+        json!({
+            "mod": entry.id,
+            "variant": variant_id,
+            "name": shader.name,
+            "version": gx_variant_version(entry, &variant_id),
+            "source": source,
+            "animation": shader.animation.map(|animation| json!({
+                "duration": animation.duration,
+                "steps": animation.steps,
+            })),
+        })
+    }
+
     pub fn active_gx_page_styles(&self) -> Vec<std::rc::Rc<GxPageStyle>> {
         let catalog = self.gx_mod_catalog();
         let picks = gx_mod_selection::active_site_styles(
@@ -2412,6 +2449,8 @@ pub fn gx_page_style_applies(patterns: &[String], url: &str, principal_url: Opti
 
 /// The longest style sheet of a page style, and the most text of them all together.
 const MAX_GX_PAGE_STYLE_SHEET_LENGTH: u64 = 1024 * 1024;
+// NB: The shaders of the store are a few KiB of SkSL.
+const MAX_GX_SHADER_LENGTH: u64 = 64 * 1024;
 const MAX_GX_PAGE_STYLE_LENGTH: usize = 4 * 1024 * 1024;
 
 /// The files of a page style that the pages it restyles may load, by their extensions: images and fonts.
@@ -3235,6 +3274,33 @@ mod tests {
         assert_eq!(prompt.installed_version.as_deref(), Some("1.8"));
         assert_eq!(prompt.text().title, "Update mod \u{201c}Anime\u{201d}?");
         assert_eq!(registry.installed().len(), 1);
+    }
+
+    #[test]
+    fn the_active_shader_of_gx_mods_is_read_from_its_file() {
+        let profile = TemporaryDirectory::new("profile");
+        let mut registry = profile_registry(&profile);
+        assert_eq!(registry.active_gx_shader(), Value::Null);
+        let (request, _) = registry
+            .begin_install_package(&gx_mod_package("1.8", &[]), None)
+            .unwrap();
+        let (id, _) = registry.answer_install(request, true, 10).unwrap().unwrap();
+        // NB: Installing a mod applies none of it.
+        assert_eq!(registry.active_gx_shader(), Value::Null);
+        turn_on_every_gx_feature(&mut registry);
+
+        let shader = registry.active_gx_shader();
+        assert_eq!(shader["mod"], id.as_str());
+        assert_eq!(shader["variant"], "0");
+        assert_eq!(shader["name"], "Glow");
+        assert_eq!(shader["source"], "data");
+        assert_eq!(shader["animation"], json!({ "duration": 60.0, "steps": 3600.0 }));
+        assert!(shader["version"].as_str().is_some_and(|version| !version.is_empty()));
+
+        registry
+            .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "shaders", "enabled": false }))
+            .unwrap();
+        assert_eq!(registry.active_gx_shader(), Value::Null);
     }
 
     #[test]
