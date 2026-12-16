@@ -187,6 +187,33 @@ TEST_CASE(island_menu_names_colours_and_closes_the_island)
     EXPECT(!window.island(island_id));
 }
 
+TEST_CASE(a_reopened_tab_rejoins_its_island)
+{
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank(), URL::about_blank() });
+    for (int i = 0; i < window.tab_count(); ++i)
+        EXPECT(QTest::qWaitFor([&] { return window.tab_at(i)->is_loaded(); }));
+    auto island_id = window.create_island({ window.tab_at(1), window.tab_at(2), window.tab_at(3) });
+    window.set_island_name(island_id, "Reading"_string);
+    QTest::qWait(0);
+
+    // NB: The session store keeps a tab for reopening once the tab reports a page in its history.
+    auto* closing = window.tab_at(2);
+    closing->navigate(URL::Parser::basic_parse("data:text/html,<title>Island</title>"sv).release_value());
+    EXPECT(QTest::qWaitFor([&] {
+        auto tab_id = closing->session_tab_id();
+        auto history = tab_id.has_value() ? window.session().load_tab_history(*tab_id) : Optional<WebView::SessionHistorySnapshot> {};
+        return history.has_value() && !history->entries.is_empty() && history->entries.last().url.scheme() == "data"sv;
+    }));
+    EXPECT(window.definitely_close_tab(2));
+    EXPECT_EQ(window.tabs_of_island(island_id).size(), 2u);
+    Application::the().reopen_recently_closed_tab(&window);
+
+    EXPECT_EQ(window.tab_count(), 4);
+    EXPECT_EQ(window.tab_at(2)->island_id(), Optional<u64> { island_id });
+    EXPECT_EQ(window.tabs_of_island(island_id).size(), 3u);
+    EXPECT_EQ(window.island(island_id)->name, "Reading"sv);
+}
+
 TEST_CASE(tabs_opened_from_a_page_join_the_island_of_their_opener)
 {
     auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank() });

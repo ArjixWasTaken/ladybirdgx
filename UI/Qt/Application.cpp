@@ -2001,6 +2001,8 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
 
     QPointer<Tab> tab_to_activate;
     i64 restored_tab_index = 0;
+    Vector<Tab*> reopened_tabs;
+    Vector<Optional<SessionTabIsland>> reopened_islands;
     for (auto& closed_tab : unit.tabs) {
         auto location = next_insertion_index.has_value() ? BrowserWindow::TabLocation::at_index(*next_insertion_index) : BrowserWindow::TabLocation::end();
         Optional<SessionStore::ReopenedTab> reopened;
@@ -2023,8 +2025,13 @@ void Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
                 pinned_index = static_cast<int>(*unit.source_tab_index);
             window->pin_tab(tab, pinned_index);
         }
+        reopened_tabs.append(&tab);
+        reopened_islands.append(closed_tab.island);
         ++restored_tab_index;
     }
+
+    // A closed window comes back with its islands, and a closed tab rejoins its island if its window still has it.
+    window->restore_islands(reopened_tabs, reopened_islands, unit.was_window ? BrowserWindow::MayRecreateIslands::Yes : BrowserWindow::MayRecreateIslands::No);
 
     // Pinning a reopened tab can move it, so its index is resolved only now.
     if (tab_to_activate) {

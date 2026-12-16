@@ -906,11 +906,38 @@ void BrowserWindow::restore_tabs(Vector<RestoredSessionTab> const& tabs, i64 act
     // The first tab a strip gets becomes its current tab, so the active tab goes in first, at what's then index 0, and
     // every other tab goes in around it at its own index.
     auto active_index = static_cast<size_t>(clamp<i64>(active_tab_index, 0, static_cast<i64>(tabs.size()) - 1));
-    create_restored_tab(tabs[active_index], 0, false);
+    Vector<Tab*> restored_tabs;
+    Vector<Optional<SessionTabIsland>> islands;
+    restored_tabs.append(&create_restored_tab(tabs[active_index], 0, false));
+    islands.append(tabs[active_index].island);
     for (size_t i = 0; i < tabs.size(); ++i) {
-        if (i != active_index)
-            create_restored_tab(tabs[i], static_cast<int>(i), !tabs[i].pinned);
+        if (i == active_index)
+            continue;
+        restored_tabs.append(&create_restored_tab(tabs[i], static_cast<int>(i), !tabs[i].pinned));
+        islands.append(tabs[i].island);
     }
+    restore_islands(restored_tabs, islands, MayRecreateIslands::Yes);
+}
+
+void BrowserWindow::restore_islands(Vector<Tab*> const& tabs, Vector<Optional<SessionTabIsland>> const& saved_islands, MayRecreateIslands may_recreate)
+{
+    auto& islands = m_tabs_container->islands();
+    auto changed = false;
+    for (size_t i = 0; i < tabs.size() && i < saved_islands.size(); ++i) {
+        auto const& saved = saved_islands[i];
+        if (!saved.has_value() || saved->id == 0 || tabs[i]->is_pinned())
+            continue;
+        if (!islands.contains(saved->id)) {
+            if (may_recreate == MayRecreateIslands::No)
+                continue;
+            islands.set(saved->id, TabIsland { .id = saved->id, .name = saved->name, .colour = static_cast<u8>(saved->colour % TAB_ISLAND_COLOUR_COUNT), .collapsed = saved->collapsed });
+            m_next_island_id = max(m_next_island_id, saved->id + 1);
+        }
+        tabs[i]->set_island_id(saved->id);
+        changed = true;
+    }
+    if (changed)
+        islands_changed();
 }
 
 SessionStore& BrowserWindow::session() const
@@ -1984,6 +2011,17 @@ void BrowserWindow::show_island_menu(u64 island_id)
 void BrowserWindow::islands_changed()
 {
     normalize_islands();
+    // NB: The store keeps each tab's island with the tab, and writes only what changed.
+    for (int index = 0; index < m_tabs_container->count(); ++index) {
+        auto* tab = m_tabs_container->tab(index);
+        if (!tab || !tab->session_tab_id().has_value())
+            continue;
+        Optional<SessionTabIsland> saved_island;
+        if (auto const* tab_island = tab->island_id().has_value() ? island(*tab->island_id()) : nullptr)
+            saved_island = SessionTabIsland { .id = tab_island->id, .name = tab_island->name, .colour = tab_island->colour, .collapsed = tab_island->collapsed };
+        if (auto result = session().tab_island_changed(*tab->session_tab_id(), AK::move(saved_island)); result.is_error())
+            dbgln("Unable to record the tab's island in the session store: {}", result.error());
+    }
     auto* tab_bar = m_tabs_container->tab_bar();
     tab_bar->refresh_tab_layout();
     m_tabs_container->update_tab_layout();

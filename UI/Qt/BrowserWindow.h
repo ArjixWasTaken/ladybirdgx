@@ -230,6 +230,13 @@ public:
     TabIsland const* island(u64 island_id) const;
     Vector<TabIsland const*> islands_in_order() const;
     void show_island_menu(u64 island_id);
+    // Puts tabs back in the islands they were saved in. Each saved island is made again, unless only an island the
+    // window already has may be joined, as by a tab reopened into the window it closed in.
+    enum class MayRecreateIslands : u8 {
+        No,
+        Yes,
+    };
+    void restore_islands(Vector<Tab*> const&, Vector<Optional<SessionTabIsland>> const&, MayRecreateIslands);
 
     Tab& create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocation, Optional<SessionStore::ReopenedTab> = {});
     // A tab opened in the background waits to load until it's selected, or until the background tab loader gets to it.
