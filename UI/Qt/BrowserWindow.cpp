@@ -475,6 +475,7 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
             set_island_collapsed(island_id, !tab_island->collapsed);
     };
     m_tabs_container->on_island_menu_requested = [this](u64 island_id, QRect) { show_island_menu(island_id); };
+    m_tabs_container->on_island_handle_hovered = [this](u64 island_id) { show_island_menu(island_id, IslandMenuOpenedBy::Hover); };
     m_tabs_container->on_vertical_tabs_toggle_requested = [this] {
         toggle_sidebar();
     };
@@ -1968,8 +1969,10 @@ Vector<TabIsland const*> BrowserWindow::islands_in_order() const
     return islands;
 }
 
-void BrowserWindow::show_island_menu(u64 island_id)
+void BrowserWindow::show_island_menu(u64 island_id, IslandMenuOpenedBy opened_by)
 {
+    if (m_island_popover && m_island_popover->isVisible() && m_island_popover->island_id() == island_id)
+        return;
     auto* tab_bar = m_tabs_container->tab_bar();
     auto handle = tab_bar->island_handle_rect(island_id);
     auto const* tab_island = island(island_id);
@@ -1981,9 +1984,22 @@ void BrowserWindow::show_island_menu(u64 island_id)
         m_island_popover->on_colour_chosen = [this](u8 colour) { set_island_colour(m_island_popover->island_id(), colour); };
         m_island_popover->on_new_tab = [this] { open_new_tab_in_island(m_island_popover->island_id()); };
         m_island_popover->on_close_island = [this] { close_island(m_island_popover->island_id()); };
+        m_island_popover->on_tab_chosen = [this](size_t index) {
+            auto island_tabs = tabs_of_island(m_island_popover->island_id());
+            if (index < island_tabs.size())
+                activate_tab(tab_index(island_tabs[index]));
+        };
+        m_island_popover->on_handle_clicked = [this] {
+            if (auto const* clicked_island = island(m_island_popover->island_id()))
+                set_island_collapsed(clicked_island->id, !clicked_island->collapsed);
+        };
     }
     m_island_popover->update_chrome_style(palette());
-    m_island_popover->set_island(*tab_island, static_cast<int>(tabs_of_island(island_id).size()));
+    Vector<TabIslandPopover::IslandTab> island_tabs;
+    for (auto* tab : tabs_of_island(island_id))
+        island_tabs.append({ .favicon = tab->favicon(), .title = tab->title() });
+    m_island_popover->set_island(*tab_island, island_tabs);
+    m_island_popover->set_handle(QRect(tab_bar->mapToGlobal(handle->topLeft()), handle->size()), opened_by == IslandMenuOpenedBy::Hover);
     m_island_popover->adjustSize();
     move_popover_below(*m_island_popover, *tab_bar, PopoverAlignment::Leading, *handle);
     m_island_popover->show();
@@ -2005,6 +2021,7 @@ void BrowserWindow::islands_changed()
             dbgln("Unable to record the tab's island in the session store: {}", result.error());
     }
     auto* tab_bar = m_tabs_container->tab_bar();
+    tab_bar->animate_next_layout();
     tab_bar->refresh_tab_layout();
     m_tabs_container->update_tab_layout();
     tab_bar->update();

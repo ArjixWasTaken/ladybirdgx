@@ -5,21 +5,29 @@
  */
 
 #include <UI/Qt/ChromeStyle.h>
+#include <UI/Qt/Icon.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/TabIslandPopover.h>
 #include <UI/Qt/Theme.h>
 
 #include <QAbstractButton>
+#include <QCursor>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace Ladybird {
 
 static constexpr int SWATCH_SIZE = 20;
+static constexpr int TAB_TITLE_MAX_WIDTH = 240;
+// A menu that the pointer opened closes after the pointer has been away from it and the handle for this many checks.
+static constexpr int LEAVE_CHECK_INTERVAL_MS = 100;
+static constexpr int LEAVE_CHECKS_BEFORE_CLOSING = 3;
 
 // A round swatch of an island's colour, ringed while it is the island's.
 class TabIslandSwatch final : public QAbstractButton {
@@ -62,19 +70,20 @@ TabIslandPopover::TabIslandPopover(QWidget* parent)
 {
     setObjectName("LadybirdTabIslandPopover");
     setAccessibleName("Island");
-    card().setObjectName("LadybirdBookmarkPopover");
+    card().setObjectName("LadybirdTabIslandCard");
 
     auto* layout = new QVBoxLayout(&card());
-    layout->setContentsMargins(14, 14, 14, 14);
-    layout->setSpacing(12);
+    layout->setContentsMargins(10, 12, 10, 10);
+    layout->setSpacing(6);
 
     m_name_field = new QLineEdit(&card());
     m_name_field->setObjectName("LadybirdTabIslandName");
-    m_name_field->setPlaceholderText("Name this island");
+    m_name_field->setPlaceholderText("Tab island name");
     m_name_field->setAccessibleName("Name");
     // NB: The style sheet draws the field's focus, so the native focus ring isn't drawn over it.
     m_name_field->setAttribute(Qt::WA_MacShowFocusRect, false);
     QObject::connect(m_name_field, &QLineEdit::textEdited, this, [this](QString const& text) {
+        m_was_edited = true;
         if (on_name_changed)
             on_name_changed(ak_string_from_qstring(text.trimmed()));
     });
@@ -103,21 +112,21 @@ TabIslandPopover::TabIslandPopover(QWidget* parent)
         button->setObjectName(object_name);
         button->setFlat(true);
         button->setAttribute(Qt::WA_LayoutUsesWidgetRect);
-        button->setStyleSheet("text-align: left;");
+        button->setIconSize({ 16, 16 });
         return button;
     };
 
-    auto* new_tab_button = add_action_row("LadybirdTabIslandNewTab", "New tab in island");
-    QObject::connect(new_tab_button, &QPushButton::clicked, this, [this] {
+    m_new_tab_button = add_action_row("LadybirdTabIslandNewTab", "New tab in tab island");
+    QObject::connect(m_new_tab_button, &QPushButton::clicked, this, [this] {
         close();
         if (on_new_tab)
             on_new_tab();
     });
-    layout->addWidget(new_tab_button);
+    layout->addWidget(m_new_tab_button);
 
     auto* close_row = new QHBoxLayout;
     close_row->setContentsMargins(0, 0, 0, 0);
-    m_close_button = add_action_row("LadybirdTabIslandClose", "Close island");
+    m_close_button = add_action_row("LadybirdTabIslandClose", "Close tab island");
     QObject::connect(m_close_button, &QPushButton::clicked, this, [this] {
         close();
         if (on_close_island)
@@ -128,15 +137,98 @@ TabIslandPopover::TabIslandPopover(QWidget* parent)
     m_tab_count_label->setObjectName("LadybirdTabIslandTabCount");
     close_row->addWidget(m_tab_count_label);
     layout->addLayout(close_row);
+
+    m_tabs_separator = new QWidget(&card());
+    m_tabs_separator->setFixedHeight(1);
+    m_tabs_separator->setAutoFillBackground(true);
+    layout->addWidget(m_tabs_separator);
+    m_tab_rows = new QVBoxLayout;
+    m_tab_rows->setContentsMargins(0, 0, 0, 0);
+    m_tab_rows->setSpacing(0);
+    layout->addLayout(m_tab_rows);
+
+    m_leave_timer = new QTimer(this);
+    m_leave_timer->setInterval(LEAVE_CHECK_INTERVAL_MS);
+    QObject::connect(m_leave_timer, &QTimer::timeout, this, [this] { close_if_left(); });
 }
 
-void TabIslandPopover::set_island(TabIsland const& island, int tab_count)
+void TabIslandPopover::set_handle(QRect global_rect, bool closes_when_left)
+{
+    m_handle_rect = global_rect;
+    m_closes_when_left = closes_when_left;
+}
+
+// NB: Once the name was typed in, the menu stays until it's closed, so the pointer moving away doesn't take the field.
+void TabIslandPopover::close_if_left()
+{
+    if (!m_closes_when_left || m_was_edited || !isVisible()) {
+        m_leave_timer->stop();
+        return;
+    }
+    auto position = QCursor::pos();
+    auto card_rect = QRect(card().mapToGlobal(QPoint(0, 0)), card().size());
+    // The gap between the handle and the card counts as either, so the pointer can cross it.
+    auto bridge = m_handle_rect.united(QRect(m_handle_rect.left(), m_handle_rect.bottom(), m_handle_rect.width(), card_rect.top() - m_handle_rect.bottom() + 1));
+    if (card_rect.contains(position) || bridge.contains(position)) {
+        m_ticks_outside = 0;
+        return;
+    }
+    if (++m_ticks_outside >= LEAVE_CHECKS_BEFORE_CLOSING) {
+        m_leave_timer->stop();
+        close();
+    }
+}
+
+void TabIslandPopover::mousePressEvent(QMouseEvent* event)
+{
+    // A press on the handle, which the open menu takes from the tab bar, collapses or expands the island.
+    if (event->button() == Qt::LeftButton && m_handle_rect.contains(event->globalPosition().toPoint())) {
+        event->accept();
+        close();
+        if (on_handle_clicked)
+            on_handle_clicked();
+        return;
+    }
+    Popover::mousePressEvent(event);
+}
+
+void TabIslandPopover::hideEvent(QHideEvent* event)
+{
+    m_leave_timer->stop();
+    Popover::hideEvent(event);
+}
+
+void TabIslandPopover::set_island(TabIsland const& island, Vector<IslandTab> const& tabs)
 {
     m_island_id = island.id;
     m_colour = island.colour;
     m_name_field->setText(QString::fromUtf8(island.name.bytes_as_string_view().characters_without_null_termination(), island.name.bytes_as_string_view().length()));
-    m_tab_count_label->setText(QString("%1 TABS").arg(tab_count));
+    m_tab_count_label->setText(QString("%1 TABS").arg(tabs.size()));
     update_swatches();
+
+    // The island's tabs, each of which a click selects.
+    while (auto* item = m_tab_rows->takeAt(0)) {
+        if (auto* widget = item->widget())
+            widget->deleteLater();
+        delete item;
+    }
+    for (size_t i = 0; i < tabs.size(); ++i) {
+        auto* row = new QPushButton(&card());
+        row->setObjectName("LadybirdTabIslandTab");
+        row->setFlat(true);
+        row->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+        row->setIcon(tabs[i].favicon);
+        row->setIconSize({ 16, 16 });
+        row->setText(row->fontMetrics().elidedText(tabs[i].title, Qt::ElideRight, TAB_TITLE_MAX_WIDTH));
+        row->setToolTip(tabs[i].title);
+        QObject::connect(row, &QPushButton::clicked, this, [this, i] {
+            close();
+            if (on_tab_chosen)
+                on_tab_chosen(i);
+        });
+        m_tab_rows->addWidget(row);
+    }
+    m_tabs_separator->setVisible(!tabs.is_empty());
 }
 
 void TabIslandPopover::update_swatches()
@@ -147,10 +239,16 @@ void TabIslandPopover::update_swatches()
 
 void TabIslandPopover::update_chrome_style(QPalette const& palette)
 {
-    setStyleSheet(ChromeStyle::bookmark_popover_style_sheet(palette));
+    setStyleSheet(ChromeStyle::tab_island_popover_style_sheet(palette));
+    auto icon_colour = Theme::panel().body;
+    m_new_tab_button->setIcon(create_chrome_icon(ChromeIcon::NewTab, icon_colour));
+    m_close_button->setIcon(create_chrome_icon(ChromeIcon::Close, icon_colour));
     auto label_palette = m_tab_count_label->palette();
     label_palette.setColor(QPalette::WindowText, Theme::chrome(palette).muted);
     m_tab_count_label->setPalette(label_palette);
+    auto separator_palette = m_tabs_separator->palette();
+    separator_palette.setColor(QPalette::Window, Theme::panel().separator);
+    m_tabs_separator->setPalette(separator_palette);
 }
 
 void TabIslandPopover::showEvent(QShowEvent* event)
@@ -158,6 +256,10 @@ void TabIslandPopover::showEvent(QShowEvent* event)
     Popover::showEvent(event);
     m_name_field->setFocus(Qt::PopupFocusReason);
     m_name_field->selectAll();
+    m_was_edited = false;
+    m_ticks_outside = 0;
+    if (m_closes_when_left)
+        m_leave_timer->start();
 }
 
 }

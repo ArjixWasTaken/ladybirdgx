@@ -203,6 +203,8 @@ static constexpr int TAB_ISLAND_HANDLE_BAR_WIDTH = 4;
 static constexpr int TAB_ISLAND_NAME_PADDING = 8;
 static constexpr int TAB_ISLAND_NAME_MAX_WIDTH = 120;
 static constexpr qreal TAB_ISLAND_FRAME_WIDTH = 1.5;
+// How long the pointer rests on an island's handle before its menu opens, so that one passing over it doesn't.
+static constexpr int TAB_ISLAND_MENU_HOVER_DELAY_MS = 350;
 // Each end of a tab's content is about as far from the tab's side as it is from the tab's top: the favicon 7 px in from
 // the left, and the close button's glyph 11 px in from the right.
 static constexpr int HORIZONTAL_TAB_CONTENT_LEFT_PADDING = 4;
@@ -866,6 +868,16 @@ TabBar::TabBar(TabWidget* tab_widget)
     setMinimumHeight(HORIZONTAL_TAB_HEIGHT);
     recreate_icons();
 
+    m_island_hover_timer = new QTimer(this);
+    m_island_hover_timer->setSingleShot(true);
+    m_island_hover_timer->setInterval(TAB_ISLAND_MENU_HOVER_DELAY_MS);
+    QObject::connect(m_island_hover_timer, &QTimer::timeout, this, [this] {
+        if (!m_hovered_island.has_value() || QApplication::mouseButtons() != Qt::NoButton || !m_tab_widget || !m_tab_widget->on_island_handle_hovered)
+            return;
+        if (island_handle_at(mapFromGlobal(QCursor::pos())) == m_hovered_island)
+            m_tab_widget->on_island_handle_hovered(*m_hovered_island);
+    });
+
     m_tab_width_unlock_timer = new QTimer(this);
     m_tab_width_unlock_timer->setSingleShot(true);
     m_tab_width_unlock_timer->setInterval(TAB_WIDTH_UNLOCK_DELAY_MS);
@@ -1088,6 +1100,7 @@ void TabBar::refresh_tab_layout()
     //     the sidebar collapses to the width its tab bar had in the open layout.
     QResizeEvent resize_event(size(), size());
     QTabBar::resizeEvent(&resize_event);
+    m_animates_next_layout = false;
     set_scroll_offset(m_scroll_offset);
     updateGeometry();
     update_tab_button_geometry();
@@ -1461,8 +1474,9 @@ void TabBar::paintEvent(QPaintEvent*)
         // The tab being dragged follows the cursor as the drag's image, leaving a gap where it would be dropped.
         if (index == dragged_index)
             continue;
-        // NB: A collapsed island shows its handle alone.
-        if (is_hidden_in_collapsed_island(index))
+        // NB: A collapsed island shows its handle alone, and the tabs that it hides slide under the handle as it collapses.
+        auto slides_under_handle = is_hidden_in_collapsed_island(index);
+        if (slides_under_handle && m_layout_animation_progress >= 1.0)
             continue;
 
         // Unpinned tabs scroll under the pinned ones, so they never paint over them. The clips that each tab's title sets
@@ -1479,6 +1493,14 @@ void TabBar::paintEvent(QPaintEvent*)
         auto tab_rect = shifted_tab_rect(index);
         if (!tab_rect.isValid())
             continue;
+        if (slides_under_handle) {
+            auto const* island = island_of_tab(index);
+            auto handle = island ? island_handle_rect(island->id) : Optional<QRect> {};
+            auto clip_left = handle.has_value() ? handle->right() + 1 : 0;
+            if (tab_rect.right() <= clip_left)
+                continue;
+            painter.setClipRect(QRect { clip_left, 0, width() - clip_left, height() });
+        }
         if (is_vertical && (tab_rect.bottom() < 0 || tab_rect.top() > height()))
             continue;
         if (!is_vertical && (tab_rect.right() < 0 || tab_rect.left() > width()))
@@ -1906,6 +1928,7 @@ bool TabBar::eventFilter(QObject* watched, QEvent* event)
 void TabBar::mousePressEvent(QMouseEvent* event)
 {
     m_wheel_scroll_animation->stop();
+    m_island_hover_timer->stop();
     // NB: A click on an island's handle collapses or expands the island once the button is released over it.
     m_pressed_island = {};
     if (event->button() == Qt::LeftButton) {
@@ -1947,6 +1970,13 @@ void TabBar::mouseMoveEvent(QMouseEvent* event)
     }
 
     set_hovered_tab_index(tab_index_at(event->pos()));
+    if (auto hovered_island = event->buttons() == Qt::NoButton ? island_handle_at(event->pos()) : Optional<u64> {}; hovered_island != m_hovered_island) {
+        m_hovered_island = hovered_island;
+        if (hovered_island.has_value())
+            m_island_hover_timer->start();
+        else
+            m_island_hover_timer->stop();
+    }
 
     if (count() == 0) {
         if (tab_layout() == TabLayout::Horizontal)
@@ -1983,6 +2013,8 @@ void TabBar::leaveEvent(QEvent* event)
         m_tab_width_unlock_timer->start();
 
     set_hovered_tab_index(-1);
+    m_hovered_island = {};
+    m_island_hover_timer->stop();
     QTabBar::leaveEvent(event);
 }
 
@@ -2353,13 +2385,15 @@ void TabBar::update_layout_animation()
         }
     }
 
-    // Only opening and closing tabs move the others. Resizing the window or a title changing does not.
+    // Only opening and closing tabs move the others, and islands that collapse, expand or gather tabs. Resizing the window
+    // or a title changing does not.
     auto tabs_were_added_or_removed = count() != m_settled_tab_count && m_settled_tab_count > 0;
+    auto islands_changed = exchange(m_animates_next_layout, false) && count() == m_settled_tab_count && m_settled_tab_count > 0;
     auto can_animate = isVisible() && !dragged_tab_index().has_value() && !m_drop_slot.has_value() && !SystemAppearance::prefers_reduced_motion();
     // NB: A closing tab shrinks away only while the tabs move to close the gap it leaves.
     if (tabs_were_added_or_removed && !(count() < m_settled_tab_count && can_animate))
         m_closing_tab.clear();
-    if (tabs_were_added_or_removed && can_animate) {
+    if ((tabs_were_added_or_removed || islands_changed) && can_animate) {
         HashMap<Tab const*, QRect> start_rects;
         HashMap<Tab const*, HorizontalTabEndRoom> start_end_rooms;
         HashTable<Tab const*> opening_tabs;
@@ -2519,16 +2553,18 @@ Optional<QRectF> TabBar::island_frame_rect(int first_index, int last_index) cons
     auto base_first = base_horizontal_tab_end_room(first_index, count());
     auto body = horizontal_selected_tab_body_rect(QRectF(first_rect), horizontal_tab_end_room(first_index));
     auto left = first_rect.left() + base_first.left + TAB_ISLAND_LEADING_GAP;
+    auto right_of = [&](int index) {
+        auto rect = shifted_tab_rect(index);
+        return rect.left() + rect.width() - base_horizontal_tab_end_room(index, count()).right - TAB_ISLAND_TRAILING_GAP;
+    };
     qreal right;
-    if (island->collapsed && !collapsed_island_shows_current_tab(*island)) {
+    if (island->collapsed && !collapsed_island_shows_current_tab(*island))
         right = left + collapsed_island_handle_width(*island);
-    } else {
-        if (island->collapsed)
-            last_index = currentIndex();
-        auto last_rect = shifted_tab_rect(last_index);
-        auto base_last = base_horizontal_tab_end_room(last_index, count());
-        right = last_rect.left() + last_rect.width() - base_last.right - TAB_ISLAND_TRAILING_GAP;
-    }
+    else
+        right = right_of(island->collapsed ? currentIndex() : last_index);
+    // NB: While the island collapses, its frame closes in with the tabs that slide under its handle.
+    if (island->collapsed && m_layout_animation_progress < 1.0)
+        right = max(right, right_of(last_index));
     if (right <= left)
         return {};
     return QRectF { left, body.top(), right - left, body.height() };

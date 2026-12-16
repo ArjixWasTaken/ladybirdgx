@@ -17,6 +17,7 @@
 #include <UI/Qt/NewTabPage.h>
 #include <UI/Qt/SharedNewTab.h>
 #include <UI/Qt/StringUtils.h>
+#include <UI/Qt/SystemAppearance.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/TabBar.h>
 #include <UI/Qt/WebContentView.h>
@@ -25,6 +26,7 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QCheckBox>
+#include <QCursor>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
@@ -120,6 +122,13 @@ TEST_CASE(tabs_gather_into_islands_with_a_handle_that_collapses_them)
     click(QEvent::MouseButtonRelease);
     EXPECT(window.island(island_id)->collapsed);
     EXPECT_EQ(window.current_tab(), first);
+    // NB: The island's other tabs slide under its handle, rather than vanish at once.
+    if (!SystemAppearance::prefers_reduced_motion())
+        EXPECT(tab_bar->is_layout_animating());
+    if (auto path = qgetenv("LADYBIRD_TAB_ISLANDS_SCREENSHOT"); !path.isEmpty()) {
+        QTest::qWait(60);
+        window.grab().save(QString::fromUtf8(path) + "-collapsing.png");
+    }
     EXPECT(!tab_bar->is_hidden_in_collapsed_island(1));
     EXPECT(tab_bar->is_hidden_in_collapsed_island(2));
     EXPECT(QTest::qWaitFor([&] { return tab_bar->tabRect(2).width() <= 8 && tab_bar->tabRect(1).width() > 40; }));
@@ -200,6 +209,39 @@ TEST_CASE(island_menu_names_colours_and_closes_the_island)
     close->click();
     EXPECT(QTest::qWaitFor([&] { return window.tab_count() == 1; }));
     EXPECT(!window.island(island_id));
+}
+
+TEST_CASE(resting_on_an_island_handle_opens_its_menu_with_its_tabs)
+{
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
+    window.resize(1000, 600);
+    auto* tab_bar = window.tab_widget().tab_bar();
+    auto island_id = window.create_island({ window.tab_at(1), window.tab_at(2) });
+    window.activate_tab(0);
+    EXPECT(QTest::qWaitFor([&] { return window.isVisible() && tab_bar->island_handle_rect(island_id).has_value(); }));
+
+    auto handle = *tab_bar->island_handle_rect(island_id);
+    QCursor::setPos(tab_bar->mapToGlobal(handle.center()));
+    QMouseEvent move(QEvent::MouseMove, QPointF(handle.center()), QPointF(tab_bar->mapToGlobal(handle.center())), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(tab_bar, &move);
+    QWidget* popover = nullptr;
+    EXPECT(QTest::qWaitFor([&] {
+        popover = window.findChild<QWidget*>("LadybirdTabIslandPopover");
+        return popover && popover->isVisible();
+    }));
+    VERIFY(popover);
+
+    // It lists the island's tabs, of which a click selects one.
+    auto rows = popover->findChildren<QPushButton*>("LadybirdTabIslandTab");
+    EXPECT_EQ(rows.size(), 2);
+    if (auto path = qgetenv("LADYBIRD_TAB_ISLANDS_SCREENSHOT"); !path.isEmpty()) {
+        QTest::qWait(400);
+        popover->grab().save(QString::fromUtf8(path) + "-menu.png");
+    }
+    VERIFY(rows.size() == 2);
+    rows[1]->click();
+    EXPECT_EQ(window.current_tab(), window.tab_at(2));
+    EXPECT(QTest::qWaitFor([&] { return !popover->isVisible(); }));
 }
 
 TEST_CASE(a_reopened_tab_rejoins_its_island)

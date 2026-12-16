@@ -229,7 +229,12 @@ public:
     Vector<Tab*> tabs_of_island(u64 island_id) const;
     TabIsland const* island(u64 island_id) const;
     Vector<TabIsland const*> islands_in_order() const;
-    void show_island_menu(u64 island_id);
+    // A menu that the pointer opened by resting on the handle closes once the pointer leaves it, as in GX.
+    enum class IslandMenuOpenedBy : u8 {
+        Request,
+        Hover,
+    };
+    void show_island_menu(u64 island_id, IslandMenuOpenedBy = IslandMenuOpenedBy::Request);
     // Puts tabs back in the islands they were saved in. Each saved island is made again, unless only an island the
     // window already has may be joined, as by a tab reopened into the window it closed in.
     enum class MayRecreateIslands : u8 {

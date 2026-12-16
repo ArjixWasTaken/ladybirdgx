@@ -104,6 +104,9 @@ public:
     void set_pinned_tabs_in_rows(bool);
     void set_vertical_tabs_position(WebView::VerticalTabsPosition);
     void refresh_tab_layout();
+    // The tabs move to the places that the next layout gives them, as when tabs open and close, rather than jump there.
+    void animate_next_layout() { m_animates_next_layout = true; }
+    bool is_layout_animating() const { return m_layout_animation_progress < 1.0; }
     void did_replace_tab(Tab const& old_tab, Tab& new_tab);
     // After a tab is closed with a click, the tabs keep their width until the pointer leaves the tab bar, so the next
     // close button lands under the pointer.
@@ -322,6 +325,9 @@ private:
     int m_tab_title_texts_dpi { 0 };
     QPointer<Tab> m_pressed_tab;
     Optional<u64> m_pressed_island;
+    Optional<u64> m_hovered_island;
+    QTimer* m_island_hover_timer { nullptr };
+    bool m_animates_next_layout { false };
     HorizontalTabEndRoom horizontal_island_room(int index) const;
     int collapsed_island_width(TabIsland const&) const;
     // The width inside a collapsed island's frame that its handle and name take.
@@ -421,6 +427,8 @@ public:
     // coordinates.
     Function<void(u64)> on_island_handle_clicked;
     Function<void(u64, QRect)> on_island_menu_requested;
+    // The pointer rested on an island's handle, which opens its menu, as in GX.
+    Function<void(u64)> on_island_handle_hovered;
     // How strongly the vertical tabs' titles show, which they don't for long once the sidebar starts to collapse.
     qreal vertical_tab_title_opacity() const;
     bool vertical_tabs_are_toggling() const { return m_vertical_tabs_toggling; }
