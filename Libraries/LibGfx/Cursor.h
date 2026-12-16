@@ -39,6 +39,21 @@ enum class StandardCursor {
     Eyedropper,
     ZoomIn,
     ZoomOut,
+    // NB: These tell apart CSS cursors that the ones above stand for too, so that a cursor theme can show each its own
+    //     way. A client without one shows each as the cursor above that it is like.
+    Cell,
+    ContextMenu,
+    VerticalText,
+    NoDrop,
+    AllScroll,
+    ResizeNorth,
+    ResizeEast,
+    ResizeSouth,
+    ResizeWest,
+    ResizeNorthEast,
+    ResizeNorthWest,
+    ResizeSouthEast,
+    ResizeSouthWest,
 };
 
 struct ImageCursor {
@@ -101,6 +116,32 @@ constexpr StringView standard_cursor_to_string(StandardCursor cursor)
         return "ZoomIn"sv;
     case StandardCursor::ZoomOut:
         return "ZoomOut"sv;
+    case StandardCursor::Cell:
+        return "Cell"sv;
+    case StandardCursor::ContextMenu:
+        return "ContextMenu"sv;
+    case StandardCursor::VerticalText:
+        return "VerticalText"sv;
+    case StandardCursor::NoDrop:
+        return "NoDrop"sv;
+    case StandardCursor::AllScroll:
+        return "AllScroll"sv;
+    case StandardCursor::ResizeNorth:
+        return "ResizeNorth"sv;
+    case StandardCursor::ResizeEast:
+        return "ResizeEast"sv;
+    case StandardCursor::ResizeSouth:
+        return "ResizeSouth"sv;
+    case StandardCursor::ResizeWest:
+        return "ResizeWest"sv;
+    case StandardCursor::ResizeNorthEast:
+        return "ResizeNorthEast"sv;
+    case StandardCursor::ResizeNorthWest:
+        return "ResizeNorthWest"sv;
+    case StandardCursor::ResizeSouthEast:
+        return "ResizeSouthEast"sv;
+    case StandardCursor::ResizeSouthWest:
+        return "ResizeSouthWest"sv;
     }
     VERIFY_NOT_REACHED();
 }

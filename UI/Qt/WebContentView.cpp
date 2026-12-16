@@ -3064,6 +3064,36 @@ void WebContentView::update_cursor(Gfx::Cursor cursor)
         case Gfx::StandardCursor::ZoomOut:
             setCursor(make_zoom_cursor(false, devicePixelRatioF()));
             break;
+        // NB: Qt has no cursors of its own for these, which show as the cursors they are like.
+        case Gfx::StandardCursor::Cell:
+            setCursor(Qt::CrossCursor);
+            break;
+        case Gfx::StandardCursor::VerticalText:
+            setCursor(Qt::IBeamCursor);
+            break;
+        case Gfx::StandardCursor::NoDrop:
+            setCursor(Qt::ForbiddenCursor);
+            break;
+        case Gfx::StandardCursor::AllScroll:
+            setCursor(Qt::SizeAllCursor);
+            break;
+        case Gfx::StandardCursor::ResizeNorth:
+        case Gfx::StandardCursor::ResizeSouth:
+            setCursor(Qt::SizeVerCursor);
+            break;
+        case Gfx::StandardCursor::ResizeEast:
+        case Gfx::StandardCursor::ResizeWest:
+            setCursor(Qt::SizeHorCursor);
+            break;
+        case Gfx::StandardCursor::ResizeNorthEast:
+        case Gfx::StandardCursor::ResizeSouthWest:
+            setCursor(Qt::SizeBDiagCursor);
+            break;
+        case Gfx::StandardCursor::ResizeNorthWest:
+        case Gfx::StandardCursor::ResizeSouthEast:
+            setCursor(Qt::SizeFDiagCursor);
+            break;
+        case Gfx::StandardCursor::ContextMenu:
         case Gfx::StandardCursor::Eyedropper:
             // FIXME: No corresponding Qt cursor, default to Arrow
         default:
