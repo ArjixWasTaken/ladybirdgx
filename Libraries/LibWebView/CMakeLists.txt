@@ -117,6 +117,7 @@ set(SOURCES
     SessionHistory.cpp
     SessionHistoryTraversalQueue.cpp
     Settings.cpp
+    SidebarItems.cpp
     SiteCompatibility.cpp
     IndexedDBRegistry.cpp
     IndexedDBStore.cpp

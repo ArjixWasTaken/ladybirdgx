@@ -119,6 +119,7 @@ set(TEST_SOURCES
     TestProfile.cpp
     TestRecentLossCounter.cpp
     TestScrollbarSettings.cpp
+    TestSidebarSettings.cpp
     TestServiceWorkerCacheStorage.cpp
     TestServiceWorkerStore.cpp
     TestSessionHistory.cpp

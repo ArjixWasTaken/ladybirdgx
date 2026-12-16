@@ -82,6 +82,50 @@ struct Appearance {
     ColorTheme color_theme { ColorTheme::Neutral };
 };
 
+// What the GX sidebar shows, and how the panel of each of its sites looks. See SidebarItems.h.
+struct SidebarItemState {
+    String id;
+    bool enabled { false };
+    // The panel's width as the user resized it, and whether it is pinned beside the page rather than over it.
+    Optional<u16> panel_width;
+    bool pinned { false };
+
+    bool operator==(SidebarItemState const&) const = default;
+};
+
+// A site that the user added to the GX sidebar.
+struct CustomSidebarSite {
+    String id;
+    String name;
+    URL::URL url;
+
+    bool operator==(CustomSidebarSite const&) const = default;
+};
+
+struct WEBVIEW_API SidebarSettings {
+    // Every built-in item and added site, in the order the sidebar shows them.
+    Vector<SidebarItemState> items;
+    Vector<CustomSidebarSite> custom_sites;
+
+    SidebarItemState const* item(StringView id) const;
+    SidebarItemState* item(StringView id);
+    CustomSidebarSite const* custom_site(StringView id) const;
+    bool is_enabled(StringView id) const;
+    // The site that the panel of the item shows, and none for the browser's own items.
+    Optional<URL::URL> panel_url(StringView id) const;
+    // Adds the site, switched on, at the end of the sidebar, and returns its id.
+    String add_custom_site(String name, URL::URL);
+    void remove_custom_site(StringView id);
+
+    // Every built-in item is listed, in the catalogue's order where the user hasn't ordered it, and only known items.
+    void normalize();
+
+    static constexpr u16 MINIMUM_PANEL_WIDTH = 240;
+    static constexpr u16 MAXIMUM_PANEL_WIDTH = 2000;
+
+    bool operator==(SidebarSettings const&) const = default;
+};
+
 enum class HostSetting : u8 {
     Zoom,
     ForceDark,
@@ -223,6 +267,7 @@ public:
     virtual void restore_previous_session_changed() { }
     virtual void languages_changed() { }
     virtual void appearance_changed() { }
+    virtual void sidebar_settings_changed() { }
     virtual void content_settings_changed() { }
     virtual void tab_settings_changed() { }
     virtual void browsing_behavior_changed() { }
@@ -253,6 +298,7 @@ struct WEBVIEW_API SettingsData {
     bool m_translation_prefers_higher_quality { false };
 
     Appearance m_appearance;
+    SidebarSettings m_sidebar;
     ContentSettings m_content_settings;
     TabSettings m_tab_settings;
     BrowsingBehavior m_browsing_behavior;
@@ -342,6 +388,11 @@ public:
     static Appearance parse_appearance(JsonValue const&);
     Appearance const& appearance() const { return m_appearance; }
     void set_appearance(Appearance);
+
+    static SidebarSettings parse_sidebar(JsonValue const&);
+    static SidebarSettings default_sidebar();
+    SidebarSettings const& sidebar() const { return m_sidebar; }
+    void set_sidebar(SidebarSettings);
 
     static ContentSettings parse_content_settings(JsonValue const&);
     ContentSettings const& content_settings() const { return m_content_settings; }
