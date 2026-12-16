@@ -1145,10 +1145,12 @@ QSize TabBar::tabSizeHint(int index) const
         auto pinned_count = pinned_tab_count();
         // The first and last tabs also take room for their feet at the ends of the tab bar.
         auto end_room = (index == 0 ? HORIZONTAL_TAB_END_ROOM : 0) + (index == count - 1 ? HORIZONTAL_TAB_END_ROOM : 0);
-        // NB: A collapsed island is its handle alone, which its first tab takes the room of.
-        if (auto const* island = shows_islands() ? island_of_tab(index) : nullptr; island && island->collapsed) {
+        // NB: A collapsed island is its handle, which its first tab takes the room of, and the current tab if it's in it.
+        if (is_hidden_in_collapsed_island(index)) {
+            auto const* island = island_of_tab(index);
             auto is_first = index == 0 || island_of_tab(index - 1) != island;
-            hint.setWidth((is_first ? collapsed_island_width(*island) : 0) + end_room);
+            auto handle_width = collapsed_island_width(*island) - (collapsed_island_shows_current_tab(*island) ? TAB_ISLAND_TRAILING_GAP : 0);
+            hint.setWidth((is_first ? handle_width : 0) + end_room);
             hint.setHeight(HORIZONTAL_TAB_HEIGHT);
             return hint;
         }
@@ -1211,8 +1213,8 @@ int TabBar::horizontal_tab_share() const
     // NB: The handles of the islands take their room first, and the tabs of collapsed islands share none.
     for (int index = pinned_count; index < count(); ++index) {
         if (is_hidden_in_collapsed_island(index)) {
-            if (index == pinned_count || island_of_tab(index - 1) != island_of_tab(index))
-                remaining_width -= collapsed_island_width(*island_of_tab(index));
+            if (auto const* island = island_of_tab(index); index == pinned_count || island_of_tab(index - 1) != island)
+                remaining_width -= collapsed_island_width(*island) - (collapsed_island_shows_current_tab(*island) ? TAB_ISLAND_TRAILING_GAP : 0);
             --sharing_count;
             continue;
         }
@@ -1444,7 +1446,7 @@ void TabBar::paintEvent(QPaintEvent*)
             painter.drawRoundedRect(bar, TAB_ISLAND_HANDLE_BAR_WIDTH / 2.0, TAB_ISLAND_HANDLE_BAR_WIDTH / 2.0);
             if (island->collapsed && !island->name.is_empty()) {
                 auto name = QString::fromUtf8(island->name.bytes_as_string_view().characters_without_null_termination(), island->name.bytes_as_string_view().length());
-                QRectF name_rect { frame->left() + TAB_ISLAND_HANDLE_WIDTH, frame->top(), frame->width() - TAB_ISLAND_HANDLE_WIDTH - (TAB_ISLAND_NAME_PADDING / 2.0), frame->height() };
+                QRectF name_rect { frame->left() + TAB_ISLAND_HANDLE_WIDTH, frame->top(), static_cast<qreal>(collapsed_island_handle_width(*island)) - TAB_ISLAND_HANDLE_WIDTH - (TAB_ISLAND_NAME_PADDING / 2.0), frame->height() };
                 painter.setFont(title_font);
                 painter.setPen(tab_text_color);
                 painter.drawText(name_rect, Qt::AlignVCenter | Qt::AlignLeft, QFontMetrics(title_font).elidedText(name, Qt::ElideRight, qFloor(name_rect.width())));
@@ -2453,7 +2455,17 @@ bool TabBar::is_hidden_in_collapsed_island(int index) const
     if (!shows_islands())
         return false;
     auto const* island = island_of_tab(index);
-    return island && island->collapsed;
+    return island && island->collapsed && index != currentIndex();
+}
+
+bool TabBar::collapsed_island_shows_current_tab(TabIsland const& island) const
+{
+    return island.collapsed && island_of_tab(currentIndex()) == &island;
+}
+
+int TabBar::collapsed_island_handle_width(TabIsland const& island) const
+{
+    return collapsed_island_width(island) - TAB_ISLAND_LEADING_GAP - TAB_ISLAND_TRAILING_GAP;
 }
 
 HorizontalTabEndRoom TabBar::horizontal_island_room(int index) const
@@ -2461,9 +2473,15 @@ HorizontalTabEndRoom TabBar::horizontal_island_room(int index) const
     if (!shows_islands())
         return {};
     auto const* island = island_of_tab(index);
-    if (!island || island->collapsed)
+    if (!island)
         return {};
     auto is_first = island_of_tab(index - 1) != island;
+    // NB: The current tab in a collapsed island is the island's last tab that shows, after its handle and name.
+    if (island->collapsed) {
+        if (index != currentIndex())
+            return {};
+        return { is_first ? static_cast<qreal>(TAB_ISLAND_LEADING_GAP + collapsed_island_handle_width(*island)) : 0, static_cast<qreal>(TAB_ISLAND_TRAILING_GAP) };
+    }
     auto is_last = island_of_tab(index + 1) != island;
     return { is_first ? static_cast<qreal>(TAB_ISLAND_LEADING_GAP + TAB_ISLAND_HANDLE_WIDTH) : 0, is_last ? static_cast<qreal>(TAB_ISLAND_TRAILING_GAP) : 0 };
 }
@@ -2502,9 +2520,11 @@ Optional<QRectF> TabBar::island_frame_rect(int first_index, int last_index) cons
     auto body = horizontal_selected_tab_body_rect(QRectF(first_rect), horizontal_tab_end_room(first_index));
     auto left = first_rect.left() + base_first.left + TAB_ISLAND_LEADING_GAP;
     qreal right;
-    if (island->collapsed) {
-        right = left + collapsed_island_width(*island) - TAB_ISLAND_LEADING_GAP - TAB_ISLAND_TRAILING_GAP;
+    if (island->collapsed && !collapsed_island_shows_current_tab(*island)) {
+        right = left + collapsed_island_handle_width(*island);
     } else {
+        if (island->collapsed)
+            last_index = currentIndex();
         auto last_rect = shifted_tab_rect(last_index);
         auto base_last = base_horizontal_tab_end_room(last_index, count());
         right = last_rect.left() + last_rect.width() - base_last.right - TAB_ISLAND_TRAILING_GAP;
@@ -2526,7 +2546,7 @@ Optional<QRect> TabBar::island_handle_rect(u64 island_id) const
         if (!frame.has_value())
             return {};
         if (island->collapsed)
-            return frame->toAlignedRect();
+            return QRectF { frame->left(), frame->top(), static_cast<qreal>(collapsed_island_handle_width(*island)), frame->height() }.toAlignedRect();
         return QRectF { frame->left(), frame->top(), static_cast<qreal>(TAB_ISLAND_HANDLE_WIDTH), frame->height() }.toAlignedRect();
     }
     return {};
@@ -2552,8 +2572,8 @@ int TabBar::horizontal_tabs_max_width() const
     auto width = horizontal_pinned_tabs_width() + (2 * HORIZONTAL_TAB_END_ROOM);
     for (int index = pinned_count; index < count(); ++index) {
         if (is_hidden_in_collapsed_island(index)) {
-            if (island_of_tab(index - 1) != island_of_tab(index))
-                width += collapsed_island_width(*island_of_tab(index));
+            if (auto const* island = island_of_tab(index); island_of_tab(index - 1) != island)
+                width += collapsed_island_width(*island) - (collapsed_island_shows_current_tab(*island) ? TAB_ISLAND_TRAILING_GAP : 0);
             continue;
         }
         auto island_room = horizontal_island_room(index);

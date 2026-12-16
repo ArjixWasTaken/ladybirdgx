@@ -110,7 +110,7 @@ TEST_CASE(tabs_gather_into_islands_with_a_handle_that_collapses_them)
     if (auto path = qgetenv("LADYBIRD_TAB_ISLANDS_SCREENSHOT"); !path.isEmpty())
         window.grab().save(QString::fromUtf8(path) + "-expanded.png");
 
-    // Clicking it collapses the island to its handle, and selects a tab outside it.
+    // Clicking it collapses the island to its handle and the current tab, which stays in sight.
     window.activate_tab(1);
     auto click = [&](QEvent::Type type) {
         QMouseEvent event(type, QPointF(handle.center()), QPointF(tab_bar->mapToGlobal(handle.center())), Qt::LeftButton, type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
@@ -119,14 +119,29 @@ TEST_CASE(tabs_gather_into_islands_with_a_handle_that_collapses_them)
     click(QEvent::MouseButtonPress);
     click(QEvent::MouseButtonRelease);
     EXPECT(window.island(island_id)->collapsed);
-    EXPECT(window.current_tab() != first && window.current_tab() != second);
+    EXPECT_EQ(window.current_tab(), first);
+    EXPECT(!tab_bar->is_hidden_in_collapsed_island(1));
     EXPECT(tab_bar->is_hidden_in_collapsed_island(2));
-    EXPECT(QTest::qWaitFor([&] { return tab_bar->tabRect(2).width() <= 8; }));
+    EXPECT(QTest::qWaitFor([&] { return tab_bar->tabRect(2).width() <= 8 && tab_bar->tabRect(1).width() > 40; }));
+    EXPECT_EQ(tab_bar->island_handle_at(tab_bar->island_handle_rect(island_id)->center()), island_id);
+    if (auto path = qgetenv("LADYBIRD_TAB_ISLANDS_SCREENSHOT"); !path.isEmpty()) {
+        QTest::qWait(500);
+        window.grab().save(QString::fromUtf8(path) + "-collapsed-current.png");
+    }
+
+    // Once a tab outside it is current, the island is its handle alone.
+    window.activate_tab(0);
+    EXPECT(tab_bar->is_hidden_in_collapsed_island(1));
+    EXPECT(QTest::qWaitFor([&] { return tab_bar->tabRect(1).width() < 40 && tab_bar->tabRect(2).width() <= 8; }));
     if (auto path = qgetenv("LADYBIRD_TAB_ISLANDS_SCREENSHOT"); !path.isEmpty())
         window.grab().save(QString::fromUtf8(path) + "-collapsed.png");
-    // NB: A tab selected inside it shows it again.
+
+    // NB: A tab selected inside it, as from the list of all tabs, shows alone after the handle.
     window.activate_tab(window.tab_index(second));
-    EXPECT(!window.island(island_id)->collapsed);
+    EXPECT(window.island(island_id)->collapsed);
+    EXPECT(!tab_bar->is_hidden_in_collapsed_island(2));
+    EXPECT(tab_bar->is_hidden_in_collapsed_island(1));
+    window.set_island_collapsed(island_id, false);
 
     // A tab moved between two of the island's tabs joins it, and one moved out leaves it.
     auto* outsider = window.tab_at(3);

@@ -1430,13 +1430,17 @@ void BrowserWindow::set_current_tab(Tab* tab)
         m_current_tab->view().set_current_tab_of_window(false);
     }
 
+    auto* previous_tab = m_current_tab;
     m_current_tab = tab;
     m_background_tabs_from_current_tab.clear();
-    // NB: A tab selected in a collapsed island, as from the list of all tabs, shows its island.
-    if (tab && tab->island_id().has_value()) {
-        if (auto const* tab_island = island(*tab->island_id()); tab_island && tab_island->collapsed)
-            set_island_collapsed(tab_island->id, false);
-    }
+    // NB: A collapsed island shows the current tab, if it's one of the island's, so a tab that becomes current or stops
+    //     being so in one makes the strip lay out again.
+    auto is_in_collapsed_island = [&](Tab const* candidate) {
+        auto const* tab_island = candidate && candidate->island_id().has_value() ? island(*candidate->island_id()) : nullptr;
+        return tab_island && tab_island->collapsed;
+    };
+    if (is_in_collapsed_island(previous_tab) || is_in_collapsed_island(tab))
+        islands_changed();
     show_page_of_current_tab();
 
     if (m_current_tab) {
@@ -1910,29 +1914,7 @@ void BrowserWindow::set_island_collapsed(u64 island_id, bool collapsed)
     auto it = m_tabs_container->islands().find(island_id);
     if (it == m_tabs_container->islands().end() || it->value.collapsed == collapsed)
         return;
-    // NB: The current tab is never hidden, so a tab outside the island is selected first, if there is one.
-    if (collapsed && m_current_tab && m_current_tab->island_id() == island_id) {
-        auto island_tabs = tabs_of_island(island_id);
-        auto first = tab_index(island_tabs.first());
-        auto last = tab_index(island_tabs.last());
-        auto is_shown = [&](int index) {
-            auto* tab = m_tabs_container->tab(index);
-            auto const* other_island = tab && tab->island_id().has_value() ? island(*tab->island_id()) : nullptr;
-            return tab && !(other_island && other_island->collapsed);
-        };
-        Optional<int> replacement;
-        for (int index = last + 1; index < m_tabs_container->count() && !replacement.has_value(); ++index) {
-            if (is_shown(index))
-                replacement = index;
-        }
-        for (int index = first - 1; index >= 0 && !replacement.has_value(); --index) {
-            if (is_shown(index))
-                replacement = index;
-        }
-        if (!replacement.has_value())
-            return;
-        activate_tab(*replacement);
-    }
+    // NB: As in GX, the current tab stays in sight in its collapsed island, until another tab becomes current.
     it->value.collapsed = collapsed;
     islands_changed();
 }
@@ -2066,12 +2048,6 @@ void BrowserWindow::normalize_islands()
     }
     for (auto island_id : dissolved)
         islands.remove(island_id);
-
-    // The current tab shows.
-    if (m_current_tab && m_current_tab->island_id().has_value()) {
-        if (auto it = islands.find(*m_current_tab->island_id()); it != islands.end())
-            it->value.collapsed = false;
-    }
 }
 
 void BrowserWindow::update_island_of_moved_tab(Tab& tab)

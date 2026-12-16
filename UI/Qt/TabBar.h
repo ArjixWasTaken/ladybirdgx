@@ -324,6 +324,10 @@ private:
     Optional<u64> m_pressed_island;
     HorizontalTabEndRoom horizontal_island_room(int index) const;
     int collapsed_island_width(TabIsland const&) const;
+    // The width inside a collapsed island's frame that its handle and name take.
+    int collapsed_island_handle_width(TabIsland const&) const;
+    // A collapsed island still shows the current tab, if it's one of the island's.
+    bool collapsed_island_shows_current_tab(TabIsland const&) const;
     // The run of tabs of the island that starts at the index, and the frame drawn around it, in the tab bar's
     // coordinates.
     int last_index_of_island_run(int first_index) const;
