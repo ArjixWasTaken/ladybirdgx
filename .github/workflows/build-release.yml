@@ -123,8 +123,14 @@ jobs:
           tar -xf ./*-source.tar.xz --strip-components=1
           rm ./*-source.tar.xz
 
+      # NB: The runner comes with package sources of its own, such as PPAs, which the build does not need, and the
+      #     dependencies fail to install if any source cannot be reached. Ubuntu's own are kept.
       - name: Install the build dependencies
-        run: sudo -E ./Meta/Docker/ci/install-build-dependencies.sh
+        run: |
+          sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu.sources' -delete
+          sudo -E ./Meta/Docker/ci/install-build-dependencies.sh
+          # NB: The CI image has ccache, which the caches of the build use, but the dependencies of a release lack it.
+          sudo apt-get install -y --no-install-recommends ccache
 
       # NB: Ubuntu 24.04 has Qt 6.4, and Ladybird needs 6.10 or newer. Qt's own binaries take its place, rather than a
       #     Qt that vcpkg builds from source. The base package has Qt Svg and Qt's Wayland client.
@@ -136,9 +142,21 @@ jobs:
         run: |
           python3 -m venv "${RUNNER_TEMP}/aqt"
           "${RUNNER_TEMP}/aqt/bin/pip" install --quiet 'aqtinstall==3.3.0'
-          "${RUNNER_TEMP}/aqt/bin/aqt" install-qt "$QT_HOST" desktop "$QT_VERSION" "$QT_ARCH" \
-            --outputdir "${RUNNER_TEMP}/Qt" --modules qtpositioning
-          qt_root=$(dirname "$(dirname "$(find "${RUNNER_TEMP}/Qt/${QT_VERSION}" -path '*/bin/qmake' -print -quit)")")
+          # NB: download.qt.io sends each download to a mirror near the runner, which may serve a broken archive. aqt
+          #     checks every archive, so a mirror of our choice comes first, and download.qt.io after it.
+          for base in https://qt.mirror.constant.com/ https://download.qt.io/; do
+            rm -rf "${RUNNER_TEMP}/Qt"
+            if "${RUNNER_TEMP}/aqt/bin/aqt" install-qt "$QT_HOST" desktop "$QT_VERSION" "$QT_ARCH" \
+              --outputdir "${RUNNER_TEMP}/Qt" --modules qtpositioning --base "$base"; then
+              break
+            fi
+          done
+          qmake=$(find "${RUNNER_TEMP}/Qt/${QT_VERSION}" -path '*/bin/qmake' -print -quit 2>/dev/null || true)
+          if [[ -z "$qmake" ]]; then
+            echo "::error::Qt ${QT_VERSION} could not be installed"
+            exit 1
+          fi
+          qt_root=$(dirname "$(dirname "$qmake")")
           echo "QT_ROOT_DIR=${qt_root}" >> "$GITHUB_ENV"
           echo "CMAKE_PREFIX_PATH=${qt_root}${CMAKE_PREFIX_PATH:+:${CMAKE_PREFIX_PATH}}" >> "$GITHUB_ENV"
 
