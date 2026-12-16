@@ -297,7 +297,8 @@ TEST_CASE(island_menu_names_colours_and_closes_the_island)
     VERIFY(close);
     close->click();
     EXPECT(QTest::qWaitFor([&] { return window.tab_count() == 1; }));
-    EXPECT(!window.island(island_id));
+    // NB: The island goes once the window mends its islands, after the tabs have gone.
+    EXPECT(QTest::qWaitFor([&] { return !window.island(island_id); }));
 }
 
 TEST_CASE(resting_on_an_island_handle_opens_its_menu_with_its_tabs)
