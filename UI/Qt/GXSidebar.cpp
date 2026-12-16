@@ -28,7 +28,9 @@ namespace Ladybird {
 
 static constexpr int BUTTON_SIZE = 32;
 static constexpr int ICON_SIZE = 18;
-static constexpr int GROUP_GAP = 14;
+// NB: As in GX, the buttons of a group stand a pixel apart, and the groups a little more.
+static constexpr int ITEM_SPACING = 1;
+static constexpr int GROUP_GAP = 10;
 // How quickly the bars follow the music, as the share of the way that they go each frame.
 static constexpr float METER_EASING = 0.35f;
 static constexpr int METER_FRAME_MS = 33;
@@ -232,7 +234,7 @@ GXSidebar::GXSidebar(QWidget* parent, bool is_private)
     // NB: The settings say which items show, and in what order. See rebuild_items().
     m_items_layout = new QVBoxLayout;
     m_items_layout->setContentsMargins(0, 0, 0, 0);
-    m_items_layout->setSpacing(4);
+    m_items_layout->setSpacing(ITEM_SPACING);
     layout->addLayout(m_items_layout);
     m_item_buttons.set("mods"_string, add_button(ChromeIcon::Mods, "LadybirdGXSidebarModsButton", "Mods", on_mods));
     m_on_shaders = [this] { show_shaders(); };
@@ -324,7 +326,9 @@ void GXSidebar::rebuild_items()
         QToolButton* button = is_site ? &ensure_site_button(item.id) : button_for_item(item.id);
         if (!button)
             continue;
-        if (previous_section.has_value() && *previous_section != section)
+        // NB: The player heads the browser's tools, with no room between, as in GX.
+        auto continues_group = previous_section == WebView::SidebarSection::Music && section == WebView::SidebarSection::Browser;
+        if (previous_section.has_value() && *previous_section != section && !continues_group)
             m_items_layout->addSpacing(GROUP_GAP);
         previous_section = section;
         m_items_layout->addWidget(button, 0, Qt::AlignHCenter);
