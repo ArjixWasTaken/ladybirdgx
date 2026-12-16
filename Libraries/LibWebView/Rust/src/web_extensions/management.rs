@@ -139,6 +139,7 @@ mod tests {
                 previous_version: None,
                 approved_hosts: None,
                 kind: Default::default(),
+                granted_permissions: Default::default(),
             },
             is_loaded: false,
             is_update_pending: false,

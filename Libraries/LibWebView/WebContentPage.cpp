@@ -45,7 +45,9 @@
 #include <LibWebView/ExtensionBackgroundPage.h>
 #include <LibWebView/ExtensionContentScripts.h>
 #include <LibWebView/ExtensionCookies.h>
+#include <LibWebView/ExtensionDownloads.h>
 #include <LibWebView/ExtensionMenus.h>
+#include <LibWebView/ExtensionPlaces.h>
 #include <LibWebView/ExtensionPorts.h>
 #include <LibWebView/ExtensionRegistry.h>
 #include <LibWebView/ExtensionTabs.h>
@@ -2164,6 +2166,26 @@ void WebContentPage::did_send_extension_api_request(Web::HTML::CrossProcessId do
         return;
     }
 
+    // NB: The downloads of extensions go to the downloads list of the session that is not private, which a page in a
+    //     private session does not add to.
+    if (namespace_name == "downloads"sv) {
+        if (client().is_private() == IsPrivate::Yes)
+            async_deliver_extension_api_response(document_id, {}, request_id, "downloads is not available in private browsing"_string, {});
+        else
+            ExtensionDownloads::handle_request(*this, *extension, document_id, request_id, function_name, arguments_json);
+        return;
+    }
+
+    // NB: Private sessions keep no history, and a page in one never reads the history of the others. The bookmarks are
+    //     read only outside them too, as they are what the user keeps, and so are the tabs closed outside them.
+    if (namespace_name.is_one_of("history"sv, "bookmarks"sv, "sessions"sv)) {
+        if (client().is_private() == IsPrivate::Yes)
+            async_deliver_extension_api_response(document_id, {}, request_id, MUST(String::formatted("{} is not available in private browsing", namespace_name)), {});
+        else
+            ExtensionPlaces::handle_request(*this, *extension, document_id, request_id, namespace_name, function_name, arguments_json);
+        return;
+    }
+
     if (namespace_name == "webNavigation"sv && function_name.is_one_of("getFrame"sv, "getAllFrames"sv)) {
         ExtensionWebNavigation::handle_frames_request(*this, *extension, document_id, request_id, function_name, arguments_json);
         return;
@@ -2207,7 +2229,7 @@ void WebContentPage::did_send_extension_api_request(Web::HTML::CrossProcessId do
     }
 
     // NB: The functions of the search API load the search into a tab, as tabs.update() and tabs.create() do.
-    if (namespace_name == "search"sv && function_name.is_one_of("query"sv, "search"sv)) {
+    if (namespace_name == "search"sv && function_name.is_one_of("get"sv, "query"sv, "search"sv)) {
         auto qualified_name = MUST(String::formatted("search.{}", function_name));
         ExtensionTabs::handle_request(*this, *extension, sender->navigable, sender->url, document_id, request_id, qualified_name, arguments_json);
         return;
@@ -2218,6 +2240,15 @@ void WebContentPage::did_send_extension_api_request(Web::HTML::CrossProcessId do
     if (namespace_name == "scripting"sv && function_name.is_one_of("executeScript"sv, "insertCSS"sv, "removeCSS"sv)) {
         auto qualified_name = MUST(String::formatted("scripting.{}", function_name));
         ExtensionTabs::handle_request(*this, *extension, sender->navigable, sender->url, document_id, request_id, qualified_name, arguments_json);
+        return;
+    }
+
+    // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/permissions/request
+    // NB: The Hub goes by the activation of the input that it delivered to the page, whatever the process claims. Each
+    //     request takes the activation, as the renderer does, so that a page cannot ask again without the user acting
+    //     again, and the two agree on what is left of it.
+    if (namespace_name == "permissions"sv && function_name == "request"sv && !consume_transient_user_activation()) {
+        async_deliver_extension_api_response(document_id, {}, request_id, "permissions.request may only be called from a user input handler"_string, {});
         return;
     }
 
@@ -2288,6 +2319,16 @@ void WebContentPage::did_send_extension_api_request(Web::HTML::CrossProcessId do
             instance.value()->ui_client().resolve_host(lookup.get_string("host"sv)->to_byte_string(), cache_use, move(on_resolved));
         break;
     }
+    case ExtensionAPIAnswer::Kind::RequestPermissions:
+        Application::the().request_extension_permissions(*extension, *this, document_id, request_id, answer.value);
+        break;
+    case ExtensionAPIAnswer::Kind::RemovePermissions:
+        if (!Application::the().remove_extension_permissions(*extension, answer.value)) {
+            async_deliver_extension_api_response(document_id, {}, request_id, "The permissions could not be removed"_string, {});
+            break;
+        }
+        async_deliver_extension_api_response(document_id, {}, request_id, {}, "true"_string);
+        break;
     }
 }
 
@@ -2361,6 +2402,8 @@ void WebContentPage::did_send_content_script_api_request(Web::HTML::CrossProcess
         break;
     case ExtensionAPIAnswer::Kind::Reload:
     case ExtensionAPIAnswer::Kind::ResolveHost:
+    case ExtensionAPIAnswer::Kind::RequestPermissions:
+    case ExtensionAPIAnswer::Kind::RemovePermissions:
         respond(MUST(String::formatted("{}.{}() is not available to content scripts", namespace_name, function_name)), {});
         break;
     }
@@ -3570,11 +3613,34 @@ void WebContentPage::did_change_background_color(Gfx::Color color)
         view().did_change_background_color({}, color);
 }
 
+// NB: A page that may read the system clipboard gets no entries from it while it is empty. So outside a read that an
+//     extension's permission grants, empty data tells the page that it may not read the clipboard.
+static Optional<Vector<Web::Clipboard::SystemClipboardItem>> entries_or_denial(Vector<Web::Clipboard::SystemClipboardItem> items)
+{
+    if (items.is_empty())
+        return {};
+    return items;
+}
+
+// NB: As other browsers do, a page of an extension whose manifest asks for the permission reads or writes the system
+//     clipboard without the user's input. The Hub knows which extension the process acts for, so a process of web
+//     pages never gets this, whatever it claims.
+static bool extension_grants_clipboard_access(WebContentPage const& page, Optional<Web::HTML::CrossProcessId> document_id, StringView permission)
+{
+    if (!document_id.has_value())
+        return false;
+    auto extension = page.client().hosted_extension();
+    if (!extension || !extension->has_api_permission(permission))
+        return false;
+    auto document = page.hosted_document_with_id(*document_id);
+    return document && document->extension_uuid() == extension->uuid();
+}
+
 // NB: The system clipboard belongs to the user, so a page reaches it only right after the user's own input to it, as
 //     with a copy or paste shortcut, a click on a page control, or the browser's Paste command.
 void WebContentPage::did_insert_clipboard_item(Web::Clipboard::SystemClipboardItem item, String, Optional<Web::HTML::CrossProcessId> writing_document_id)
 {
-    if (!has_transient_user_activation()) {
+    if (!has_transient_user_activation() && !extension_grants_clipboard_access(*this, writing_document_id, "clipboardWrite"sv)) {
         if (!m_traversable)
             return;
         auto view = m_traversable->view();
@@ -3592,11 +3658,18 @@ void WebContentPage::did_insert_clipboard_item(Web::Clipboard::SystemClipboardIt
             return;
     }
 
+    // NB: A page of an extension that no view shows, like its background page, writes the clipboard of the browser,
+    //     which a view writes too.
+    auto* view = view_if_exists();
+    if (!view) {
+        Application::the().insert_clipboard_item(move(item));
+        return;
+    }
     if (writing_document_id.has_value()) {
         if (auto document = hosted_document_with_id(*writing_document_id))
-            view().did_insert_clipboard_item_written_by(document->origin(), item);
+            view->did_insert_clipboard_item_written_by(document->origin(), item);
     }
-    view().insert_clipboard_item(move(item));
+    view->insert_clipboard_item(move(item));
 }
 
 void WebContentPage::set_audibility(Audio::Audibility audibility)
@@ -4011,7 +4084,7 @@ void WebContentPage::did_request_clipboard_entries_for_paste(u64 request_id)
 {
     Vector<Web::Clipboard::SystemClipboardItem> items;
     if (!may_synthesize_input(*this) && !view().take_paste_shortcut_handled_by({}, *this)) {
-        async_retrieved_clipboard_entries(request_id, items);
+        async_retrieved_clipboard_entries(request_id, entries_or_denial(move(items)));
         return;
     }
     view().read_clipboard_item([page = NonnullRefPtr { *this }, request_id](Web::Clipboard::SystemClipboardItem item) {
@@ -4020,7 +4093,7 @@ void WebContentPage::did_request_clipboard_entries_for_paste(u64 request_id)
         Vector<Web::Clipboard::SystemClipboardItem> items;
         if (!item.system_clipboard_representations.is_empty())
             items.append(move(item));
-        page->async_retrieved_clipboard_entries(request_id, items);
+        page->async_retrieved_clipboard_entries(request_id, entries_or_denial(move(items)));
     });
 }
 
@@ -4028,8 +4101,25 @@ void WebContentPage::did_request_clipboard_entries(u64 request_id, Web::HTML::Cr
 {
     Vector<Web::Clipboard::SystemClipboardItem> items;
     auto document = hosted_document_with_id(reading_document_id);
+    if (document && extension_grants_clipboard_access(*this, reading_document_id, "clipboardRead"sv)) {
+        // NB: A page of an extension that no view shows, like its background page, reads the clipboard of the
+        //     browser, which a view reads too.
+        auto on_read = [page = NonnullRefPtr { *this }, request_id](Web::Clipboard::SystemClipboardItem item) {
+            if (!page->is_open())
+                return;
+            Vector<Web::Clipboard::SystemClipboardItem> items;
+            if (!item.system_clipboard_representations.is_empty())
+                items.append(move(item));
+            page->async_retrieved_clipboard_entries(request_id, move(items));
+        };
+        if (auto* view = view_if_exists())
+            view->read_clipboard_item(move(on_read));
+        else
+            Application::the().read_clipboard_item(move(on_read));
+        return;
+    }
     if (!document || !has_transient_user_activation()) {
-        async_retrieved_clipboard_entries(request_id, items);
+        async_retrieved_clipboard_entries(request_id, entries_or_denial(move(items)));
         return;
     }
     view().read_clipboard_item([page = NonnullRefPtr { *this }, request_id, reading_document_id, origin = document->origin()](Web::Clipboard::SystemClipboardItem item) mutable {
@@ -4037,13 +4127,13 @@ void WebContentPage::did_request_clipboard_entries(u64 request_id, Web::HTML::Cr
             return;
         auto* view = page->view_if_exists();
         if (!view || item.system_clipboard_representations.is_empty()) {
-            page->async_retrieved_clipboard_entries(request_id, {});
+            page->async_retrieved_clipboard_entries(request_id, OptionalNone {});
             return;
         }
         if (view->is_clipboard_data_written_by(item, origin)) {
             Vector<Web::Clipboard::SystemClipboardItem> items;
             items.append(move(item));
-            page->async_retrieved_clipboard_entries(request_id, items);
+            page->async_retrieved_clipboard_entries(request_id, entries_or_denial(move(items)));
             return;
         }
         // The clipboard is read again once the user presses Paste, so the page gets what the user is pasting.
@@ -4052,7 +4142,7 @@ void WebContentPage::did_request_clipboard_entries(u64 request_id, Web::HTML::Cr
                 return;
             auto* view = page->view_if_exists();
             if (!accepted || !view || !page->hosted_document_with_id(reading_document_id)) {
-                page->async_retrieved_clipboard_entries(request_id, {});
+                page->async_retrieved_clipboard_entries(request_id, OptionalNone {});
                 return;
             }
             view->read_clipboard_item([page, request_id](Web::Clipboard::SystemClipboardItem item) {
@@ -4061,7 +4151,7 @@ void WebContentPage::did_request_clipboard_entries(u64 request_id, Web::HTML::Cr
                 Vector<Web::Clipboard::SystemClipboardItem> items;
                 if (!item.system_clipboard_representations.is_empty())
                     items.append(move(item));
-                page->async_retrieved_clipboard_entries(request_id, items);
+                page->async_retrieved_clipboard_entries(request_id, entries_or_denial(move(items)));
             });
         });
     });
@@ -5292,9 +5382,9 @@ void WebContentPage::did_request_prompt(Utf16String message, Utf16String default
         view().on_request_prompt(message, default_);
 }
 
-void WebContentPage::did_change_favicon(Web::HTML::CrossProcessId document_id, Optional<URL::URL> icon_url, Gfx::ShareableBitmap favicon, Web::HTML::FaviconChangeCause cause)
+void WebContentPage::did_change_favicon(Web::HTML::CrossProcessId document_id, Optional<URL::URL> icon_url, Optional<Gfx::ShareableBitmap> favicon, Web::HTML::FaviconChangeCause cause)
 {
-    if (!favicon.is_valid()) {
+    if (favicon.has_value() && !favicon->is_valid()) {
         dbgln("DidChangeFavicon: Received invalid favicon");
         return;
     }
@@ -5302,7 +5392,8 @@ void WebContentPage::did_change_favicon(Web::HTML::CrossProcessId document_id, O
     if (displays_tab() && hosts_active_document_of(traversable()) && traversable().active_document().id() == document_id) {
         if (cause == Web::HTML::FaviconChangeCause::Page)
             maybe_record_history_visit_for_current_load(view().url(), history_title(view().title(), view().url()), "favicon change"sv);
-        view().set_favicon({}, *favicon.bitmap(), icon_url, cause);
+        auto bitmap = favicon.map([](auto const& icon) -> Gfx::Bitmap const& { return *icon.bitmap(); });
+        view().set_favicon({}, bitmap, icon_url, cause);
     }
 }
 
@@ -5352,6 +5443,11 @@ Messages::WebContentClient::DidRequestNewWebViewResponse WebContentPage::did_req
         // NB: The popup blocker runs in the renderer, which a compromised renderer skips, so the UI process checks the
         //     activation of the input it delivered to the page.
         if (Application::the().blocks_pop_ups() && !has_transient_user_activation())
+            return { {}, {}, {}, {}, {}, {}, {}, Web::HTML::VisibilityState::Hidden, {} };
+
+        // --> If sandboxingFlagSet has the sandboxed auxiliary navigation browsing context flag set
+        // NB: The renderer checks this too. The Hub checks its own record of the active document's sandboxing.
+        if (has_flag(current_navigable->active_document().active_sandboxing_flag_set(), Web::HTML::SandboxingFlagSet::SandboxedAuxiliaryNavigation))
             return { {}, {}, {}, {}, {}, {}, {}, Web::HTML::VisibilityState::Hidden, {} };
     }
 

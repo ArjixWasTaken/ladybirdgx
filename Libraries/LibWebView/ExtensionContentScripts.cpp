@@ -91,6 +91,7 @@ Optional<Web::WebExtensions::ContentScriptsOfExtension> gx_page_style_sheets(Ext
         .document_start_scripts = {},
         .document_end_scripts = {},
         .document_idle_scripts = {},
+        .user_script_api_script = {},
     };
     for (auto const& sheet : style.sheets) {
         auto url = extension->base_url().complete_url(sheet[0]);

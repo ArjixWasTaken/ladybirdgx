@@ -25,8 +25,7 @@
 
 namespace Hub {
 
-Application::Application(ApplicationHost* host)
-    : m_host(host)
+Application::Application()
 {
     // A report sent from about:crashes opens as an issue on the fork's repository, beside the folder that holds its
     // files.
@@ -206,6 +205,30 @@ void Application::show_extension_install_prompt(WebView::ExtensionInstallPrompt 
         .notice = prompt.notice,
         .replaces_folder_copy = prompt.replaces_folder_copy,
     });
+}
+
+void Application::show_extension_permission_prompt(WebView::ExtensionPermissionPrompt const& prompt)
+{
+    auto* ui = ConnectionFromUI::the();
+    if (!ui) {
+        WebView::Application::show_extension_permission_prompt(prompt);
+        return;
+    }
+    Vector<Hub::ExtensionPermissionGroup> groups;
+    for (auto const& group : prompt.groups)
+        groups.append({ .heading = group.heading, .lines = group.lines });
+    ui->async_extension_permission_prompt({
+        .request_id = prompt.request_id,
+        .title = prompt.title,
+        .intro = prompt.intro,
+        .groups = move(groups),
+    });
+}
+
+void Application::close_extension_permission_prompt(u64 request_id)
+{
+    if (auto* ui = ConnectionFromUI::the())
+        ui->async_extension_permission_prompt_close(request_id);
 }
 
 void Application::show_extension_notice(String const& title, String const& text)
@@ -578,28 +601,10 @@ void Application::destroy_all_views()
     m_views.clear();
 }
 
-Core::EventLoop& Application::create_platform_event_loop()
-{
-    // Headless mode has no UI to show anything in.
-    if (browser_options().headless_mode.has_value())
-        detach_from_host();
-
-    if (m_host)
-        m_host->will_create_event_loop(arguments());
-    auto& event_loop = WebView::Application::create_platform_event_loop();
-    if (m_host)
-        m_host->did_create_event_loop(event_loop);
-    return event_loop;
-}
-
 NonnullOwnPtr<WebView::DefaultBrowser> Application::create_default_browser()
 {
     if (ui_info())
         return make<DefaultBrowserInUI>();
-    if (m_host) {
-        if (auto default_browser = m_host->create_default_browser())
-            return default_browser.release_nonnull();
-    }
     return WebView::Application::create_default_browser();
 }
 
@@ -645,18 +650,8 @@ void Application::on_compositor_gpu_painting_changed() const
         ui->async_app_gpu_painting_changed(compositor_gpu_painting_enabled());
 }
 
-void Application::create_platform_actions()
-{
-    if (m_host)
-        m_host->create_platform_actions();
-    else
-        WebView::Application::create_platform_actions();
-}
-
 Optional<String> Application::ui_font_family() const
 {
-    if (m_host)
-        return m_host->ui_font_family();
     if (auto const* info = ui_info())
         return info->ui_font_family;
     return WebView::Application::ui_font_family();
@@ -664,8 +659,6 @@ Optional<String> Application::ui_font_family() const
 
 Web::CSS::PreferredColorScheme Application::interface_color_scheme() const
 {
-    if (m_host)
-        return m_host->interface_color_scheme();
     if (auto const* info = ui_info())
         return info->interface_color_scheme;
     return WebView::Application::interface_color_scheme();
@@ -673,8 +666,6 @@ Web::CSS::PreferredColorScheme Application::interface_color_scheme() const
 
 Optional<String> Application::system_font_family() const
 {
-    if (m_host)
-        return m_host->system_font_family();
     if (auto const* info = ui_info())
         return info->system_font_family;
     return WebView::Application::system_font_family();
@@ -682,8 +673,6 @@ Optional<String> Application::system_font_family() const
 
 bool Application::supports_picture_in_picture() const
 {
-    if (m_host)
-        return m_host->supports_picture_in_picture();
     if (auto const* info = ui_info())
         return info->supports_picture_in_picture;
     return WebView::Application::supports_picture_in_picture();
@@ -787,8 +776,6 @@ void Application::did_launch_external_url(u64 request_id, bool launched)
 
 bool Application::supports_clipboard_type(WebView::Application::ClipboardType type) const
 {
-    if (m_host)
-        return m_host->supports_clipboard_type(type);
     if (auto const* info = ui_info())
         return type == ClipboardType::Text || info->supports_selection_clipboard;
     return WebView::Application::supports_clipboard_type(type);
@@ -796,8 +783,6 @@ bool Application::supports_clipboard_type(WebView::Application::ClipboardType ty
 
 bool Application::supports_system_menu_bar() const
 {
-    if (m_host)
-        return m_host->supports_system_menu_bar();
     if (auto const* info = ui_info())
         return info->supports_system_menu_bar;
     return WebView::Application::supports_system_menu_bar();
@@ -805,8 +790,6 @@ bool Application::supports_system_menu_bar() const
 
 bool Application::supports_vertical_tabs() const
 {
-    if (m_host)
-        return m_host->supports_vertical_tabs();
     if (auto const* info = ui_info())
         return info->supports_vertical_tabs;
     return WebView::Application::supports_vertical_tabs();
@@ -814,8 +797,6 @@ bool Application::supports_vertical_tabs() const
 
 bool Application::supports_private_browsing_windows() const
 {
-    if (m_host)
-        return m_host->supports_private_browsing_windows();
     if (auto const* info = ui_info())
         return info->supports_private_browsing_windows;
     return WebView::Application::supports_private_browsing_windows();
@@ -823,8 +804,6 @@ bool Application::supports_private_browsing_windows() const
 
 bool Application::supports_client_side_window_decorations() const
 {
-    if (m_host)
-        return m_host->supports_client_side_window_decorations();
     if (auto const* info = ui_info())
         return info->supports_client_side_window_decorations;
     return WebView::Application::supports_client_side_window_decorations();
@@ -832,8 +811,6 @@ bool Application::supports_client_side_window_decorations() const
 
 bool Application::platform_reports_scroll_momentum() const
 {
-    if (m_host)
-        return m_host->platform_reports_scroll_momentum();
     if (auto const* info = ui_info())
         return info->reports_scroll_momentum;
     return WebView::Application::platform_reports_scroll_momentum();
@@ -841,8 +818,6 @@ bool Application::platform_reports_scroll_momentum() const
 
 bool Application::platform_scrolls_elastically() const
 {
-    if (m_host)
-        return m_host->platform_scrolls_elastically();
     if (auto const* info = ui_info())
         return info->scrolls_elastically;
     return WebView::Application::platform_scrolls_elastically();
@@ -850,8 +825,6 @@ bool Application::platform_scrolls_elastically() const
 
 bool Application::platform_scrollbar_track_press_jumps() const
 {
-    if (m_host)
-        return m_host->platform_scrollbar_track_press_jumps();
     if (auto const* info = ui_info())
         return info->scrollbar_track_press_jumps;
     return WebView::Application::platform_scrollbar_track_press_jumps();
@@ -859,8 +832,6 @@ bool Application::platform_scrollbar_track_press_jumps() const
 
 bool Application::platform_scrollbars_always_shown() const
 {
-    if (m_host)
-        return m_host->platform_scrollbars_always_shown();
     if (auto const* info = ui_info())
         return info->scrollbars_always_shown;
     return WebView::Application::platform_scrollbars_always_shown();
@@ -868,8 +839,6 @@ bool Application::platform_scrollbars_always_shown() const
 
 bool Application::platform_prefers_reduced_motion() const
 {
-    if (m_host)
-        return m_host->platform_prefers_reduced_motion();
     if (auto const* info = ui_info())
         return info->prefers_reduced_motion;
     return WebView::Application::platform_prefers_reduced_motion();
@@ -877,8 +846,6 @@ bool Application::platform_prefers_reduced_motion() const
 
 bool Application::platform_prefers_more_contrast() const
 {
-    if (m_host)
-        return m_host->platform_prefers_more_contrast();
     if (auto const* info = ui_info())
         return info->prefers_more_contrast;
     return WebView::Application::platform_prefers_more_contrast();
@@ -886,8 +853,6 @@ bool Application::platform_prefers_more_contrast() const
 
 Vector<String> Application::platform_preferred_languages() const
 {
-    if (m_host)
-        return m_host->platform_preferred_languages();
     if (auto const* info = ui_info())
         return info->preferred_languages;
     return WebView::Application::platform_preferred_languages();
@@ -895,17 +860,20 @@ Vector<String> Application::platform_preferred_languages() const
 
 Optional<Gfx::GpuDeviceIdentity> Application::platform_presentation_gpu_device() const
 {
-    if (m_host)
-        return m_host->platform_presentation_gpu_device();
     if (auto const* info = ui_info())
         return info->presentation_gpu_device;
     return WebView::Application::platform_presentation_gpu_device();
 }
 
+Optional<Gfx::DrmRenderNode> Application::platform_presentation_render_node() const
+{
+    if (auto const* info = ui_info())
+        return info->presentation_render_node;
+    return WebView::Application::platform_presentation_render_node();
+}
+
 Vector<u64> Application::platform_presentation_drm_format_modifiers() const
 {
-    if (m_host)
-        return m_host->platform_presentation_drm_format_modifiers();
     if (auto const* info = ui_info())
         return info->presentation_drm_format_modifiers;
     return WebView::Application::platform_presentation_drm_format_modifiers();

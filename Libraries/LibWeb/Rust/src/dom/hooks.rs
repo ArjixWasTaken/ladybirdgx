@@ -700,7 +700,12 @@ pub struct ElementStepHooks {
     pub hyperlink_activation_facts:
         unsafe extern "C" fn(element: RawNodeRef, event: RawEventRef) -> HyperlinkActivationFacts,
     /// See [`follow_the_hyperlink`].
-    pub follow_the_hyperlink: unsafe extern "C" fn(element: RawNodeRef, hyperlink_suffix: usize, user_involvement: u8),
+    pub follow_the_hyperlink: unsafe extern "C" fn(
+        element: RawNodeRef,
+        hyperlink_suffix: usize,
+        user_involvement: u8,
+        in_new_top_level_traversable: bool,
+    ),
     /// See [`download_the_hyperlink`].
     pub download_the_hyperlink:
         unsafe extern "C" fn(element: RawNodeRef, hyperlink_suffix: usize, user_involvement: u8),
@@ -1286,6 +1291,10 @@ pub enum InputStep {
     HandleSrcAttribute,
     /// Has layout take the default preferred size of the target again, which an attribute changed.
     DefaultPreferredSizeAttributeChanged,
+    ShowDataListSuggestions,
+    MoveDataListHighlight,
+    AcceptDataListSuggestion,
+    CloseDataListSuggestions,
     /// Notes that the picker of the target, which the user closed, is no longer open.
     ClosePicker,
 }
@@ -3365,7 +3374,8 @@ pub(crate) fn hyperlink_activation_facts(
     unsafe { (hooks(main_thread).element_steps.hyperlink_activation_facts)(element, event) }
 }
 
-/// Follows the hyperlink that `element` creates, with `hyperlink_suffix` and `user_involvement`.
+/// Follows the hyperlink that `element` creates, with `hyperlink_suffix` and `user_involvement`, and with
+/// `in_new_top_level_traversable` as if it had target="_blank" and rel="noopener".
 /// https://html.spec.whatwg.org/multipage/links.html#following-hyperlinks-2
 ///
 /// Can run script, allocate and change the tree.
@@ -3374,6 +3384,7 @@ pub(crate) fn follow_the_hyperlink(
     element: NodeRef,
     hyperlink_suffix: Option<&ak::Utf16String>,
     user_involvement: u8,
+    in_new_top_level_traversable: bool,
 ) {
     // SAFETY: The callback is called on the main thread with a live element, and the suffix lives for the call.
     unsafe {
@@ -3381,6 +3392,7 @@ pub(crate) fn follow_the_hyperlink(
             element,
             hyperlink_suffix.map_or(0, ak::Utf16String::raw_identity),
             user_involvement,
+            in_new_top_level_traversable,
         );
     }
 }

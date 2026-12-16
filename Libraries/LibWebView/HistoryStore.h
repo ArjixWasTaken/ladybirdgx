@@ -37,6 +37,17 @@ struct WEBVIEW_API HistoryEntry {
     Optional<String> favicon_root_site {};
 };
 
+// The pages that a list of history entries holds: those last visited in the range, both ends included, with or without
+// their favicons. With match_each_word, a page matches when its URL or title contains each word of the query, of which
+// only the first max_history_query_words count.
+static constexpr size_t max_history_query_words = 16;
+struct HistoryListRange {
+    UnixDateTime visited_since { UnixDateTime::earliest() };
+    UnixDateTime visited_until { UnixDateTime::latest() };
+    bool with_favicons { true };
+    bool match_each_word { false };
+};
+
 enum class RemoveHistoryEntryEngagements {
     No,
     Yes,
@@ -66,7 +77,7 @@ public:
     // The favicon of the page of the URL's origin that the user visited last, which most pages of the origin share.
     Optional<ByteBuffer> favicon_for_origin(URL::URL const&);
     Vector<HistoryEntry> autocomplete_entries(StringView query, size_t limit = 8);
-    Vector<HistoryEntry> list_entries(StringView query = {}, size_t offset = 0, size_t limit = 50);
+    Vector<HistoryEntry> list_entries(StringView query = {}, size_t offset = 0, size_t limit = 50, HistoryListRange const& = {});
     // The sites that the user visits most, as the speed dial of the new tab page shows them: the best ranked page of
     // each http(s) host, most visited first.
     Vector<HistoryEntry> top_sites(size_t limit = 8);
@@ -76,7 +87,8 @@ public:
     Vector<StoredOmniboxEngagement> omnibox_engagements(StringView input, size_t limit = 50);
 
     void remove_entry_for_url(URL::URL const&, RemoveHistoryEntryEngagements = RemoveHistoryEntryEngagements::Yes);
-    void remove_entries_for_same_site(URL::URL const&);
+    // Returns the URLs of the entries that it removed.
+    Vector<String> remove_entries_for_same_site(URL::URL const&);
     void remove_entries_accessed_since(UnixDateTime since);
 
 private:
@@ -117,7 +129,7 @@ private:
         virtual Optional<ByteBuffer> root_favicon_for_site(String const& site) = 0;
         virtual Optional<ByteBuffer> favicon_for_urls_starting_with(String const& prefix) = 0;
         virtual Vector<HistoryEntry> autocomplete_entries(StringView title_query, StringView url_query, size_t limit) = 0;
-        virtual Vector<HistoryEntry> list_entries(StringView title_query, StringView url_query, size_t offset, size_t limit) = 0;
+        virtual Vector<HistoryEntry> list_entries(StringView title_query, StringView url_query, size_t offset, size_t limit, HistoryListRange const&, ReadonlySpan<String> words) = 0;
         // The http(s) entries that the user visits most, best ranked first.
         virtual Vector<HistoryEntry> top_entries(size_t limit) = 0;
         virtual Vector<String> referenced_favicon_hashes() = 0;
@@ -126,7 +138,7 @@ private:
         virtual Vector<StoredOmniboxEngagement> omnibox_engagements(StringView normalized_url_input, StringView normalized_search_input, size_t limit) = 0;
 
         virtual void remove_entry_for_url(String const& url, RemoveHistoryEntryEngagements) = 0;
-        virtual void remove_entries_for_same_site(StringView site_key) = 0;
+        virtual Vector<String> remove_entries_for_same_site(StringView site_key) = 0;
         virtual void remove_entries_accessed_since(UnixDateTime since) = 0;
     };
 
@@ -150,7 +162,7 @@ private:
         virtual Optional<ByteBuffer> root_favicon_for_site(String const& site) override;
         virtual Optional<ByteBuffer> favicon_for_urls_starting_with(String const& prefix) override;
         virtual Vector<HistoryEntry> autocomplete_entries(StringView title_query, StringView url_query, size_t limit) override;
-        virtual Vector<HistoryEntry> list_entries(StringView title_query, StringView url_query, size_t offset, size_t limit) override;
+        virtual Vector<HistoryEntry> list_entries(StringView title_query, StringView url_query, size_t offset, size_t limit, HistoryListRange const&, ReadonlySpan<String> words) override;
         virtual Vector<HistoryEntry> top_entries(size_t limit) override;
         virtual Vector<String> referenced_favicon_hashes() override { return {}; }
 
@@ -158,7 +170,7 @@ private:
         virtual Vector<StoredOmniboxEngagement> omnibox_engagements(StringView normalized_url_input, StringView normalized_search_input, size_t limit) override;
 
         virtual void remove_entry_for_url(String const& url, RemoveHistoryEntryEngagements) override;
-        virtual void remove_entries_for_same_site(StringView site_key) override;
+        virtual Vector<String> remove_entries_for_same_site(StringView site_key) override;
         virtual void remove_entries_accessed_since(UnixDateTime since) override;
 
     private:
@@ -182,7 +194,7 @@ private:
         virtual Optional<ByteBuffer> root_favicon_for_site(String const& site) override;
         virtual Optional<ByteBuffer> favicon_for_urls_starting_with(String const& prefix) override;
         virtual Vector<HistoryEntry> autocomplete_entries(StringView title_query, StringView url_query, size_t limit) override;
-        virtual Vector<HistoryEntry> list_entries(StringView title_query, StringView url_query, size_t offset, size_t limit) override;
+        virtual Vector<HistoryEntry> list_entries(StringView title_query, StringView url_query, size_t offset, size_t limit, HistoryListRange const&, ReadonlySpan<String> words) override;
         virtual Vector<HistoryEntry> top_entries(size_t limit) override;
         virtual Vector<String> referenced_favicon_hashes() override;
 
@@ -190,7 +202,7 @@ private:
         virtual Vector<StoredOmniboxEngagement> omnibox_engagements(StringView normalized_url_input, StringView normalized_search_input, size_t limit) override;
 
         virtual void remove_entry_for_url(String const& url, RemoveHistoryEntryEngagements) override;
-        virtual void remove_entries_for_same_site(StringView site_key) override;
+        virtual Vector<String> remove_entries_for_same_site(StringView site_key) override;
         virtual void remove_entries_accessed_since(UnixDateTime since) override;
 
     private:

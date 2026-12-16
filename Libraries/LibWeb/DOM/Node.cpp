@@ -2229,14 +2229,6 @@ void Node::build_accessibility_tree(AccessibilityTreeNode& parent)
         if (is<HTML::HTMLScriptElement>(element) || is<HTML::HTMLStyleElement>(element))
             return;
 
-        // A display:contents element generates no layout node of its own, but its children are still rendered. So the
-        // absence of a layout node must not exclude it: it is included under the usual rules, and when it isn't (for
-        // a presentational role, e.g.), its children get flattened into its parent below.
-        auto is_display_contents = element->has_display_contents();
-        auto const* inherited_values = element->style_inherited_set_values();
-        auto is_visibility_hidden = inherited_values
-            && CSS::visibility_from_inherited_bits(inherited_values->bits) != CSS::Visibility::Visible;
-
         if (element->include_in_accessibility_tree()) {
             auto current_node = AccessibilityTreeNode::create(this);
             parent.append_child(current_node.ptr());
@@ -2276,14 +2268,23 @@ void Node::build_accessibility_tree(AccessibilityTreeNode& parent)
                     child.build_accessibility_tree(*current_node);
                 });
             }
-        } else if ((!element->layout_node(read) && !is_display_contents) || element->is_aria_hidden()) {
+        } else {
+            if (document().layout_is_known_stale())
+                document().update_layout(UpdateLayoutReason::InspectAccessibilityTree);
+
+            // A display:contents element has no box of its own, but its children can still render.
             // https://www.w3.org/TR/wai-aria-1.2/#tree_exclusion
             // The following elements are not exposed via the accessibility API and user agents MUST NOT include them
             // in the accessibility tree: Elements, including their descendent elements, that have host language
             // semantics specifying that the element is not displayed, such as CSS display:none, visibility:hidden, or
             // the HTML hidden attribute.
-            return;
-        } else {
+            if ((!element->layout_node(read) && !element->has_display_contents()) || element->is_aria_hidden())
+                return;
+
+            auto const* inherited_values = element->style_inherited_set_values();
+            auto is_visibility_hidden = inherited_values
+                && CSS::visibility_from_inherited_bits(inherited_values->bits) != CSS::Visibility::Visible;
+
             // An excluded element's children are flattened into its parent, each under its own checks.
             //
             // AD-HOC: The tree-exclusion text above lists visibility:hidden with display:none, descendants
@@ -3336,12 +3337,12 @@ public:
         return facts;
     }
 
-    static void follow_the_hyperlink(Node* element, size_t hyperlink_suffix, u8 user_involvement)
+    static void follow_the_hyperlink(Node* element, size_t hyperlink_suffix, u8 user_involvement, bool in_new_top_level_traversable)
     {
         Optional<Utf16String> suffix;
         if (hyperlink_suffix)
             suffix = Utf16String::from_raw(hyperlink_suffix);
-        as<Element>(*element).follow_the_hyperlink(move(suffix), static_cast<HTML::UserNavigationInvolvement>(user_involvement));
+        as<Element>(*element).follow_the_hyperlink(move(suffix), static_cast<HTML::UserNavigationInvolvement>(user_involvement), in_new_top_level_traversable ? Element::InNewTopLevelTraversable::Yes : Element::InNewTopLevelTraversable::No);
     }
 
     static void download_the_hyperlink(Node* element, size_t hyperlink_suffix, u8 user_involvement)
@@ -3952,6 +3953,10 @@ public:
             width: 100%;
             height: 100%;
         }
+        :host(:not([direction="up" i], [direction="down" i])) > div {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+        }
         :host(:not([direction="up" i], [direction="down" i])) > div > div {
             width: max-content;
         }
@@ -4212,15 +4217,7 @@ public:
             }
         }
 
-        auto navigable = element.document().navigable();
-        if (!navigable)
-            return false;
-        auto weak_element = GC::Weak<HTML::HTMLSelectElement> { element };
-        CSSPixelRect rect;
-        RustFFI::rust_dom_element_bounding_client_rect(&element, &rect);
-        auto style = element.computed_style();
-        auto item_font_size = style ? style->font_size() : CSS::InitialValues::font_size();
-        return element.document().page().did_request_select_dropdown(weak_element, navigable->local_root()->id(), navigable->to_page_rect(rect), item_font_size, move(items));
+        return element.document().page().did_request_select_dropdown(element, move(items));
     }
 
     static i64 select_type_ahead(Node* select, u32 code_point, size_t count, i64 current, RustFFI::TypeAheadLabelAt label_at, void const* context)

@@ -501,7 +501,7 @@ public:
         // NB: The button stays checked while the list of downloads is open.
         setCheckable(true);
         setAutoRaise(true);
-        setFocusPolicy(Qt::NoFocus);
+        setFocusPolicy(Qt::TabFocus);
         setIconSize({ TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE });
         setFixedSize(TOOLBAR_BUTTON_SIZE);
         setAttribute(Qt::WA_LayoutUsesWidgetRect);
@@ -609,6 +609,10 @@ private:
             painter.drawEllipse(dot_center, 5.5, 5.5);
             painter.setBrush(Theme::chrome(palette).warning);
             painter.drawEllipse(dot_center, 3.5, 3.5);
+        }
+        if (hasFocus()) {
+            // The focus ring is drawn around the given rectangle, so this leaves room for it within the button.
+            ChromeStyle::paint_focus_ring(painter, QRectF(rect()).adjusted(3, 3, -3, -3), ChromeStyle::CONTROL_FRAME_RADIUS - 3);
         }
     }
 
@@ -960,20 +964,16 @@ public:
         };
 
         m_pause_button = make_action(ChromeIcon::Pause, "Pause", [](DownloadRow& row) {
-            if (row.m_is_paused) {
-                if (row.on_resume_download)
-                    row.on_resume_download(row.m_download_id);
-            } else if (row.on_pause_download) {
-                row.on_pause_download(row.m_download_id);
-            }
+            if (row.m_is_paused)
+                RemoteDownloads::the().resume_download(row.m_download_id);
+            else
+                RemoteDownloads::the().pause_download(row.m_download_id);
         });
         m_cancel_button = make_action(ChromeIcon::Close, "Cancel", [](DownloadRow& row) {
-            if (row.on_cancel_download)
-                row.on_cancel_download(row.m_download_id);
+            RemoteDownloads::the().cancel_download(row.m_download_id);
         });
         m_retry_button = make_action(ChromeIcon::Reload, "Retry", [](DownloadRow& row) {
-            if (row.on_retry_download)
-                row.on_retry_download(row.m_download_id);
+            RemoteDownloads::the().retry_download(row.m_download_id);
         });
 #if defined(AK_OS_MACOS)
         auto show_in_folder_name = "Show in Finder";
@@ -983,8 +983,7 @@ public:
         auto show_in_folder_name = "Show in Files";
 #endif
         m_show_in_folder_button = make_action(ChromeIcon::Folder, show_in_folder_name, [](DownloadRow& row) {
-            if (row.on_show_in_folder)
-                row.on_show_in_folder(row.m_download_id);
+            RemoteDownloads::the().show_in_folder(row.m_download_id);
         });
 
         (void)update_download(download);
@@ -1038,12 +1037,6 @@ public:
         return geometry_changed;
     }
 
-    Function<void(u64)> on_cancel_download;
-    Function<void(u64)> on_pause_download;
-    Function<void(u64)> on_resume_download;
-    Function<void(u64)> on_retry_download;
-    Function<void(u64)> on_show_in_folder;
-
 private:
     u64 m_download_id { 0 };
     bool m_is_paused { false };
@@ -1062,7 +1055,7 @@ public:
     AK_ALLOC_WITH_KMALLOC;
 
     explicit DownloadsPopover(QWidget* parent)
-        : Popover(parent, Qt::ToolTip)
+        : Popover(parent)
     {
         m_close_timer.setSingleShot(true);
         m_close_timer.setInterval(DOWNLOAD_LINK_CLICK_GRACE_PERIOD_MS);
@@ -1070,6 +1063,8 @@ public:
 
         card().setObjectName("LadybirdDownloadsPopover");
         card().setFixedWidth(DOWNLOADS_POPOVER_WIDTH);
+        layout()->setContentsMargins(16, 10, 16, 20);
+        cast_popover_shadow(card(), 10, 4);
 
         auto* layout = new QVBoxLayout(&card());
         layout->setContentsMargins(6, 12, 6, 6);
@@ -1136,6 +1131,7 @@ public:
         setStyleSheet(ChromeStyle::downloads_popover_style_sheet(palette));
     }
 
+    void set_takes_keyboard(bool takes_keyboard) { set_leaves_input_to_window(!takes_keyboard); }
     void defer_close() { m_close_timer.start(); }
     void cancel_deferred_close() { m_close_timer.stop(); }
 
@@ -1194,11 +1190,6 @@ public:
             m_scroll_area->setFixedHeight(max(height - overflow, 0));
     }
 
-    Function<void(u64)> on_cancel_download;
-    Function<void(u64)> on_pause_download;
-    Function<void(u64)> on_resume_download;
-    Function<void(u64)> on_retry_download;
-    Function<void(u64)> on_show_in_folder;
     Function<void()> on_clear_finished;
     Function<void()> on_open_all_downloads;
     Function<void()> on_window_geometry_change;
@@ -1208,7 +1199,8 @@ private:
     virtual void showEvent(QShowEvent* event) override
     {
         Popover::showEvent(event);
-        qApp->installEventFilter(this);
+        if (windowType() == Qt::ToolTip)
+            qApp->installEventFilter(this);
     }
 
     virtual void hideEvent(QHideEvent* event) override
@@ -1226,8 +1218,10 @@ private:
                 on_press_outside(static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
             break;
         case QEvent::KeyPress:
-            if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape)
+            if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
                 close();
+                return true;
+            }
             break;
         case QEvent::Move:
         case QEvent::Resize:
@@ -1265,26 +1259,6 @@ private:
 
         for (auto* download : downloads) {
             auto* row = new DownloadRow(*download, m_rows_widget);
-            row->on_cancel_download = [this](u64 id) {
-                if (on_cancel_download)
-                    on_cancel_download(id);
-            };
-            row->on_pause_download = [this](u64 id) {
-                if (on_pause_download)
-                    on_pause_download(id);
-            };
-            row->on_resume_download = [this](u64 id) {
-                if (on_resume_download)
-                    on_resume_download(id);
-            };
-            row->on_retry_download = [this](u64 id) {
-                if (on_retry_download)
-                    on_retry_download(id);
-            };
-            row->on_show_in_folder = [this](u64 id) {
-                if (on_show_in_folder)
-                    on_show_in_folder(id);
-            };
             m_rows_layout->addWidget(row);
             m_download_rows.append(row);
         }
@@ -1339,7 +1313,8 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent, Rol
             return;
         }
         m_downloads_button->setChecked(false);
-        show_downloads_popover();
+        // The button only has focus if the user reached it with the keyboard.
+        show_downloads_popover(m_downloads_button->hasFocus() ? TakesKeyboard::Yes : TakesKeyboard::No);
     });
 
     if constexpr (has_feedback_button) {
@@ -2659,7 +2634,7 @@ void WindowToolbar::show_feedback_popover()
 }
 
 // The downloads hang from the downloads button. Without any, the downloads page opens instead.
-void WindowToolbar::show_downloads_popover()
+void WindowToolbar::show_downloads_popover(TakesKeyboard takes_keyboard)
 {
     auto downloads = RemoteDownloads::the().downloads_of_session(m_is_private);
     if (!downloads_button_state(downloads).has_downloads) {
@@ -2672,27 +2647,6 @@ void WindowToolbar::show_downloads_popover()
         m_downloads_popover = new DownloadsPopover(this);
         m_downloads_popover->on_visibility_change = [this](bool visible) {
             m_downloads_button->setChecked(visible);
-        };
-        m_downloads_popover->on_cancel_download = [this](u64 id) {
-            auto& file_downloader = RemoteDownloads::the();
-            if (auto download = file_downloader.download(id); download.has_value() && WebView::FileDownloader::status_is_active(download->status))
-                file_downloader.cancel_download(id);
-            update_downloads_popover();
-        };
-        m_downloads_popover->on_pause_download = [this](u64 id) {
-            RemoteDownloads::the().pause_download(id);
-            update_downloads_popover();
-        };
-        m_downloads_popover->on_resume_download = [this](u64 id) {
-            RemoteDownloads::the().resume_download(id);
-            update_downloads_popover();
-        };
-        m_downloads_popover->on_retry_download = [](u64 id) {
-            RemoteDownloads::the().retry_download(id);
-        };
-        m_downloads_popover->on_show_in_folder = [](u64 id) {
-            if (auto download = RemoteDownloads::the().download(id); download.has_value())
-                RemoteDownloads::the().show_in_folder(id);
         };
         m_downloads_popover->on_clear_finished = [this] {
             RemoteDownloads::the().prune_inactive_downloads(m_is_private);
@@ -2724,6 +2678,8 @@ void WindowToolbar::show_downloads_popover()
 
     m_downloads_popover->update_chrome_style(palette());
     (void)m_downloads_popover->set_downloads(RemoteDownloads::the().downloads_of_session(m_is_private));
+    if (!m_downloads_popover->isVisible())
+        m_downloads_popover->set_takes_keyboard(takes_keyboard == TakesKeyboard::Yes);
     position_downloads_popover();
     m_downloads_popover->show();
     position_downloads_popover();

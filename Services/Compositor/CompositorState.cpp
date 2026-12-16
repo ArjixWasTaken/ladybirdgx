@@ -1581,6 +1581,12 @@ VSyncScheduler& CompositorState::vsync_scheduler_for_display(Optional<u64> displ
     });
 }
 
+void CompositorState::did_refresh_display(u64 display_id, MonotonicTime refresh_time, AK::Duration refresh_interval)
+{
+    if (auto scheduler = m_vsync_schedulers_by_display.get(display_id); scheduler.has_value())
+        (*scheduler)->did_refresh_display(refresh_time, refresh_interval);
+}
+
 namespace {
 
 struct ImageForRust {
@@ -1744,17 +1750,13 @@ RustFFI::FfiRasterHost CompositorState::raster_host(CompositorState& state)
             SkiaPainter::start_canvas(canvas, canvas_at_start_of(*target_state));
             canvas.clear(Gfx::to_skia_color(color)); },
         .surface_draw_surface = [](Gfx::PaintingSurface const* target, RustFFI::TargetState const* target_state, Gfx::PaintingSurface const* source, Gfx::IntRect source_rect, Gfx::IntRect target_rect, RustFFI::SurfaceBlend blend, RustFFI::SurfaceSampling sampling) {
-            auto image = source->sk_image_snapshot<sk_sp<SkImage>>();
-            if (!image)
-                return false;
             auto& canvas = canvas_of(target);
             SkAutoCanvasRestore restore_canvas_when_drawn { &canvas, true };
             SkiaPainter::start_canvas(canvas, canvas_at_start_of(*target_state));
             SkPaint paint;
             paint.setBlendMode(blend == RustFFI::SurfaceBlend::Source ? SkBlendMode::kSrc : SkBlendMode::kSrcOver);
             // Only tiles are drawn filtered.
-            Gfx::draw_tile_image_rect(canvas, *image, Gfx::to_skia_rect(source_rect), Gfx::to_skia_rect(target_rect), sampling == RustFFI::SurfaceSampling::Linear, paint);
-            return true; },
+            return source->draw_into(canvas, source_rect, target_rect, sampling == RustFFI::SurfaceSampling::Linear, paint); },
         .flush_surface = [](Gfx::PaintingSurface const* surface) { mutable_surface(surface).flush_and_submit(); },
         .compile_page_shader = [](void* host, ReadonlyBytes source) -> u64 { return state_of(host).compile_page_shader(StringView { source }); },
         .release_page_shader = [](void* host, u64 handle) {
