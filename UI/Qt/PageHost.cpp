@@ -240,4 +240,20 @@ void PageHost::did_set_remote_layer([[maybe_unused]] Compositing::RemoteLayerHos
 #endif
 }
 
+#ifndef LADYBIRD_HAS_WAYLAND_GPU_QUERY
+// NB: The page is in a layer or a window of its own here, which hides what Qt paints over it.
+bool PageHost::can_show_rail_over_page() const
+{
+    return false;
+}
+
+void PageHost::show_rail_over_page(QImage const&, QPoint)
+{
+}
+
+void PageHost::hide_rail_over_page()
+{
+}
+#endif
+
 }

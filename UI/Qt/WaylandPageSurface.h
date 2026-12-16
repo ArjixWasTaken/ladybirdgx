@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <AK/Array.h>
 #include <AK/Function.h>
 #include <AK/HashTable.h>
 #include <AK/NonnullOwnPtr.h>
@@ -15,6 +16,7 @@
 #include <LibGfx/Forward.h>
 #include <LibGfx/LinuxDmaBufHandle.h>
 
+#include <QImage>
 #include <QObject>
 #include <QPoint>
 #include <QPointer>
@@ -23,7 +25,7 @@
 
 #include <sys/types.h>
 
-class QImage;
+
 class QWindow;
 
 struct wl_buffer;
@@ -96,10 +98,17 @@ public:
     // Whether the compositor may still read the buffer that shows this backing store.
     bool holds_backing_store(u64 page_id, i32 bitmap_id) const;
 
-    // An image over the page, such as the address of a hovered link, at a position in the logical coordinates of the
-    // window's surface. It changes on screen together with the parent's next commit. False if the window has no surface.
-    bool show_overlay(QWindow& parent, QImage const&, QPoint position);
-    void hide_overlay();
+    // The images that can lie over the page: the address of a hovered link, and the window's sidebar where the page
+    // reaches under it.
+    enum class Overlay : u8 {
+        HoverText,
+        Rail,
+    };
+    // An image over the page, at a position in the logical coordinates of the window's surface. It changes on screen
+    // together with the parent's next commit, and comes back with the surface if the window replaces it. False if the
+    // window has no surface.
+    bool show_overlay(QWindow& parent, QImage const&, QPoint position, Overlay = Overlay::HoverText);
+    void hide_overlay(Overlay = Overlay::HoverText);
 
     struct HeldBackingStore {
         u64 page_id;
@@ -185,12 +194,23 @@ private:
 
     Vector<NonnullOwnPtr<Buffer>> m_buffers;
 
-    wl_surface* m_overlay_surface { nullptr };
-    wp_viewport* m_overlay_viewport { nullptr };
-    wl_subsurface* m_overlay_subsurface { nullptr };
-    bool m_overlay_is_attached { false };
-    // The compositor may read these until it releases them.
-    Vector<wl_buffer*> m_overlay_buffers;
+    struct OverlaySurface {
+        wl_surface* surface { nullptr };
+        wp_viewport* viewport { nullptr };
+        wl_subsurface* subsurface { nullptr };
+        bool is_attached { false };
+        // What it shows, which it shows again on a new subsurface.
+        QImage image;
+        QPoint position;
+        // The compositor may read these until it releases them.
+        Vector<wl_buffer*> buffers;
+    };
+    bool attach_overlay(OverlaySurface&);
+    void detach_overlay(OverlaySurface&);
+    OverlaySurface& overlay(Overlay which) { return m_overlays[to_underlying(which)]; }
+
+    Array<OverlaySurface, 2> m_overlays;
+    u64 m_subsurfaces_made { 0 };
 };
 
 }

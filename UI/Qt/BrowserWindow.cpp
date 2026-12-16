@@ -1159,6 +1159,8 @@ void BrowserWindow::initialize_tab(Tab* tab, Optional<SessionStore::ReopenedTab>
 
 void BrowserWindow::show_page_of_current_tab()
 {
+    // NB: The new tab page reaches under the sidebar, whose buttons stand on its wallpaper, as GX's do.
+    m_tabs_container->set_leading_rail_floats_over_page(m_current_tab && m_current_tab->shows_shared_new_tab());
     if (m_current_tab && m_current_tab->shows_shared_new_tab()) {
         m_shared_new_tab->show_in(*m_current_tab);
         return;

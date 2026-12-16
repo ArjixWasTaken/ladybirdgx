@@ -21,6 +21,7 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
+#include <UI/Qt/GXSidebar.h>
 #if defined(USE_DIRECTX)
 #    include <UI/Qt/FloatingSurfaceLayer.h>
 #endif
@@ -3960,7 +3961,55 @@ void TabWidget::set_leading_rail(QWidget* rail)
     m_leading_rail = rail;
     if (rail)
         rail->setParent(this);
+    if (auto* sidebar = qobject_cast<GXSidebar*>(rail))
+        connect(sidebar, &GXSidebar::appearance_over_page_changed, this, [this] { update_leading_rail_over_page(); });
     rebuild_layout();
+}
+
+void TabWidget::set_leading_rail_floats_over_page(bool floats)
+{
+    if (m_leading_rail_wants_to_float == floats)
+        return;
+    m_leading_rail_wants_to_float = floats;
+    rebuild_layout();
+}
+
+// NB: The rail lies over the page column, whose page stack reaches under it, while the rest of the column stays beside
+//     it. The layout of the column places the stack beside the rail, so the stack is moved under it after each layout.
+void TabWidget::place_floating_leading_rail()
+{
+    auto* sidebar = qobject_cast<GXSidebar*>(m_leading_rail.data());
+    if (!m_leading_rail_floats || !m_leading_rail) {
+        if (sidebar)
+            sidebar->set_floats_over_page(false);
+        m_page_host->hide_rail_over_page();
+        return;
+    }
+    auto column = m_page_column->geometry();
+    m_leading_rail->setGeometry(column.x(), column.y(), GXSidebar::width, column.height());
+    m_leading_rail->raise();
+    auto stack = m_stacked_widget->geometry();
+    if (stack.left() != 0) {
+        stack.setLeft(0);
+        m_stacked_widget->setGeometry(stack);
+    }
+    if (sidebar)
+        sidebar->set_floats_over_page(true, stack.top());
+    update_leading_rail_over_page();
+}
+
+void TabWidget::update_leading_rail_over_page()
+{
+    auto* sidebar = qobject_cast<GXSidebar*>(m_leading_rail.data());
+    if (!m_leading_rail_floats || !sidebar)
+        return;
+    auto image = sidebar->image_over_page();
+    if (image.isNull()) {
+        m_page_host->hide_rail_over_page();
+        return;
+    }
+    auto position = sidebar->mapTo(this, QPoint(0, m_stacked_widget->y())) - m_stacked_widget->mapTo(this, QPoint());
+    m_page_host->show_rail_over_page(image, position);
 }
 
 void TabWidget::set_tab_bar_visible(bool visible)
@@ -4632,6 +4681,8 @@ bool TabWidget::eventFilter(QObject* watched, QEvent* event)
 
     if ((watched == m_page_column || watched == m_vertical_tabs_content) && (event->type() == QEvent::Move || event->type() == QEvent::Resize))
         place_toolbar_over_page_column();
+    if (watched == m_page_column && m_leading_rail_floats && (event->type() == QEvent::Move || event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest))
+        place_floating_leading_rail();
 
     // NB: Each step of a sidebar toggle lays out the sidebar itself, with the pictures of its buttons on top.
     if (watched == m_toolbar && event->type() == QEvent::Resize && !slides_page_with_toggling_sidebar()) {
@@ -4956,6 +5007,8 @@ void TabWidget::rebuild_layout()
     if (m_tab_bar->tab_layout() == TabLayout::Horizontal)
         m_vertical_tabs_toggle_button->hide();
 
+    m_leading_rail_floats = false;
+    m_page_column_layout->setContentsMargins(0, 0, 0, 0);
     if (m_tab_bar->tab_layout() != TabLayout::Horizontal) {
         rebuild_layout_for_vertical_tabs();
 
@@ -5006,8 +5059,14 @@ void TabWidget::rebuild_layout()
         rebuild_page_column();
 
         m_main_layout->addWidget(m_tab_bar_row);
-        // NB: The rail runs down beside the toolbar and the page, below the tab strip with the Ladybird button.
-        if (m_leading_rail) {
+        // NB: The rail runs down beside the toolbar and the page, below the tab strip with the Ladybird button. Where the
+        //     page reaches under it, it lies over the page column instead, whose bars stay beside it.
+        m_leading_rail_floats = m_leading_rail && m_leading_rail_wants_to_float && m_toolbar_follows_page_column && m_page_host->can_show_rail_over_page();
+        m_page_column_layout->setContentsMargins(m_leading_rail_floats ? GXSidebar::width : 0, 0, 0, 0);
+        if (m_leading_rail_floats) {
+            m_main_layout->addWidget(m_page_column, 1);
+            m_leading_rail->show();
+        } else if (m_leading_rail) {
             auto* row = new QHBoxLayout;
             row->setContentsMargins(0, 0, 0, 0);
             row->setSpacing(0);
@@ -5028,6 +5087,7 @@ void TabWidget::rebuild_layout()
     place_toolbar_sidebar_buttons();
     m_main_layout->activate();
     place_toolbar_over_page_column();
+    place_floating_leading_rail();
 }
 
 void TabWidget::rebuild_layout_for_horizontal_tabs()
@@ -5678,9 +5738,11 @@ void TabWidget::place_toolbar_over_page_column()
     // NB: The toolbar lies over the page rather than in a layout, so its stand-in keeps the window wide enough for it.
     m_toolbar_placeholder->setMinimumWidth(m_toolbar->minimumSizeHint().width());
 
-    auto position = m_page_column->mapTo(this, QPoint());
+    // NB: Where the leading rail lies over the page column, the toolbar stays beside it.
+    auto inset = m_leading_rail_floats ? GXSidebar::width : 0;
+    auto position = m_page_column->mapTo(this, QPoint(inset, 0));
     // NB: While the sidebar toggles, the page reaches past the window's edge, but the toolbar stays within the window.
-    auto toolbar_width = min(m_page_column->width(), width() - position.x());
+    auto toolbar_width = min(m_page_column->width() - inset, width() - position.x());
     m_toolbar->setGeometry(position.x(), position.y(), toolbar_width, m_toolbar_placeholder->height());
     m_toolbar->stackUnder(m_vertical_tab_bar_column);
 

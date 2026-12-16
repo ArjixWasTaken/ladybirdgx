@@ -74,6 +74,16 @@ public:
 
     static constexpr int width = 44;
 
+    // Whether the page reaches under the sidebar, as the new tab page does in GX, from the height given down, where the
+    // sidebar then shows its buttons over the page. Where the page is a surface of its own, a picture of the sidebar
+    // shows over it, which changes with every change of the sidebar.
+    void set_floats_over_page(bool, int page_top = 0);
+    bool floats_over_page() const { return m_floats_over_page; }
+    QImage image_over_page();
+
+signals:
+    void appearance_over_page_changed();
+
 protected:
     virtual void changeEvent(QEvent*) override;
     virtual void showEvent(QShowEvent*) override;
@@ -92,6 +102,7 @@ private:
     void update_music_meter_wanted();
     void update_music_meter_state();
     void update_shaders_button();
+    void appearance_may_have_changed();
 
     bool m_is_private { false };
     Function<void()> m_on_shaders;
@@ -102,6 +113,10 @@ private:
     QPointer<GXFeaturesPopover> m_features_popover;
     QPointer<GXShaderPopover> m_shader_popover;
     QPointer<QWidget> m_watched_window;
+    bool m_floats_over_page { false };
+    int m_page_top { 0 };
+    bool m_renders_image_over_page { false };
+    QTimer m_appearance_timer;
 };
 
 // The switches of the features of GX mods, which the GX button of the sidebar opens.

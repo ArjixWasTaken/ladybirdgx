@@ -64,6 +64,13 @@ public:
     // Without a view, the host shows nothing.
     void show_view(WebContentView*);
     bool shows(WebContentView const& view) const { return m_shown_view == &view; }
+
+    // Whether the host can show an image of the window's sidebar over the page, where the page reaches under it, as the
+    // new tab page does in GX. It cannot where the page is in a window of its own that hides what Qt paints over it.
+    bool can_show_rail_over_page() const;
+    // The image of the sidebar, at a position in the covered widget, which the host shows over the page until hidden.
+    void show_rail_over_page(QImage const&, QPoint position);
+    void hide_rail_over_page();
     void view_was_opened_in_hub(WebContentView&);
     // None while the Hub does not know the host.
     Optional<u64> id_in_hub() const { return m_exists_in_hub ? Optional<u64> { m_id } : Optional<u64> {}; }
@@ -256,6 +263,9 @@ private:
     QRect m_page_surface_rect;
     // Where the page surface last showed a frame, in the logical coordinates of the browser window's surface.
     QPoint m_page_surface_position;
+    void update_rail_over_page();
+    QImage m_rail_over_page;
+    QPoint m_rail_over_page_position;
 #    endif
 
     VulkanWindow* m_vulkan_window { nullptr };
