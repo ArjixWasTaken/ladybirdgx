@@ -735,6 +735,21 @@ void ConnectionFromUI::gx_mod_set_feature(String key, bool enabled)
     Application::the().gx_mod_selection_did_change();
 }
 
+void ConnectionFromUI::gx_mod_choose_variant(String key, String mod_id, String variant)
+{
+    JsonObject command;
+    command.set("action"sv, "setFeature"sv);
+    command.set("feature"sv, key);
+    command.set("enabled"sv, true);
+    command.set("mod"sv, mod_id);
+    command.set("variant"sv, variant);
+    if (auto result = Application::extension_registry().change_gx_mod_selection(JsonValue { move(command) }.serialized()); result.is_error()) {
+        warnln("Couldn’t change the mods: {}", result.error());
+        return;
+    }
+    Application::the().gx_mod_selection_did_change();
+}
+
 void ConnectionFromUI::gx_mod_music_meter(bool wanted)
 {
     if (auto* sounds = WebView::GXModSounds::the())

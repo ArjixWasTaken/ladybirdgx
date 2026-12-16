@@ -1677,14 +1677,34 @@ impl ExtensionRegistry {
                         .as_str()
                         .is_some_and(|id| id != gx_mod_selection::BUILT_IN_MOD_ID),
                 };
-                states.push(json!({
+                let mut state = json!({
                     "key": feature["key"],
                     "name": feature["name"],
                     "category": category["key"],
                     "enabled": feature["enabled"],
                     "available": feature["available"],
                     "active": active,
-                }));
+                });
+                // NB: The UI picks a shader itself, from those of the mods: the browser has none of its own.
+                if feature["key"] == GxFeature::Shaders.key() {
+                    let variants: Vec<Value> = feature["variants"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|variant| variant["builtIn"] != true)
+                        .map(|variant| {
+                            json!({
+                                "mod": variant["mod"],
+                                "modName": variant["modName"],
+                                "variant": variant["variant"],
+                                "name": variant["name"],
+                            })
+                        })
+                        .collect();
+                    state["variants"] = Value::Array(variants);
+                    state["choice"] = if active { feature["active"].clone() } else { Value::Null };
+                }
+                states.push(state);
             }
         }
         Value::Array(states)
@@ -3296,11 +3316,29 @@ mod tests {
         assert_eq!(shader["source"], "data");
         assert_eq!(shader["animation"], json!({ "duration": 60.0, "steps": 3600.0 }));
         assert!(shader["version"].as_str().is_some_and(|version| !version.is_empty()));
+        let shaders_state = |registry: &ExtensionRegistry| {
+            registry
+                .gx_mod_feature_states()
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|state| state["key"] == "shaders")
+                .unwrap()
+                .clone()
+        };
+        let state = shaders_state(&registry);
+        // NB: The browser has no shader of its own to offer.
+        assert_eq!(
+            state["variants"],
+            json!([{ "mod": id.as_str(), "modName": "Anime", "variant": "0", "name": "Glow" }])
+        );
+        assert_eq!(state["choice"], json!({ "mod": id.as_str(), "variant": "0" }));
 
         registry
             .change_gx_mod_selection(&json!({ "action": "setFeature", "feature": "shaders", "enabled": false }))
             .unwrap();
         assert_eq!(registry.active_gx_shader(), Value::Null);
+        assert_eq!(shaders_state(&registry)["choice"], Value::Null);
     }
 
     #[test]

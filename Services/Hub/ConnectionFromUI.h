@@ -70,6 +70,7 @@ private:
     virtual void gx_mod_activity(float amount) override;
     virtual void gx_mod_sound_context(bool focused, bool private_focused) override;
     virtual void gx_mod_set_feature(String key, bool enabled) override;
+    virtual void gx_mod_choose_variant(String key, String mod_id, String variant) override;
     virtual void gx_mod_music_meter(bool wanted) override;
     virtual void send_web_ui_message(u64 web_ui_id, String name, JsonValue data) override;
     virtual Messages::HubServer::WebUiConsumeUserActivationResponse web_ui_consume_user_activation(u64 web_ui_id) override;

@@ -17,10 +17,12 @@
 #include <UI/Qt/Popover.h>
 
 class QGridLayout;
+class QVBoxLayout;
 
 namespace Ladybird {
 
 class GXFeaturesPopover;
+class GXShaderPopover;
 
 // How loud the music of GX mods is, as bars that move with it. A click turns the music on or off.
 class MusicMeterButton final : public QAbstractButton {
@@ -67,6 +69,8 @@ public:
     MusicMeterButton& music_meter() { return *m_music_meter; }
     GXFeaturesPopover* features_popover() { return m_features_popover; }
     void show_features();
+    GXShaderPopover* shader_popover() { return m_shader_popover; }
+    void show_shaders();
 
     static constexpr int width = 44;
 
@@ -87,6 +91,7 @@ private:
     void update_icons();
     void update_music_meter_wanted();
     void update_music_meter_state();
+    void update_shaders_button();
 
     bool m_is_private { false };
     Function<void()> m_on_shaders;
@@ -95,6 +100,7 @@ private:
     MusicMeterButton* m_music_meter { nullptr };
     QToolButton* m_gx_button { nullptr };
     QPointer<GXFeaturesPopover> m_features_popover;
+    QPointer<GXShaderPopover> m_shader_popover;
     QPointer<QWidget> m_watched_window;
 };
 
@@ -114,6 +120,24 @@ private:
     void rebuild();
 
     QGridLayout* m_grid { nullptr };
+};
+
+// The shaders of GX mods, of which the shaders button of the sidebar picks one, or none.
+class GXShaderPopover final : public Popover {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    explicit GXShaderPopover(QWidget* parent);
+
+    Function<void()> on_open_mods;
+
+    // Places the popover beside the anchor, toward the page, with their tops aligned.
+    void show_beside(QWidget& anchor);
+
+private:
+    void rebuild();
+
+    QVBoxLayout* m_choices { nullptr };
 };
 
 }

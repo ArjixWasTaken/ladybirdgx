@@ -38,6 +38,25 @@ void GXModState::set_features(JsonValue const& features)
             auto key = object.get_string("key"sv);
             if (!key.has_value())
                 return;
+            auto string_of = [](JsonObject const& object, StringView name) { return object.get_string(name).value_or({}); };
+            Vector<Variant> variants;
+            if (auto list = object.get_array("variants"sv); list.has_value()) {
+                list->for_each([&](JsonValue const& variant) {
+                    if (!variant.is_object())
+                        return;
+                    auto const& entry = variant.as_object();
+                    variants.append({ string_of(entry, "mod"sv), string_of(entry, "modName"sv), string_of(entry, "variant"sv), string_of(entry, "name"sv) });
+                });
+            }
+            Optional<Variant> choice;
+            if (auto chosen = object.get_object("choice"sv); chosen.has_value()) {
+                auto mod_id = string_of(*chosen, "mod"sv);
+                auto variant_id = string_of(*chosen, "variant"sv);
+                for (auto const& variant : variants) {
+                    if (variant.mod_id == mod_id && variant.variant == variant_id)
+                        choice = variant;
+                }
+            }
             parsed.append({
                 .key = *key,
                 .name = object.get_string("name"sv).value_or(*key),
@@ -45,6 +64,8 @@ void GXModState::set_features(JsonValue const& features)
                 .enabled = object.get_bool("enabled"sv).value_or(false),
                 .available = object.get_bool("available"sv).value_or(false),
                 .active = object.get_bool("active"sv).value_or(false),
+                .variants = move(variants),
+                .choice = move(choice),
             });
         });
     }
@@ -64,6 +85,12 @@ void GXModState::set_feature_enabled(StringView key, bool enabled)
 {
     if (auto* hub = HubConnection::the_if_connected())
         hub->async_gx_mod_set_feature(MUST(String::from_utf8(key)), enabled);
+}
+
+void GXModState::choose_variant(StringView key, Variant const& variant)
+{
+    if (auto* hub = HubConnection::the_if_connected())
+        hub->async_gx_mod_choose_variant(MUST(String::from_utf8(key)), variant.mod_id, variant.variant);
 }
 
 void GXModState::set_music_meter_wanted(QObject const& wanter, bool wanted)

@@ -27,9 +27,12 @@
 #include <QCheckBox>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QRadioButton>
 #include <QTemporaryDir>
+#include <QToolButton>
 #include <QtCore/qtestsupport_core.h>
 
 using namespace Ladybird;
@@ -217,6 +220,58 @@ TEST_CASE(gx_features_popover_has_a_switch_for_each_feature)
     GXModState::the().set_features(MUST(JsonValue::from_string(R"([])"sv)));
     EXPECT(!sidebar->music_meter().isEnabled());
     EXPECT(popover->findChildren<QCheckBox*>().isEmpty() || QTest::qWaitFor([&] { return popover->findChildren<QCheckBox*>().isEmpty(); }));
+}
+
+TEST_CASE(gx_shaders_button_picks_among_the_shaders_of_mods)
+{
+    auto& window = Application::the().new_window({ URL::about_blank() });
+    auto* sidebar = window.gx_sidebar();
+    auto* shaders_button = sidebar->findChild<QToolButton*>("LadybirdGXSidebarShadersButton");
+    VERIFY(shaders_button);
+    GXModState::the().set_features(MUST(JsonValue::from_string(R"([
+        {"key":"shaders","name":"Shaders","category":"effects","enabled":false,"available":false,"active":false,"variants":[],"choice":null}
+    ])"sv)));
+    EXPECT(!shaders_button->isEnabled());
+
+    GXModState::the().set_features(MUST(JsonValue::from_string(R"([
+        {"key":"shaders","name":"Shaders","category":"effects","enabled":true,"available":true,"active":true,
+         "variants":[
+            {"mod":"a@crx","modName":"Glitchy","variant":"Color Glitch","name":"Color Glitch"},
+            {"mod":"a@crx","modName":"Glitchy","variant":"Scanlines","name":"Scanlines"},
+            {"mod":"b@crx","modName":"Weather","variant":"Rain","name":"Rain"}
+         ],
+         "choice":{"mod":"b@crx","variant":"Rain"}}
+    ])"sv)));
+    EXPECT(shaders_button->isEnabled());
+    shaders_button->click();
+    auto* popover = sidebar->shader_popover();
+    VERIFY(popover);
+    EXPECT(QTest::qWaitFor([&] { return popover->isVisible(); }));
+    // NB: The card starts level with the top of the button.
+    auto card_top = popover->card().mapToGlobal(popover->card().rect().topLeft()).y();
+    EXPECT(abs(card_top - shaders_button->mapToGlobal(shaders_button->rect().topLeft()).y()) <= 1);
+
+    auto choices = popover->findChildren<QRadioButton*>();
+    EXPECT_EQ(choices.size(), 4);
+    auto* off = popover->findChild<QRadioButton*>("LadybirdGXShaderChoice_Off");
+    auto* rain = popover->findChild<QRadioButton*>("LadybirdGXShaderChoice_b@crx_Rain");
+    VERIFY(off && rain);
+    EXPECT(rain->isChecked() && !off->isChecked());
+    // NB: Shaders of several mods come under the names of their mods.
+    EXPECT_EQ(popover->findChildren<QLabel*>("LadybirdGXShaderMod").size(), 2);
+
+    // NB: A shader that is off leaves Off picked.
+    GXModState::the().set_features(MUST(JsonValue::from_string(R"([
+        {"key":"shaders","name":"Shaders","category":"effects","enabled":false,"available":true,"active":false,
+         "variants":[{"mod":"b@crx","modName":"Weather","variant":"Rain","name":"Rain"}],"choice":null}
+    ])"sv)));
+    EXPECT(QTest::qWaitFor([&] {
+        auto* off = popover->findChild<QRadioButton*>("LadybirdGXShaderChoice_Off");
+        return off && off->isChecked() && popover->findChildren<QRadioButton*>().size() == 2;
+    }));
+    EXPECT(popover->findChildren<QLabel*>("LadybirdGXShaderMod").isEmpty());
+    popover->close();
+    GXModState::the().set_features(MUST(JsonValue::from_string(R"([])"sv)));
 }
 
 TEST_CASE(gx_feature_switches_go_through_the_hub_and_back)

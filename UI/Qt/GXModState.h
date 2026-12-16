@@ -23,6 +23,14 @@ class GXModState final : public QObject {
 public:
     static GXModState& the();
 
+    // A variant of a feature that a mod offers, which the UI can pick, as a shader.
+    struct Variant {
+        String mod_id;
+        String mod_name;
+        String variant;
+        String name;
+    };
+
     struct Feature {
         String key;
         String name;
@@ -30,6 +38,9 @@ public:
         bool enabled { false };
         bool available { false };
         bool active { false };
+        // For the features that the UI picks a variant of: what the mods offer, and what is picked while it is on.
+        Vector<Variant> variants;
+        Optional<Variant> choice;
     };
 
     Vector<Feature> const& features() const { return m_features; }
@@ -42,6 +53,8 @@ public:
 
     // Turns the feature on or off, as its switch in about:mods does.
     void set_feature_enabled(StringView key, bool enabled);
+    // Turns the feature on with the variant, as picking it in about:mods does.
+    void choose_variant(StringView key, Variant const&);
     // Whether the object, such as a window's meter, shows how loud the music is. The Hub measures it while any does.
     void set_music_meter_wanted(QObject const& wanter, bool wanted);
 

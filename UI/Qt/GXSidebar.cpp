@@ -4,11 +4,13 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/AnyOf.h>
 #include <QEvent>
 #include <QGridLayout>
 #include <QLabel>
 #include <QPainter>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QScreen>
 #include <QStyleOptionToolButton>
 #include <QStylePainter>
@@ -28,6 +30,7 @@ static constexpr float METER_EASING = 0.35f;
 static constexpr int METER_FRAME_MS = 33;
 
 static constexpr auto MUSIC_FEATURE = "background_music"sv;
+static constexpr auto SHADERS_FEATURE = "shaders"sv;
 // NB: Less than the room below the GX button, so that the popover ends inside the window.
 static constexpr int BOTTOM_SHADOW_MARGIN = 6;
 
@@ -171,9 +174,8 @@ GXSidebar::GXSidebar(QWidget* parent, bool is_private)
 
     auto add = [&](QToolButton* button) { layout->addWidget(button, 0, Qt::AlignHCenter); };
     add(add_button(ChromeIcon::Mods, "LadybirdGXSidebarModsButton", "Mods", on_mods));
-    // NB: Shaders come in a later change, so the button only says that they will.
-    m_shaders_button = add_button(ChromeIcon::Shaders, "LadybirdGXSidebarShadersButton", "Shaders are not supported yet", m_on_shaders);
-    m_shaders_button->setEnabled(false);
+    m_on_shaders = [this] { show_shaders(); };
+    m_shaders_button = add_button(ChromeIcon::Shaders, "LadybirdGXSidebarShadersButton", "Shaders", m_on_shaders);
     add(m_shaders_button);
     layout->addSpacing(GROUP_GAP);
     add(add_button(ChromeIcon::Download, "LadybirdGXSidebarDownloadsButton", "Downloads", on_downloads));
@@ -195,8 +197,37 @@ GXSidebar::GXSidebar(QWidget* parent, bool is_private)
     QObject::connect(m_gx_button, &QToolButton::clicked, this, [this] { show_features(); });
     add(m_gx_button);
 
-    QObject::connect(&GXModState::the(), &GXModState::features_changed, this, [this] { update_music_meter_state(); });
+    QObject::connect(&GXModState::the(), &GXModState::features_changed, this, [this] {
+        update_music_meter_state();
+        update_shaders_button();
+    });
+    update_shaders_button();
+}
+
+// NB: The button picks among the shaders of mods, so it does nothing while none has one.
+void GXSidebar::update_shaders_button()
+{
+    auto shaders = GXModState::the().feature(SHADERS_FEATURE);
+    auto available = shaders.has_value() && !shaders->variants.is_empty();
+    m_shaders_button->setEnabled(available);
+    auto tooltip = available ? QStringLiteral("Shaders") : QStringLiteral("No installed mod has shaders");
+    m_shaders_button->setToolTip(tooltip);
+    m_shaders_button->setAccessibleName(QStringLiteral("Shaders"));
+    if (!available && m_shader_popover)
+        m_shader_popover->close();
     update_icons();
+}
+
+void GXSidebar::show_shaders()
+{
+    if (!m_shader_popover) {
+        m_shader_popover = new GXShaderPopover(this);
+        m_shader_popover->on_open_mods = [this] {
+            if (on_mods)
+                on_mods();
+        };
+    }
+    m_shader_popover->show_beside(*m_shaders_button);
 }
 
 GXSidebar::~GXSidebar()
@@ -422,6 +453,103 @@ void GXFeaturesPopover::show_beside(QWidget& anchor)
     }
     move(card_position - QPoint(margins.left(), margins.top()));
     set_anchor_point(QPoint(card_position.x(), card_position.y() + card_size.height()));
+    show();
+}
+
+static QString qstring_of(String const& string)
+{
+    auto view = string.bytes_as_string_view();
+    return QString::fromUtf8(view.characters_without_null_termination(), view.length());
+}
+
+GXShaderPopover::GXShaderPopover(QWidget* parent)
+    : Popover(parent)
+{
+    setObjectName("LadybirdGXShaderPopover");
+    card().setObjectName("LadybirdMessagePopover");
+    setStyleSheet(ChromeStyle::message_popover_style_sheet(palette()));
+
+    auto* layout = new QVBoxLayout(&card());
+    layout->setContentsMargins(16, 14, 16, 14);
+    layout->setSpacing(10);
+
+    auto* header = new QHBoxLayout;
+    auto* title = new QLabel("Shaders", &card());
+    title->setObjectName("LadybirdMessagePopoverTitle");
+    header->addWidget(title, 1);
+    auto* mods_button = new QPushButton("Open Mods", &card());
+    mods_button->setObjectName("LadybirdGXShadersOpenModsButton");
+    mods_button->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    QObject::connect(mods_button, &QPushButton::clicked, this, [this] {
+        close();
+        if (on_open_mods)
+            on_open_mods();
+    });
+    header->addWidget(mods_button);
+    layout->addLayout(header);
+
+    m_choices = new QVBoxLayout;
+    m_choices->setSpacing(6);
+    layout->addLayout(m_choices);
+
+    QObject::connect(&GXModState::the(), &GXModState::features_changed, this, [this] { rebuild(); });
+    rebuild();
+}
+
+// NB: The shaders come by mod, in the order of about:mods, under the name of their mod where several mods have some.
+//     The popover stays open, so that one shader after another can be tried on the page.
+void GXShaderPopover::rebuild()
+{
+    while (auto* item = m_choices->takeAt(0)) {
+        if (auto* widget = item->widget())
+            widget->deleteLater();
+        delete item;
+    }
+    auto shaders = GXModState::the().feature(SHADERS_FEATURE);
+    if (!shaders.has_value())
+        return;
+
+    auto* off = new QRadioButton("Off", &card());
+    off->setObjectName("LadybirdGXShaderChoice_Off");
+    off->setChecked(!shaders->choice.has_value());
+    QObject::connect(off, &QRadioButton::clicked, this, [] { GXModState::the().set_feature_enabled(SHADERS_FEATURE, false); });
+    m_choices->addWidget(off);
+
+    auto several_mods = any_of(shaders->variants, [&](auto const& variant) { return variant.mod_id != shaders->variants.first().mod_id; });
+    Optional<String> current_mod;
+    for (auto const& variant : shaders->variants) {
+        if (several_mods && current_mod != variant.mod_id) {
+            current_mod = variant.mod_id;
+            auto* heading = new QLabel(qstring_of(variant.mod_name), &card());
+            heading->setObjectName("LadybirdGXShaderMod");
+            auto heading_font = heading->font();
+            heading_font.setBold(true);
+            heading->setFont(heading_font);
+            m_choices->addWidget(heading);
+        }
+        auto* choice = new QRadioButton(qstring_of(variant.name), &card());
+        choice->setObjectName(QString("LadybirdGXShaderChoice_%1_%2").arg(qstring_of(variant.mod_id), qstring_of(variant.variant)));
+        choice->setChecked(shaders->choice.has_value() && shaders->choice->mod_id == variant.mod_id && shaders->choice->variant == variant.variant);
+        QObject::connect(choice, &QRadioButton::clicked, this, [variant] { GXModState::the().choose_variant(SHADERS_FEATURE, variant); });
+        m_choices->addWidget(choice);
+    }
+    adjustSize();
+}
+
+void GXShaderPopover::show_beside(QWidget& anchor)
+{
+    adjustSize();
+    auto margins = layout()->contentsMargins();
+    auto card_size = size().shrunkBy(margins);
+    auto anchor_top_right = anchor.mapToGlobal(anchor.rect().topRight());
+    QPoint card_position(anchor_top_right.x() + 10, anchor_top_right.y());
+    if (auto* screen = anchor.screen()) {
+        auto available = screen->availableGeometry();
+        card_position.setX(min(card_position.x(), available.right() - card_size.width() + 1));
+        card_position.setY(clamp(card_position.y(), available.top(), max(available.top(), available.bottom() - card_size.height() + 1)));
+    }
+    move(card_position - QPoint(margins.left(), margins.top()));
+    set_anchor_point(card_position);
     show();
 }
 
