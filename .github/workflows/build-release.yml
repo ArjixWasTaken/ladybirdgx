@@ -195,12 +195,18 @@ jobs:
             Build/packages/*.AppImage
             Build/packages/*-third-party-sources.tar
 
+      # NB: An upload that isn't archived holds one file, so the AppImage and its zsync file each have their own.
       - name: Upload the AppImage
         uses: actions/upload-artifact@v7.0.2
         with:
-          path: |
-            Build/packages/ladybird-*.AppImage
-            Build/packages/ladybird-*.AppImage.zsync
+          path: Build/packages/ladybird-*.AppImage
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the zsync file of the AppImage
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          path: Build/packages/ladybird-*.AppImage.zsync
           archive: false
           if-no-files-found: error
 
