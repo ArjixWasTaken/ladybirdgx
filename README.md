@@ -64,14 +64,16 @@ screen is kept across restarts.
 
 ## Download
 
-Get the AppImage for Linux or the disk image for macOS from the
-[releases](https://github.com/ArjixWasTaken/ladybirdgx/releases). The AppImage needs to be made executable first:
+Get Ladybird GX from the [releases](https://github.com/ArjixWasTaken/ladybirdgx/releases).
+
+**Linux:** download the AppImage for your architecture, and make it executable before running it:
 
 ```bash
 chmod +x ladybird-*-Linux-x86_64.AppImage
 ```
 
-The disk image isn't signed. Open Ladybird with right-click → Open the first time, or run:
+**macOS:** download the `.dmg` and move Ladybird to Applications. The disk image isn't signed, so macOS blocks it at
+first: open Ladybird with right-click → Open the first time, or run:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Ladybird.app
