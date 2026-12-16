@@ -1913,3 +1913,15 @@ TEST_CASE(close_action_closes_the_active_extension_window)
     EXPECT(QTest::qWaitFor([&] { return !window; }));
     EXPECT_EQ(browser_window.tab_count(), 1);
 }
+
+TEST_CASE(tabs_stay_along_the_top_of_the_window)
+{
+    auto saved_tab_settings = Application::settings().tab_settings();
+    ScopeGuard restore_tab_settings = [&] { Application::settings().set_tab_settings(saved_tab_settings); };
+
+    // Settings that ask for vertical tabs, as an imported file may, leave the tabs along the top, as in GX.
+    auto tab_settings = saved_tab_settings;
+    tab_settings.vertical_tabs_enabled = true;
+    Application::settings().set_tab_settings(tab_settings);
+    EXPECT(!Application::settings().tab_settings().vertical_tabs_enabled);
+}

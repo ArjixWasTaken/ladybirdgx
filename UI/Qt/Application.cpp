@@ -921,6 +921,17 @@ ErrorOr<int> Application::execute()
     return m_event_loop->exec();
 }
 
+// NB: This fork has no vertical tabs (see supports_vertical_tabs()), but settings that a browser with them saved, or
+//     that the user imports, may still ask for them.
+static void keep_tabs_along_the_top()
+{
+    auto tab_settings = Application::settings().tab_settings();
+    if (!tab_settings.vertical_tabs_enabled)
+        return;
+    tab_settings.vertical_tabs_enabled = false;
+    Application::settings().set_tab_settings(tab_settings);
+}
+
 class Application::ActionSettingsObserver final : public WebView::SettingsObserver {
     AK_ALLOC_WITH_KMALLOC;
 
@@ -940,6 +951,7 @@ private:
 
     virtual void tab_settings_changed() override
     {
+        keep_tabs_along_the_top();
         m_application.update_vertical_tabs_action();
     }
 
@@ -1242,6 +1254,7 @@ void Application::initialize_platform_actions(PageOptions const& options)
         m_application_menu_owner = make<QWidget>();
         create_application_actions(options);
 
+        keep_tabs_along_the_top();
         m_action_settings_observer = make<ActionSettingsObserver>(*this);
 
 #if defined(AK_OS_MACOS)

@@ -347,7 +347,8 @@ private:
     Web::Clipboard::SystemClipboardItem clipboard_item() const;
 
     bool supports_system_menu_bar() const;
-    bool supports_vertical_tabs() const { return true; }
+    // NB: This fork keeps the tabs along the top of the window, as GX does.
+    bool supports_vertical_tabs() const { return false; }
     bool supports_client_side_window_decorations() const
     {
 #if defined(AK_OS_MACOS)

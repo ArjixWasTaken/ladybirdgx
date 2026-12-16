@@ -792,6 +792,8 @@ void BrowserWindow::initialize_window_context_menu()
 
     // The tab layouts of Settings, with the sidebar's side made part of the choice.
     auto* tab_layout_menu = m_window_context_menu->addMenu("Tab &Layout");
+    // NB: This fork keeps the tabs along the top of the window, so there is no layout to pick.
+    tab_layout_menu->menuAction()->setVisible(false);
     m_tab_layout_actions = new QActionGroup(this);
     auto add_tab_layout = [&](char const* text, TabLayoutChoice choice) {
         auto* action = tab_layout_menu->addAction(text);
