@@ -117,5 +117,7 @@ done < <(find "$appdir/usr/lib" -mindepth 2 -type f -name '*.so*')
 
 ln -sf usr/bin/ladybird "$appdir/AppRun"
 
+# NB: appimagetool writes the zsync file to the directory it runs in.
+cd "$output_directory"
 ARCH="$architecture" "$work_directory/appimagetool" --no-appstream --runtime-file "$work_directory/runtime" \
     -u "$update_information" "$appdir" "$output_directory/$name"
