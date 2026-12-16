@@ -28,22 +28,25 @@ output_directory=$(realpath "$4")
 LINUXDEPLOY_URL=https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1
 APPIMAGETOOL_URL=https://github.com/AppImage/appimagetool/releases/download/1.9.1
 RUNTIME_URL=https://github.com/AppImage/type2-runtime/releases/download/20251108
+LINUXDEPLOY_PLUGIN_QT_URL=https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1
 
 case "$architecture" in
     x86_64)
         LINUXDEPLOY_SHA256=c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
         APPIMAGETOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
         RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+        LINUXDEPLOY_PLUGIN_QT_SHA256=15106be885c1c48a021198e7e1e9a48ce9d02a86dd0a1848f00bdbf3c1c92724
         ;;
     aarch64)
         LINUXDEPLOY_SHA256=620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff
         APPIMAGETOOL_SHA256=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
         RUNTIME_SHA256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+        LINUXDEPLOY_PLUGIN_QT_SHA256=bf1c24aff6d749b5cf423afad6f15abd4440f81dec1aab95706b25f6667cdcf1
         ;;
 esac
 
 name="ladybird-${version}-Linux-${architecture}.AppImage"
-update_information="zsync|https://download.ladybird.org/linux/latest/ladybird-Linux-${architecture}.AppImage.zsync"
+update_information="gh-releases-zsync|ArjixWasTaken|ladybirdgx|latest|ladybird-*-Linux-${architecture}.AppImage.zsync"
 
 work_directory=$(mktemp -d)
 trap 'rm -rf "$work_directory"' EXIT
@@ -58,6 +61,22 @@ fetch() {
 fetch "$LINUXDEPLOY_URL/linuxdeploy-$architecture.AppImage" "$LINUXDEPLOY_SHA256" linuxdeploy
 fetch "$APPIMAGETOOL_URL/appimagetool-$architecture.AppImage" "$APPIMAGETOOL_SHA256" appimagetool
 fetch "$RUNTIME_URL/runtime-$architecture" "$RUNTIME_SHA256" runtime
+
+# A Qt that vcpkg built is installed with Ladybird, plugins and all. A prebuilt one, such as install-qt-action's in
+# QT_ROOT_DIR, is deployed into the AppImage by linuxdeploy's Qt plugin, which linuxdeploy finds on the PATH.
+linuxdeploy_plugins=()
+if [ -n "${QT_ROOT_DIR:-}" ]; then
+    fetch "$LINUXDEPLOY_PLUGIN_QT_URL/linuxdeploy-plugin-qt-$architecture.AppImage" "$LINUXDEPLOY_PLUGIN_QT_SHA256" \
+        "linuxdeploy-plugin-qt-$architecture.AppImage"
+    export PATH="$work_directory:$PATH"
+    export QMAKE="$QT_ROOT_DIR/bin/qmake"
+    export LD_LIBRARY_PATH="$QT_ROOT_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    # The Wayland platform plugins and the client plugins under them come with the Wayland compositor module's.
+    export EXTRA_QT_MODULES="svg;positioning;waylandcompositor"
+    wayland_platform_plugins=$(find "$QT_ROOT_DIR/plugins/platforms" -name 'libqwayland*.so' -printf '%f;')
+    export EXTRA_PLATFORM_PLUGINS="${wayland_platform_plugins%;}"
+    linuxdeploy_plugins=(--plugin qt)
+fi
 
 # The AppImage tools are AppImages themselves, which run without FUSE in a container.
 export APPIMAGE_EXTRACT_AND_RUN=1
@@ -82,7 +101,8 @@ done
     --deploy-deps-only "$appdir/usr/lib" --deploy-deps-only "$appdir/usr/libexec" \
     --executable "$appdir/usr/bin/ladybird" \
     --desktop-file "$appdir/usr/share/applications/org.ladybird.Ladybird.desktop" \
-    --icon-file "$appdir/usr/share/icons/hicolor/scalable/apps/org.ladybird.Ladybird.svg"
+    --icon-file "$appdir/usr/share/icons/hicolor/scalable/apps/org.ladybird.Ladybird.svg" \
+    "${linuxdeploy_plugins[@]}"
 
 for library in "${icu_data_libraries[@]}"; do
     cp -p "$work_directory/icu-data/$(basename "$library")" "$library"

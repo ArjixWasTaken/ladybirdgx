@@ -62,8 +62,10 @@ function(create_ladybird_bundle target_name)
         set_target_properties(${target_name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${bundle_dir}/Contents/MacOS")
 
         set(MACOSX_BUNDLE_GUI_IDENTIFIER ${LADYBIRD_BUNDLE_IDENTIFIER})
-        set(MACOSX_BUNDLE_BUNDLE_VERSION ${LADYBIRD_BROWSER_VERSION})
-        set(MACOSX_BUNDLE_SHORT_VERSION_STRING ${LADYBIRD_BROWSER_VERSION})
+        # A bundle's versions are numbers alone, without the "-gx" that ends the fork's.
+        string(REGEX REPLACE "-gx$" "" bundle_version "${LADYBIRD_BROWSER_VERSION}")
+        set(MACOSX_BUNDLE_BUNDLE_VERSION ${bundle_version})
+        set(MACOSX_BUNDLE_SHORT_VERSION_STRING ${bundle_version})
         set(info_plist "${CMAKE_CURRENT_BINARY_DIR}/${target_name}-Info.plist")
         configure_file("${LADYBIRD_SOURCE_DIR}/UI/Info.plist" "${info_plist}")
         set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS "${info_plist}")

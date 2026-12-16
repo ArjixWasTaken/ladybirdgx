@@ -71,7 +71,8 @@ runs:
             . /etc/os-release
 
             # Ubuntu 26.04 is the first release with Qt 6.10 or newer.
-            if [[ "${ID:-}" == 'ubuntu' && -n "${VERSION_ID:-}" ]] && dpkg --compare-versions "$VERSION_ID" lt 26; then
+            # NB: A prebuilt Qt, such as install-qt-action's, takes the place of the one that vcpkg would build.
+            if [[ -z "${QT_ROOT_DIR:-}" && "${ID:-}" == 'ubuntu' && -n "${VERSION_ID:-}" ]] && dpkg --compare-versions "$VERSION_ID" lt 26; then
               CMAKE_OPTIONS="$CMAKE_OPTIONS -DLADYBIRD_BUILD_QT=ON"
             fi
           fi
