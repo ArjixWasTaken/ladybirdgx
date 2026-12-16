@@ -35,6 +35,7 @@ static constexpr Array SECTIONS {
     WebView::SidebarSection::SocialMedia,
     WebView::SidebarSection::Music,
     WebView::SidebarSection::CustomWebsites,
+    WebView::SidebarSection::Browser,
 };
 
 SidebarSetupPanel::SidebarSetupPanel(QWidget* parent)

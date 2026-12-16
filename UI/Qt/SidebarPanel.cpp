@@ -8,9 +8,11 @@
 #include <LibWebView/SidebarItems.h>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QStackedLayout>
 #include <QTimer>
@@ -18,6 +20,7 @@
 #include <QVBoxLayout>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/GXSidebar.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/PermissionPromptPopover.h>
 #include <UI/Qt/SidebarPanel.h>
@@ -30,10 +33,11 @@ namespace Ladybird {
 static constexpr int HEADER_HEIGHT = 40;
 static constexpr int HEADER_BUTTON_SIZE = 28;
 static constexpr int HEADER_ICON_SIZE = 16;
-static constexpr int DEFAULT_PANEL_WIDTH = 400;
+// NB: A panel opens over most of the page, as GX's do, as the sites are made for a wide window.
+static constexpr qreal DEFAULT_PANEL_SHARE = 0.57;
 static constexpr int MINIMUM_PANEL_WIDTH = 300;
 // NB: The page keeps at least this share of the window beside a panel.
-static constexpr qreal MAXIMUM_PANEL_SHARE = 0.6;
+static constexpr qreal MAXIMUM_PANEL_SHARE = 0.8;
 static constexpr int RESIZE_EDGE_WIDTH = 6;
 static constexpr int SETTINGS_WRITE_DELAY_MS = 300;
 
@@ -66,7 +70,20 @@ SidebarPanel::SidebarPanel(BrowserWindow& window)
     m_title = new QLabel(m_header);
     m_title->setObjectName("LadybirdSidebarPanelTitle");
     m_title->setTextFormat(Qt::PlainText);
-    header_layout->addWidget(m_title, 1);
+    header_layout->addWidget(m_title);
+    header_layout->addStretch(1);
+
+    m_player_service_button = new QToolButton(m_header);
+    m_player_service_button->setObjectName("LadybirdSidebarPanelPlayerService");
+    m_player_service_button->setToolTip("Music service");
+    m_player_service_button->setAccessibleName("Music service");
+    m_player_service_button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_player_service_button->setPopupMode(QToolButton::InstantPopup);
+    m_player_service_button->setFocusPolicy(Qt::NoFocus);
+    m_player_service_button->setIconSize(QSize(HEADER_ICON_SIZE, HEADER_ICON_SIZE));
+    m_player_service_button->setMenu(new QMenu(m_player_service_button));
+    header_layout->addWidget(m_player_service_button);
+    header_layout->addStretch(1);
 
     auto add_button = [&](char const* object_name, QString const& tooltip) {
         auto* button = new QToolButton(m_header);
@@ -111,6 +128,29 @@ SidebarPanel::SidebarPanel(BrowserWindow& window)
     m_content->setObjectName("LadybirdSidebarPanelContent");
     m_content_layout = new QStackedLayout(m_content);
     m_content_layout->setContentsMargins(0, 0, 0, 0);
+
+    // Before the player has a music service, its panel asks for one.
+    m_player_chooser = new QWidget(m_content);
+    m_player_chooser->setObjectName("LadybirdSidebarPlayerChooser");
+    auto* chooser_layout = new QVBoxLayout(m_player_chooser);
+    chooser_layout->setContentsMargins(24, 24, 24, 24);
+    chooser_layout->setSpacing(10);
+    chooser_layout->addStretch(1);
+    auto* prompt = new QLabel("Choose a music service for the player", m_player_chooser);
+    prompt->setAlignment(Qt::AlignCenter);
+    prompt->setWordWrap(true);
+    chooser_layout->addWidget(prompt);
+    for (auto const& service : WebView::sidebar_music_services()) {
+        auto* choice = new QPushButton(qstring_from_ak_string(MUST(String::from_utf8(service.name))), m_player_chooser);
+        choice->setObjectName(QStringLiteral("LadybirdSidebarPlayerChoice_%1").arg(qstring_from_ak_string(MUST(String::from_utf8(service.id)))));
+        choice->setProperty("ladybirdMusicService", qstring_from_ak_string(MUST(String::from_utf8(service.id))));
+        choice->setIconSize(QSize(HEADER_ICON_SIZE, HEADER_ICON_SIZE));
+        choice->setMinimumHeight(36);
+        QObject::connect(choice, &QPushButton::clicked, this, [id = service.id] { choose_player_service(id); });
+        chooser_layout->addWidget(choice);
+    }
+    chooser_layout->addStretch(2);
+    m_content_layout->addWidget(m_player_chooser);
 
     layout->addWidget(m_header);
     layout->addWidget(m_content, 1);
@@ -298,6 +338,8 @@ SidebarPanel::Site& SidebarPanel::ensure_site(String const& id)
     // The site loads only now, the first time its panel opens.
     if (auto url = Application::settings().sidebar().panel_url(id); url.has_value())
         view->load(*url);
+    if (id == WebView::SIDEBAR_PLAYER_ID)
+        m_loaded_player_service = Application::settings().sidebar().player_service;
 
     auto& result = *site;
     m_sites.set(id, AK::move(site));
@@ -328,9 +370,12 @@ void SidebarPanel::show_item(String const& id)
     } else {
         // NB: A site that the sidebar doesn't show has no panel either.
         auto const& sidebar = Application::settings().sidebar();
-        if (m_window.is_private() == WebView::IsPrivate::Yes || !sidebar.is_enabled(id) || !sidebar.panel_url(id).has_value())
+        if (m_window.is_private() == WebView::IsPrivate::Yes || !sidebar.is_enabled(id))
             return;
-        content = ensure_site(id).view;
+        if (id == WebView::SIDEBAR_PLAYER_ID && !sidebar.panel_url(id).has_value())
+            content = m_player_chooser;
+        else if (sidebar.panel_url(id).has_value())
+            content = ensure_site(id).view;
     }
     if (!content)
         return;
@@ -374,6 +419,11 @@ bool SidebarPanel::is_pinned() const
     return item && item->pinned;
 }
 
+int SidebarPanel::default_width() const
+{
+    return qRound(m_window.width() * DEFAULT_PANEL_SHARE);
+}
+
 int SidebarPanel::panel_width() const
 {
     Optional<int> width = m_pending_width;
@@ -384,7 +434,7 @@ int SidebarPanel::panel_width() const
             width = *item->panel_width;
     }
     auto maximum = max(MINIMUM_PANEL_WIDTH, qRound(m_window.width() * MAXIMUM_PANEL_SHARE));
-    return clamp(width.value_or(DEFAULT_PANEL_WIDTH), MINIMUM_PANEL_WIDTH, maximum);
+    return clamp(width.value_or(default_width()), MINIMUM_PANEL_WIDTH, maximum);
 }
 
 void SidebarPanel::set_shown_item_width(int width)
@@ -444,8 +494,54 @@ void SidebarPanel::sidebar_settings_changed()
     }
     for (auto const& id : gone)
         forget_site(id);
+
+    // The player goes to the music service that the user chose, in the page that it has, or shows it in place of the
+    // question.
+    if (sidebar.player_service != m_loaded_player_service) {
+        if (auto* view = view_of(WebView::SIDEBAR_PLAYER_ID); view && sidebar.panel_url(WebView::SIDEBAR_PLAYER_ID).has_value()) {
+            view->load(*sidebar.panel_url(WebView::SIDEBAR_PLAYER_ID));
+            m_loaded_player_service = sidebar.player_service;
+            if (auto site = m_sites.get(WebView::SIDEBAR_PLAYER_ID); site.has_value()) {
+                site.value()->favicon = {};
+                site.value()->unread_count.clear();
+            }
+        }
+    }
+    if (m_shown_item == WebView::SIDEBAR_PLAYER_ID && m_content_layout->currentWidget() == m_player_chooser && sidebar.panel_url(WebView::SIDEBAR_PLAYER_ID).has_value())
+        show_item(*m_shown_item);
     update_header();
     emit placement_changed();
+}
+
+void SidebarPanel::choose_player_service(StringView service)
+{
+    auto sidebar = Application::settings().sidebar();
+    sidebar.player_service = MUST(String::from_utf8(service));
+    Application::settings().set_sidebar(AK::move(sidebar));
+}
+
+void SidebarPanel::update_player_service_button()
+{
+    auto shows_player = m_shown_item == WebView::SIDEBAR_PLAYER_ID;
+    m_player_service_button->setVisible(shows_player);
+    if (!shows_player)
+        return;
+    auto accent = Theme::accent();
+    auto const& sidebar = Application::settings().sidebar();
+    auto service = sidebar.player_service.has_value() ? WebView::sidebar_music_service(*sidebar.player_service) : OptionalNone {};
+    m_player_service_button->setText(service.has_value() ? qstring_from_ak_string(MUST(String::from_utf8(service->name))) + QStringLiteral("  \u25BE") : QStringLiteral("Choose a service  \u25BE"));
+    m_player_service_button->setIcon(service.has_value() ? gx_sidebar_item_icon(service->id, accent, HEADER_ICON_SIZE) : QIcon {});
+
+    auto* menu = m_player_service_button->menu();
+    menu->clear();
+    for (auto const& choice : WebView::sidebar_music_services()) {
+        auto* action = menu->addAction(gx_sidebar_item_icon(choice.id, accent, HEADER_ICON_SIZE), qstring_from_ak_string(MUST(String::from_utf8(choice.name))));
+        action->setCheckable(true);
+        action->setChecked(service.has_value() && service->id == choice.id);
+        QObject::connect(action, &QAction::triggered, this, [id = choice.id] { choose_player_service(id); });
+    }
+    for (auto* choice : m_player_chooser->findChildren<QPushButton*>())
+        choice->setIcon(gx_sidebar_item_icon(ak_string_from_qstring(choice->property("ladybirdMusicService").toString()), accent, HEADER_ICON_SIZE));
 }
 
 void SidebarPanel::update_header()
@@ -457,6 +553,7 @@ void SidebarPanel::update_header()
     m_open_in_tab_button->setVisible(is_site);
     if (auto* view = is_site ? view_of(*m_shown_item) : nullptr)
         m_back_button->setEnabled(view->can_navigate_back());
+    update_player_service_button();
     m_pin_button->setChecked(is_pinned());
     m_pin_button->setToolTip(is_pinned() ? QStringLiteral("Unpin panel") : QStringLiteral("Pin panel"));
 }
@@ -537,7 +634,7 @@ bool SidebarPanel::eventFilter(QObject* watched, QEvent* event)
         return true;
     case QEvent::MouseButtonDblClick:
         // NB: A double click goes back to the width that a panel starts with.
-        set_shown_item_width(DEFAULT_PANEL_WIDTH);
+        set_shown_item_width(default_width());
         return true;
     default:
         break;

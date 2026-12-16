@@ -106,6 +106,8 @@ struct WEBVIEW_API SidebarSettings {
     // Every built-in item and added site, in the order the sidebar shows them.
     Vector<SidebarItemState> items;
     Vector<CustomSidebarSite> custom_sites;
+    // The music service of the player, until which the player asks for one. See sidebar_music_services().
+    Optional<String> player_service;
 
     SidebarItemState const* item(StringView id) const;
     SidebarItemState* item(StringView id);

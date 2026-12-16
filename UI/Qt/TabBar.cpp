@@ -4728,6 +4728,9 @@ void TabWidget::place_sidebar_panel_over_page()
         else
             beside = QRect(m_page_column->mapTo(window, QPoint()), QSize(0, m_page_column->height()));
         rect = QRect(beside.right() + 1, beside.top(), m_sidebar_panel->panel_width(), beside.height());
+        // NB: Beside horizontal tabs, the panel lies over them too, from the top of the window, as GX's does.
+        if (m_tab_bar->tab_layout() == TabLayout::Horizontal && m_tab_bar_row->isVisible())
+            rect.setTop(min(rect.top(), m_tab_bar_row->mapTo(window, QPoint()).y()));
     }
     m_sidebar_panel->setGeometry(rect);
     m_sidebar_panel->raise();

@@ -45,6 +45,7 @@ static constexpr auto SIDEBAR_ITEM_PANEL_WIDTH_KEY = "panelWidth"sv;
 static constexpr auto SIDEBAR_ITEM_PINNED_KEY = "pinned"sv;
 static constexpr auto SIDEBAR_SITE_NAME_KEY = "name"sv;
 static constexpr auto SIDEBAR_SITE_URL_KEY = "url"sv;
+static constexpr auto SIDEBAR_PLAYER_SERVICE_KEY = "playerService"sv;
 static constexpr auto SHOW_ALL_TABS_BUTTON_KEY = "showAllTabsButton"sv;
 static constexpr auto SHOW_SIDEBAR_BUTTON_KEY = "showSidebarButton"sv;
 static constexpr auto SHOW_HOME_BUTTON_KEY = "showHomeButton"sv;
@@ -956,6 +957,8 @@ JsonValue Settings::serialize_json() const
     JsonObject sidebar;
     sidebar.set(SIDEBAR_ITEMS_KEY, move(sidebar_items));
     sidebar.set(SIDEBAR_CUSTOM_SITES_KEY, move(sidebar_sites));
+    if (m_sidebar.player_service.has_value())
+        sidebar.set(SIDEBAR_PLAYER_SERVICE_KEY, *m_sidebar.player_service);
     settings.set(SIDEBAR_KEY, move(sidebar));
 
     JsonObject zoom_per_host;
@@ -1353,6 +1356,11 @@ Optional<URL::URL> SidebarSettings::panel_url(StringView id) const
 {
     if (auto const* site = custom_site(id))
         return site->url;
+    if (id == SIDEBAR_PLAYER_ID) {
+        if (auto service = player_service.has_value() ? sidebar_music_service(*player_service) : OptionalNone {}; service.has_value())
+            return URL::Parser::basic_parse(service->url);
+        return {};
+    }
     if (auto catalogue_item = sidebar_catalogue_item(id); catalogue_item.has_value() && catalogue_item->is_web_panel())
         return URL::Parser::basic_parse(catalogue_item->url);
     return {};
@@ -1380,6 +1388,9 @@ void SidebarSettings::remove_custom_site(StringView id)
 
 void SidebarSettings::normalize()
 {
+    if (player_service.has_value() && !sidebar_music_service(*player_service).has_value())
+        player_service.clear();
+
     // Sites that the user added are kept only while they are http(s) pages.
     custom_sites.remove_all_matching([](auto const& site) {
         return !site.id.bytes_as_string_view().starts_with(CUSTOM_SIDEBAR_SITE_ID_PREFIX) || !first_is_one_of(site.url.scheme(), "http"sv, "https"sv);
@@ -1417,6 +1428,25 @@ void SidebarSettings::normalize()
         if (!seen.contains(site.id))
             items.append({ .id = site.id, .enabled = true, .panel_width = {}, .pinned = false });
     }
+
+    // The items keep to the order of their sections, and their own order within one. Settings from before the browser's
+    // tools had a section of their own listed them first.
+    auto section_of = [&](SidebarItemState const& item) {
+        auto catalogue_item = sidebar_catalogue_item(item.id);
+        return catalogue_item.has_value() ? catalogue_item->section : SidebarSection::CustomWebsites;
+    };
+    Vector<SidebarSection> sections;
+    for (auto const& item : items)
+        sections.append(section_of(item));
+    Vector<SidebarItemState> ordered;
+    ordered.ensure_capacity(items.size());
+    for (auto section = to_underlying(SidebarSection::GXFeatures); section <= to_underlying(SidebarSection::Browser); ++section) {
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (to_underlying(sections[i]) == section)
+                ordered.unchecked_append(move(items[i]));
+        }
+    }
+    items = move(ordered);
 }
 
 SidebarSettings Settings::default_sidebar()
@@ -1446,6 +1476,8 @@ SidebarSettings Settings::parse_sidebar(JsonValue const& settings)
                 sidebar.custom_sites.append({ .id = *id, .name = name.value_or({}), .url = parsed_url.release_value() });
             });
         }
+        if (auto service = object.get_string(SIDEBAR_PLAYER_SERVICE_KEY); service.has_value())
+            sidebar.player_service = *service;
         if (auto items = object.get_array(SIDEBAR_ITEMS_KEY); items.has_value()) {
             items->for_each([&](JsonValue const& value) {
                 if (!value.is_object())

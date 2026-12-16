@@ -13,17 +13,22 @@
 
 namespace WebView {
 
-// The sections that the setup of the GX sidebar lists its items in, as GX does.
+// The sections that the setup of the GX sidebar lists its items in, as GX does, in the order the sidebar shows them: the
+// sites come between GX's own features and the browser's tools.
 enum class SidebarSection : u8 {
     GXFeatures,
     AIServices,
     Messengers,
     SocialMedia,
-    Music,
     CustomWebsites,
+    // NB: The player follows the sites, as in GX.
+    Music,
+    Browser,
 };
 
 WEBVIEW_API StringView sidebar_section_title(SidebarSection);
+
+static constexpr auto SIDEBAR_PLAYER_ID = "player"sv;
 
 // An item that the GX sidebar can show: one of the browser's own, which opens a page or a popover of the browser, or a
 // site, which opens in a panel beside the sidebar.
@@ -35,8 +40,20 @@ struct SidebarCatalogueItem {
     StringView url;
     bool enabled_by_default { false };
 
-    bool is_web_panel() const { return !url.is_empty(); }
+    // The player, as GX's, is a site too: the music service that the user chooses for it. See sidebar_music_services().
+    bool is_player() const { return id == SIDEBAR_PLAYER_ID; }
+    bool is_web_panel() const { return !url.is_empty() || is_player(); }
 };
+
+// A music service that the player of the sidebar can show.
+struct SidebarMusicService {
+    StringView id;
+    StringView name;
+    StringView url;
+};
+
+WEBVIEW_API ReadonlySpan<SidebarMusicService> sidebar_music_services();
+WEBVIEW_API Optional<SidebarMusicService const&> sidebar_music_service(StringView id);
 
 // Every built-in item, in the order the sidebar shows them unless the user orders them otherwise.
 WEBVIEW_API ReadonlySpan<SidebarCatalogueItem> sidebar_catalogue();

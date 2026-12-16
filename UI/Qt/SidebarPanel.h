@@ -110,6 +110,9 @@ private:
     void set_shown_item_width(int);
     void toggle_pinned();
     void write_shown_item_settings();
+    int default_width() const;
+    void update_player_service_button();
+    static void choose_player_service(StringView service);
 
     BrowserWindow& m_window;
     Optional<String> m_shown_item;
@@ -126,6 +129,10 @@ private:
     QToolButton* m_reload_button { nullptr };
     QToolButton* m_open_in_tab_button { nullptr };
     QToolButton* m_pin_button { nullptr };
+    // The player's music service, which the user changes in its header, as in GX, or chooses at first in its panel.
+    QToolButton* m_player_service_button { nullptr };
+    QWidget* m_player_chooser { nullptr };
+    Optional<String> m_loaded_player_service;
     QWidget* m_content { nullptr };
     QStackedLayout* m_content_layout { nullptr };
     QWidget* m_resize_edge { nullptr };

@@ -311,19 +311,20 @@ void GXSidebar::rebuild_items()
         button->hide();
 
     auto const& sidebar = Application::settings().sidebar();
+    // NB: The settings keep the items in the order of their sections: GX's own features, the sites and the player, and
+    //     the browser's tools last, as in GX.
     Optional<WebView::SidebarSection> previous_section;
     Vector<String> gone;
     for (auto const& item : sidebar.items) {
-        auto is_site = sidebar.panel_url(item.id).has_value();
+        auto catalogue_item = WebView::sidebar_catalogue_item(item.id);
+        auto is_site = sidebar.custom_site(item.id) || (catalogue_item.has_value() && catalogue_item->is_web_panel());
         if (!item.enabled || (is_site && m_is_private))
             continue;
-        auto catalogue_item = WebView::sidebar_catalogue_item(item.id);
         auto section = catalogue_item.has_value() ? catalogue_item->section : WebView::SidebarSection::CustomWebsites;
         QToolButton* button = is_site ? &ensure_site_button(item.id) : button_for_item(item.id);
         if (!button)
             continue;
-        // NB: The first two items, the mods and their shaders, stand apart from the rest of the browser's own, as they did.
-        if (previous_section.has_value() && (*previous_section != section || (item.id == "downloads"sv && m_items_layout->count() > 0)))
+        if (previous_section.has_value() && *previous_section != section)
             m_items_layout->addSpacing(GROUP_GAP);
         previous_section = section;
         m_items_layout->addWidget(button, 0, Qt::AlignHCenter);

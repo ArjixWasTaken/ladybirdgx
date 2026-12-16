@@ -10,6 +10,7 @@
 #include <LibURL/InternalURLs.h>
 #include <LibURL/Parser.h>
 #include <LibURL/URL.h>
+#include <LibWebView/SidebarItems.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BookmarkStore.h>
 #include <UI/Qt/BrowserWindow.h>
@@ -697,6 +698,60 @@ TEST_CASE(gx_sidebar_setup_switches_items_and_adds_websites)
     EXPECT_EQ(panel.shown_item(), Optional<String> { local });
     EXPECT(!setup->isVisible());
     EXPECT(!sidebar.setup_button().property("ladybirdSidebarItemShown").toBool());
+}
+
+TEST_CASE(gx_sidebar_player_asks_for_its_music_service)
+{
+    auto saved_sidebar = Application::settings().sidebar();
+    ScopeGuard restore_sidebar = [&] { Application::settings().set_sidebar(saved_sidebar); };
+    Application::settings().set_sidebar(WebView::Settings::default_sidebar());
+
+    auto& window = Application::the().new_window({ URL::about_blank() });
+    window.resize(1200, 800);
+    auto& sidebar = *window.gx_sidebar();
+    auto& panel = *window.sidebar_panel();
+    EXPECT(QTest::qWaitFor([&] { return window.isVisible(); }));
+
+    // One button stands for the player, between GX's own features and the browser's tools.
+    auto* player = sidebar.button_for_item("player"sv);
+    VERIFY(player);
+    EXPECT(player->isVisibleTo(&sidebar));
+    EXPECT(!sidebar.button_for_item("spotify"sv));
+    auto y_of = [&](StringView id) { return sidebar.button_for_item(id)->mapTo(&sidebar, QPoint()).y(); };
+    EXPECT(y_of("shaders"sv) < y_of("player"sv));
+    EXPECT(y_of("player"sv) < y_of("downloads"sv));
+
+    // Until the user chooses a service, its panel asks for one, and loads nothing.
+    player->click();
+    EXPECT_EQ(panel.shown_item(), Optional<String> { "player"_string });
+    auto* chooser = panel.findChild<QWidget*>("LadybirdSidebarPlayerChooser");
+    VERIFY(chooser);
+    EXPECT(chooser->isVisible());
+    EXPECT(!panel.view_of("player"sv));
+    auto* service_button = panel.findChild<QToolButton*>("LadybirdSidebarPanelPlayerService");
+    VERIFY(service_button);
+    EXPECT(service_button->isVisible());
+    EXPECT_EQ(service_button->menu()->actions().size(), static_cast<qsizetype>(WebView::sidebar_music_services().size()));
+    // NB: The panel opens over most of the page, as GX's do.
+    EXPECT(panel.width() > window.width() / 2);
+    if (auto path = qgetenv("LADYBIRD_SIDEBAR_PANEL_SCREENSHOT"); !path.isEmpty())
+        window.grab().save(QString::fromUtf8(path) + "-player.png");
+
+    // NB: The panel closes first, so the service doesn't load in the test.
+    player->click();
+    auto* tidal = chooser->findChild<QPushButton*>("LadybirdSidebarPlayerChoice_tidal");
+    VERIFY(tidal);
+    tidal->click();
+    EXPECT_EQ(Application::settings().sidebar().player_service, Optional<String> { "tidal"_string });
+    EXPECT(!panel.view_of("player"sv));
+    EXPECT_EQ(Application::settings().sidebar().panel_url("player"sv)->serialize(), "https://listen.tidal.com/"sv);
+
+    // Other sites keep their buttons to themselves, and the setup lists the player alone among the music.
+    sidebar.setup_button().click();
+    auto* setup = panel.findChild<QWidget*>("LadybirdSidebarSetup");
+    VERIFY(setup);
+    EXPECT(setup->findChild<QCheckBox*>("LadybirdSidebarSetupSwitch_player"));
+    EXPECT(!setup->findChild<QCheckBox*>("LadybirdSidebarSetupSwitch_spotify"));
 }
 
 TEST_CASE(gx_features_popover_has_a_switch_for_each_feature)
